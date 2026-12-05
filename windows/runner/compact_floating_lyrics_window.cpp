@@ -530,7 +530,7 @@ bool CompactFloatingLyricsWindow::Paint() {
       format.SetFormatFlags(format.GetFormatFlags() | Gdiplus::StringFormatFlagsNoWrap);
       Gdiplus::GraphicsPath glyphs;
       glyphs.AddString(text.c_str(), static_cast<INT>(text.size()), family,
-                       font_style, static_cast<INT>(size),
+                       font_style, static_cast<Gdiplus::REAL>(static_cast<INT>(size)),
                        Gdiplus::PointF(0, 0), &format);
       Gdiplus::RectF bounds;
       glyphs.GetBounds(&bounds);
