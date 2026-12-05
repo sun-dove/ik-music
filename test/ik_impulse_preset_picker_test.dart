@@ -673,7 +673,7 @@ void main() {
         });
         await tester.pumpAndSettle();
         expect(find.text('移除“个人音效”？'), findsOneWidget);
-        expect(find.textContaining('将删除悦音保存的音效副本'), findsOneWidget);
+        expect(find.textContaining('将删除 IK Music 保存的音效副本'), findsOneWidget);
         expect(find.textContaining('原始文件仍保留在原位置'), findsOneWidget);
         expect(find.textContaining('移除后会关闭音效'), findsOneWidget);
         expect(File(importedPath!).existsSync(), isTrue);
@@ -912,7 +912,7 @@ void main() {
     expect(find.text('移除“3D丽音”？'), findsOneWidget);
     expect(find.textContaining('移除后可通过“添加 3D 丽音”重新加入'), findsOneWidget);
     expect(find.textContaining('移除后会关闭音效'), findsOneWidget);
-    expect(find.textContaining('删除悦音保存的音效副本'), findsNothing);
+    expect(find.textContaining('删除 IK Music 保存的音效副本'), findsNothing);
     await tester.tap(find.byKey(const ValueKey('ik-impulse-remove-cancel')));
     await tester.pumpAndSettle();
     expect(library.state.imported.single.format, 'kugou3d');
