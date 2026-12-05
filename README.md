@@ -1,5 +1,7 @@
 # IK Music
 
+简体中文 | [English](README.en.md)
+
 基于 Flutter 的 Windows 与 Android 音乐播放器，支持 QQ 音乐、网易云音乐、酷狗音乐、本地音乐、平台歌单、悬浮歌词及音效。
 
 [下载安装包](https://github.com/sun-dove/ik-music/releases)
