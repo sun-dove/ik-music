@@ -1,0 +1,164 @@
+name: IK Music Windows 构建
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+    paths:
+      - 'lib/**'
+      - 'assets/**'
+      - 'windows/**'
+      - 'native/**'
+      - 'scripts/**'
+      - 'installer/**'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - 'analysis_options.yaml'
+      - 'l10n.yaml'
+      - 'ik-version.json'
+      - 'LICENSE'
+      - 'NOTICE.md'
+      - '.gitattributes'
+      - '.github/workflows/ik-windows.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ik-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PUB_HOSTED_URL: 'https://pub.flutter-io.cn'
+
+jobs:
+  native:
+    name: 原生音效与对应源码
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 复用相同原生源码的音频产物
+        id: audio-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ik-audio-release
+          key: "ik-audio-ubuntu24-v1-${{ hashFiles('native/**', 'LICENSE', 'NOTICE.md') }}"
+
+      - name: 准备工具链与固定源码
+        if: steps.audio-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential patch xz-utils python3 ca-certificates gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix meson ninja-build pkg-config nasm autoconf automake libtool
+          python3 native/ik_spatial/download_sources.py --directory "$RUNNER_TEMP/ik-sources"
+
+      - name: 编译空间音效、脉冲与 VPF 音频库
+        if: steps.audio-cache.outputs.cache-hit != 'true'
+        run: |
+          bash native/ik_spatial/build_windows.sh "$RUNNER_TEMP/ik-spatial-build" "$RUNNER_TEMP/ik-sources"
+          bash native/ik_impulse/build_windows.sh "$RUNNER_TEMP/ik-impulse-build" "$RUNNER_TEMP/ik-spatial-build"
+
+      - name: 收集音频库、许可和可重建源码
+        if: steps.audio-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/ik-audio-release/runtime" "$RUNNER_TEMP/ik-audio-source/upstream"
+          cp "$RUNNER_TEMP/ik-impulse-build/mpv/libmpv-2.dll" "$RUNNER_TEMP/ik-audio-release/runtime/"
+          cp -r "$RUNNER_TEMP/ik-impulse-build/licenses" "$RUNNER_TEMP/ik-audio-release/runtime/licenses"
+          cp "$RUNNER_TEMP/ik-sources/"* "$RUNNER_TEMP/ik-audio-source/upstream/"
+          git archive HEAD LICENSE NOTICE.md native | tar -xf - -C "$RUNNER_TEMP/ik-audio-source"
+          cp -r "$RUNNER_TEMP/ik-impulse-build/licenses" "$RUNNER_TEMP/ik-audio-source/licenses"
+          tar -czf "$RUNNER_TEMP/ik-audio-release/ik-audio-sources.tar.gz" -C "$RUNNER_TEMP/ik-audio-source" .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ik-windows-audio
+          path: ${{ runner.temp }}/ik-audio-release/runtime/
+          if-no-files-found: error
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ik-audio-sources
+          path: ${{ runner.temp }}/ik-audio-release/ik-audio-sources.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  windows:
+    name: Windows x64 安装器与便携包
+    needs: native
+    runs-on: windows-2022
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+          channel: stable
+          cache: true
+
+      - name: 获取锁定依赖并检查源码
+        run: |
+          $ErrorActionPreference = 'Stop'
+          flutter pub get --enforce-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git diff --exit-code -- pubspec.lock
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/sync_ik_version.ps1 -Check
+          flutter analyze --no-pub
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ik-windows-audio
+          path: ${{ runner.temp }}/ik-windows-audio
+
+      - name: 准备 Inno Setup
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $compiler = 'C:/Program Files (x86)/Inno Setup 6/ISCC.exe'
+          if (-not (Test-Path -LiteralPath $compiler)) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          if (-not (Test-Path -LiteralPath $compiler)) { throw '未找到 Inno Setup 编译器。' }
+
+      - name: 编译音效 worker 与完整 Windows 发行包
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not $vs) { throw '未找到 Visual Studio C++ 工具链。' }
+          Import-Module "$vs/Common7/Tools/Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          ./native/ik_impulse/windows/build_kugou_worker.ps1 -MsvcRoot $env:VCToolsInstallDir -SdkRoot $env:WindowsSdkDir -SdkVersion $env:WindowsSDKVersion.TrimEnd('\') -OutputDirectory "$env:RUNNER_TEMP/ik-worker"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dll = "$env:RUNNER_TEMP/ik-windows-audio/libmpv-2.dll"
+          $hash = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash
+          $defines = @(
+            'IK_WINDOWS_PAGE_PREVIEW=true',
+            'IK_CLEAR_IMPULSE_PREVIEW=true',
+            'IK_WORD_LYRICS_PREVIEW=true',
+            'IK_COVER_THUMBNAIL_PREVIEW=true'
+          )
+          ./scripts/build_video_windows.ps1 -FlutterSdk $env:FLUTTER_ROOT -DependencyDirectory "$env:RUNNER_TEMP/ik-windows-dependencies" -Compact -SpatialAudioDll $dll -SpatialAudioSha256 $hash -SpatialAudioLicenses "$env:RUNNER_TEMP/ik-windows-audio/licenses" -DartDefines $defines -AudioWorker "$env:RUNNER_TEMP/ik-worker/ik_kugou_worker.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = Get-Content -LiteralPath ik-version.json -Raw | ConvertFrom-Json
+          $release = Join-Path $env:GITHUB_WORKSPACE 'build/yueyin-release'
+          foreach ($name in @("ik-$($version.version)-windows-x64.zip", "ik-Setup-$($version.version)-x64.exe", "ik-$($version.version)-windows-manifest.json")) {
+            if (-not (Test-Path -LiteralPath (Join-Path $release $name))) { throw "发行产物缺失 $name" }
+          }
+          $manifest = Get-Content -LiteralPath (Join-Path $release "ik-$($version.version)-windows-manifest.json") -Raw | ConvertFrom-Json
+          if ('ik_kugou_worker.exe' -notin $manifest.files.path) { throw '发行包缺少音效 worker。' }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ik-windows-x64
+          path: build/yueyin-release/*
+          if-no-files-found: error
+          retention-days: 14

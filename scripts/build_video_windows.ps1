@@ -8,7 +8,9 @@
     [string]$SpatialAudioDll,
     [string]$SpatialAudioSha256,
     [string]$SpatialAudioLicenses,
-    [string]$Python = 'python'
+    [string]$Python = 'python',
+    [string[]]$DartDefines = @(),
+    [string]$AudioWorker
 )
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
@@ -28,10 +30,12 @@ if ($SqliteBinaryDirectory) {
     if (-not $Compact) { throw 'SQLite离线配置只能用于 -Compact 隔离副本。' }
     & (Join-Path $PSScriptRoot 'prepare_ik_sqlite_offline.ps1') -BuildDirectory $buildRoot -BinaryDirectory $SqliteBinaryDirectory
 }
+if ($AudioWorker) { $AudioWorker = (Resolve-Path -LiteralPath $AudioWorker).Path }
 Push-Location $buildRoot
 try {
     $flutter = Join-Path $FlutterSdk 'bin/flutter.bat'
-    & $flutter build windows --release --no-pub --target lib/main_video.dart --build-name $version.version --build-number $version.build
+    $dartDefineArguments = @($DartDefines | ForEach-Object { "--dart-define=$_" })
+    & $flutter build windows --release --no-pub --target lib/main_video.dart --build-name $version.version --build-number $version.build @dartDefineArguments
     if ($LASTEXITCODE -ne 0) { throw 'IK Music Windows主程序构建失败。' }
     $compiledBundle = Join-Path $buildRoot 'build/windows/x64/runner/Release'
     $bundle = Join-Path $buildRoot ('build/ik-bundles/' + [Guid]::NewGuid().ToString('N'))
@@ -46,6 +50,9 @@ try {
         & (Join-Path $PSScriptRoot 'copy_ik_audio_licenses.ps1') -LicenseDirectory $SpatialAudioLicenses -BundleDirectory $bundle -SpatialAudioSha256 $SpatialAudioSha256
         Copy-Item -LiteralPath $SpatialAudioDll -Destination (Join-Path $bundle 'libmpv-2.dll') -Force
     } elseif ($SpatialAudioSha256 -or $SpatialAudioLicenses) { throw '指定SpatialAudioSha256或SpatialAudioLicenses时必须同时指定SpatialAudioDll。' }
+    if ($AudioWorker) {
+        Copy-Item -LiteralPath $AudioWorker -Destination (Join-Path $bundle 'ik_kugou_worker.exe')
+    }
     foreach ($required in @('yueyin_music.exe', 'flutter_windows.dll', 'data/flutter_assets/AssetManifest.bin')) {
         if (-not (Test-Path -LiteralPath (Join-Path $bundle $required))) { throw "Windows产物缺少 $required" }
     }

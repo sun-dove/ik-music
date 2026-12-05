@@ -1,0 +1,258 @@
+name: IK Music Android 构建
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+    paths:
+      - 'lib/**'
+      - 'assets/**'
+      - 'android/**'
+      - 'native/**'
+      - 'scripts/**'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+      - 'ik-version.json'
+      - 'l10n.yaml'
+      - 'analysis_options.yaml'
+      - '.gitattributes'
+      - '.github/workflows/ik-android.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ik-android-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PUB_HOSTED_URL: 'https://pub.flutter-io.cn'
+  VIDEO_MUSIC_BUILD: '1'
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+          channel: stable
+          cache: true
+
+      - name: 准备 Android 工具链
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'platforms;android-36' 'build-tools;36.0.0' \
+            'ndk;28.2.13676358' 'cmake;3.22.1'
+
+      - name: 检查源码与固定依赖
+        run: |
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          flutter analyze --no-pub
+          dart format --output=none --set-exit-if-changed lib
+          pwsh -NoLogo -NoProfile -File scripts/sync_ik_version.ps1 -Check
+
+      - name: 配置已有应用签名
+        env:
+          IK_ANDROID_KEYSTORE_BASE64: ${{ secrets.IK_ANDROID_KEYSTORE_BASE64 }}
+          IK_ANDROID_STORE_PASSWORD: ${{ secrets.IK_ANDROID_STORE_PASSWORD }}
+          IK_ANDROID_KEY_ALIAS: ${{ secrets.IK_ANDROID_KEY_ALIAS }}
+          IK_ANDROID_KEY_PASSWORD: ${{ secrets.IK_ANDROID_KEY_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import base64
+          import os
+          from pathlib import Path
+
+          names = (
+              'IK_ANDROID_KEYSTORE_BASE64', 'IK_ANDROID_STORE_PASSWORD',
+              'IK_ANDROID_KEY_ALIAS', 'IK_ANDROID_KEY_PASSWORD',
+          )
+          missing = [name for name in names if not os.environ.get(name)]
+          if missing:
+              raise SystemExit('缺少签名配置 ' + ', '.join(missing))
+          root = Path(os.environ['RUNNER_TEMP'])
+          keystore = root / 'ik-music.p12'
+          properties = root / 'ik-music-signing.properties'
+          encoded = ''.join(os.environ['IK_ANDROID_KEYSTORE_BASE64'].split())
+          keystore.write_bytes(base64.b64decode(encoded, validate=True))
+          keystore.chmod(0o600)
+
+          def escape(value):
+              data = value.encode('utf-16-be')
+              return ''.join('\\u' + data[i:i + 2].hex() for i in range(0, len(data), 2))
+
+          values = {
+              'storeFile': str(keystore),
+              'storePassword': os.environ['IK_ANDROID_STORE_PASSWORD'],
+              'keyAlias': os.environ['IK_ANDROID_KEY_ALIAS'],
+              'keyPassword': os.environ['IK_ANDROID_KEY_PASSWORD'],
+          }
+          properties.write_text(
+              ''.join(name + '=' + escape(value) + '\n' for name, value in values.items()),
+              encoding='ascii',
+          )
+          properties.chmod(0o600)
+          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as environment:
+              environment.write('VIDEO_MUSIC_SIGNING_PROPERTIES=' + str(properties) + '\n')
+          PY
+
+      - name: 接入原生音效并准备单字体包
+        run: |
+          python3 - <<'PY'
+          import json
+          import re
+          import shutil
+          from pathlib import Path
+          from urllib.parse import urljoin, urlparse
+          from urllib.request import url2pathname
+
+          root = Path.cwd()
+          config = root / '.dart_tool/package_config.json'
+          packages = json.loads(config.read_text())['packages']
+          audio = next(package for package in packages if package['name'] == 'just_audio')
+          uri = urlparse(urljoin(config.as_uri(), audio['rootUri']))
+          if uri.scheme != 'file':
+              raise SystemExit('just_audio 必须来自固定本地依赖缓存')
+          source = Path(url2pathname(uri.path))
+          target = root / '.ik-packages/just_audio'
+          shutil.copytree(
+              source, target,
+              ignore=shutil.ignore_patterns('.git', '.dart_tool', '.gradle', 'build'),
+          )
+          license_path = target / 'LICENSE'
+          license_path.write_text(
+              license_path.read_text(encoding='utf-8') + '\n\n' +
+              (root / 'native/ik_spatial/data/MIT-KEMAR-LICENSE').read_text(encoding='utf-8'),
+              encoding='utf-8',
+          )
+          unused = re.compile(r'package:mobile_scanner/|MobileScanner|assets/branding/yueyin/note-ribbons\.png')
+          for path in (root / 'lib').rglob('*.dart'):
+              if unused.search(path.read_text(encoding='utf-8')):
+                  raise SystemExit('精简资源仍有源码引用 ' + str(path.relative_to(root)))
+          spec_path = root / 'pubspec.yaml'
+          spec = spec_path.read_text(encoding='utf-8')
+          for pattern in (
+              r'(?m)^  mobile_scanner:[^\n]*\n',
+              r'(?m)^    - assets/branding/yueyin/note-ribbons\.png\n',
+              r'(?m)^    - path: assets/lyrics-fonts/\n      platforms: \[android\]\n',
+          ):
+              spec, count = re.subn(pattern, '', spec)
+              if count != 1:
+                  raise SystemExit('精简构建配置发生变化，请核对资源声明')
+          spec_path.write_text(spec, encoding='utf-8')
+          (root / 'pubspec_overrides.yaml').write_text(
+              'dependency_overrides:\n  just_audio:\n    path: .ik-packages/just_audio\n',
+              encoding='utf-8',
+          )
+          gradle_path = root / 'android/gradle.properties'
+          gradle = re.sub(
+              r'(?m)^org\.gradle\.jvmargs=.*$',
+              'org.gradle.jvmargs=-Xmx3G -XX:MaxMetaspaceSize=1G -XX:ReservedCodeCacheSize=256m',
+              gradle_path.read_text(encoding='utf-8'),
+          )
+          gradle_path.write_text(gradle + '\norg.gradle.workers.max=2\n', encoding='utf-8')
+          PY
+          python3 native/ik_spatial/prepare_android.py --package-dir .ik-packages/just_audio
+          python3 native/ik_impulse/prepare_android.py --package-dir .ik-packages/just_audio
+          flutter pub get --offline
+          python3 - <<'PY'
+          import json
+          import re
+          import subprocess
+          from pathlib import Path
+
+          pattern = re.compile(r'(?ms)^  ([A-Za-z0-9_]+):\n(?:(?!^  [A-Za-z0-9_]+:).)*?^    version: "([^"]+)"')
+          baseline = subprocess.check_output(['git', 'show', 'HEAD:pubspec.lock'], text=True)
+          original = dict(pattern.findall(baseline))
+          current = dict(pattern.findall(Path('pubspec.lock').read_text(encoding='utf-8')))
+          if not original or not current:
+              raise SystemExit('无法读取固定依赖版本')
+          changed = [name for name, version in current.items() if original.get(name) != version]
+          if changed:
+              raise SystemExit('精简后依赖版本发生变化 ' + ', '.join(changed))
+          packages = json.loads(Path('.dart_tool/package_config.json').read_text())['packages']
+          names = {package['name'] for package in packages}
+          required = {'qr_flutter', 'media_kit', 'just_audio', 'audio_service', 'flutter_secure_storage', 'path_provider'}
+          if not required <= names or 'mobile_scanner' in names:
+              raise SystemExit('精简后的必要依赖不完整')
+          PY
+
+      - name: 构建三种架构 APK
+        run: |
+          version="$(python3 -c "import json; print(json.load(open('ik-version.json'))['version'])")"
+          build="$(python3 -c "import json; print(json.load(open('ik-version.json'))['build'])")"
+          flutter build apk --release --split-per-abi --no-pub \
+            --target lib/main_video.dart --build-name "$version" --build-number "$build" \
+            --dart-define=IK_ANDROID_PAGE_PREVIEW=true \
+            --dart-define=IK_CLEAR_IMPULSE_PREVIEW=true \
+            --dart-define=IK_WORD_LYRICS_PREVIEW=true \
+            --dart-define=IK_COVER_THUMBNAIL_PREVIEW=true \
+            --dart-define=IK_SINGLE_FONT_PREVIEW=true
+
+      - name: 核验签名、架构与运行资源
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          import zipfile
+          from pathlib import Path
+
+          tools = Path(os.environ['ANDROID_HOME']) / 'build-tools/36.0.0'
+          output = Path('build/app/outputs/flutter-apk')
+          version = json.loads(Path('ik-version.json').read_text())
+          expected_certificate = 'e7ddc2327d50d557154d1f533201907dfe40ec5d145815792cc662bd0e5fa291'
+          if (output / 'app-release.apk').exists():
+              raise SystemExit('发现未分架构 APK')
+          for abi in ('arm64-v8a', 'armeabi-v7a', 'x86_64'):
+              apk = output / ('app-' + abi + '-release.apk')
+              certificate = subprocess.check_output(
+                  [str(tools / 'apksigner'), 'verify', '--verbose', '--print-certs', str(apk)],
+                  text=True,
+              )
+              match = re.search(r'Signer #1 certificate SHA-256 digest: ([0-9a-fA-F]{64})', certificate)
+              if not match or match.group(1).lower() != expected_certificate:
+                  raise SystemExit('APK 签名与当前安装版不一致 ' + abi)
+              subprocess.run([str(tools / 'zipalign'), '-c', '-P', '16', '4', str(apk)], check=True)
+              badging = subprocess.check_output([str(tools / 'aapt'), 'dump', 'badging', str(apk)], text=True)
+              if "package: name='app.videomusic.player'" not in badging:
+                  raise SystemExit('APK 应用身份不正确 ' + abi)
+              if "versionName='" + version['version'] + "'" not in badging:
+                  raise SystemExit('APK 版本不正确 ' + abi)
+              with zipfile.ZipFile(apk) as archive:
+                  names = set(archive.namelist())
+                  actual_abis = {name.split('/')[1] for name in names if name.startswith('lib/') and name.endswith('.so')}
+                  required = {
+                      'lib/' + abi + '/libapp.so',
+                      'lib/' + abi + '/libik_spatial.so',
+                      'lib/' + abi + '/libik_impulse.so',
+                      'assets/flutter_assets/assets/fonts/PingFangSC-Regular.otf',
+                  }
+                  if actual_abis != {abi} or not required <= names:
+                      raise SystemExit('APK 架构或原生音效资源不完整 ' + abi)
+                  if any(name.startswith('assets/flutter_assets/assets/lyrics-fonts/') for name in names):
+                      raise SystemExit('APK 仍包含备用字体 ' + abi)
+                  if any('libbarhopper' in name or 'mobile_scanner' in name or 'barcode_ui' in name for name in names):
+                      raise SystemExit('APK 仍包含未使用的扫码依赖 ' + abi)
+              print(apk.name + ' 校验通过')
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IK-Music-Android
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+            build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
+            build/app/outputs/flutter-apk/app-x86_64-release.apk
