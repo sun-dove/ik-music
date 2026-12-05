@@ -336,6 +336,7 @@ void main() {
         .map((request) => request.candidate.key)
         .toList();
     expect(tried, hasLength(4));
+    expect(tried, ['A:lossless', 'official:low', 'B:high', 'A:low']);
     expect(tried.toSet(), hasLength(tried.length));
     expect(fixture.requests[1].candidate.official, isTrue);
     expect(fixture.requests[1].candidate.quality, AudioLevel.low);
@@ -366,6 +367,7 @@ void main() {
     ))!;
     await tester.pump();
     expect(tried, isNot(contains(next.candidate.key)));
+    expect(next.candidate.key, 'A:high');
     expect(next.song, _song);
     expect(
       fixture.player.router.timeLeft!(),
@@ -415,7 +417,27 @@ Future<_Fixture> _mount(
     realtime: realtime,
   );
   final fixture = realtime
-      ? (await tester.runAsync(() async => create()))!
+      ? (await tester.runAsync(
+          () async => runZoned(
+            create,
+            zoneSpecification: ZoneSpecification(
+              createTimer: (self, parent, zone, duration, callback) =>
+                  parent.createTimer(
+                    zone,
+                    // VM Timer 截到整毫秒；真实截止夹具向上补齐精度，
+                    // 避免末轮超时在 DateTime 截止前不足一毫秒触发。
+                    Duration(
+                      milliseconds:
+                          (duration.inMicroseconds +
+                              Duration.microsecondsPerMillisecond -
+                              1) ~/
+                          Duration.microsecondsPerMillisecond,
+                    ),
+                    callback,
+                  ),
+            ),
+          ),
+        ))!
       : create();
   addTearDown(() => fixture.close(tester));
   await tester.pumpWidget(_NoticeHost(fixture));
