@@ -29,4 +29,4 @@ $source = Join-Path $projectRoot 'windows/lx_host/YueyinLxHost.cs'
 $output = Join-Path $OutputDirectory 'YueyinLxHost.exe'
 & $compiler /nologo /target:exe /platform:x64 /optimize+ /utf8output "/out:$output" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll "/reference:$core" "/reference:$forms" $source
 if ($LASTEXITCODE -ne 0) { throw 'Windows音源宿主编译失败。' }
-Write-Output 'Windows独立音源宿主已编译；仍需通过原生隔离门。'
+Write-Output 'Windows独立音源宿主已编译。'

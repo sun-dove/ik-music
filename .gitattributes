@@ -3,5 +3,4 @@ native/ik_spatial/*.sh text eol=lf
 native/ik_spatial/*.patch text eol=lf -whitespace
 native/ik_spatial/data/MIT-KEMAR-LICENSE text eol=lf
 # Android 品牌 XML 按原始字节校验身份，各平台检出统一使用 LF。
-assets/branding/dj-music/source/android/res/**/*.xml text eol=lf
 android/app/src/yueyin/res/**/*.xml text eol=lf

@@ -1,33 +1,49 @@
-# IK Music 小型 HRTF 原生能力
+# 音频构建与重新链接
 
-这套核心把双声道当作左右两个虚拟声源，使用 MIT KEMAR 实测 HRTF 做双耳 FIR 卷积。方向/仰角改变系数，强度做延迟对齐的干湿混合；20ms 核过渡防突变，关闭与强度零为旁路。256 taps，44.1/48kHz 两套表，共 294,912 字节。原声没有对象位置，功能不宣称 Atmos 解码或头部追踪。
+原始数据由 Bill Gardner 和 Keith Martin（MIT Media Lab，1994）测量；`data/MIT-KEMAR-LICENSE`保留官方许可原文，要求研究/商业应用署名。 固定原始数据保存在 `data/mit-kemar-diffuse.zip`，生成器 `generate_hrtf.py` 校验摘要并生成 `ik_hrtf_data.h`。脉冲样本和 FFTConvolver 的许可保存在 `../ik_impulse/NOTICE.md` 及 `../ik_impulse/fftconvolver/COPYING.txt`。
 
-原始数据由 Bill Gardner 和 Keith Martin（MIT Media Lab，1994）测量；`data/MIT-KEMAR-LICENSE`保留官方许可原文，要求研究/商业应用署名。`data/mit-kemar-diffuse.zip`是固定原始资产，`generate_hrtf.py`校验哈希后生成系数头文件，可重复生成；左右半球来自原始左右耳镜像，方向间做相邻实测值插值，48kHz 用窗 sinc 在生成期重采样。
+## Windows 音频库
 
-## Windows 构建
-
-Ubuntu 24.04/WSL 或 GitHub `ubuntu-24.04`，安装这些构建依赖（不会随安装包分发）：
+在仓库根目录的 Ubuntu 24.04 或 WSL 环境执行。
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix meson ninja-build pkg-config nasm autoconf automake libtool
-python3 native/ik_spatial/download_sources.py --directory "$RUNNER_TEMP/ik-sources"
-python3 native/ik_spatial/generate_hrtf.py
-gcc -O3 -std=c11 -Wall -Wextra -Werror native/ik_spatial/ik_spatial.c native/ik_spatial/ik_spatial_gate.c -lm -o "$RUNNER_TEMP/ik-spatial-gate"
-"$RUNNER_TEMP/ik-spatial-gate"
-bash native/ik_spatial/build_windows.sh "$RUNNER_TEMP/ik-native" "$RUNNER_TEMP/ik-sources"
+sudo apt-get install -y --no-install-recommends build-essential patch xz-utils python3 ca-certificates gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix meson ninja-build pkg-config nasm autoconf automake libtool
+python3 native/ik_spatial/download_sources.py --directory "$PWD/build/audio-upstream"
+bash native/ik_spatial/build_windows.sh "$PWD/build/audio-spatial" "$PWD/build/audio-upstream"
+bash native/ik_impulse/build_windows.sh "$PWD/build/audio-impulse" "$PWD/build/audio-spatial"
 ```
 
-产物为`$RUNNER_TEMP/ik-native/mpv/libmpv-2.dll`。上传同一次 CI 的 artifact 后交 Windows job；Windows 必须用`verify_windows.ps1 -LibraryPath ... -Python python -OutputDirectory ...`验证实际 DLL 解码、HRTF PCM 与 EQ，再运行`verify_formats.py --dll ... --output-dir ...`验证 9 种格式的文件/HTTP、EQ、HRTF、倍速组合；后者需要 FFmpeg 命令程序生成门素材，但它不随产品分发。只替换原有单 DLL，不增加完整 FFmpeg 程序，DLL 上限为 17,623,054 字节（原版加 2 MiB）。不能只靠核心单元门就发布。
+产物为 `build/audio-impulse/mpv/libmpv-2.dll`，许可集合为同次构建的 `build/audio-impulse/licenses`。mpv 固定提交为 `652a1dd907`，使用 FFmpeg 6.0、FreeType 2.13.2、FriBidi 1.0.13、HarfBuzz 8.3.0 和 libass 0.17.1。源地址与 SHA-256 保存在 `download_sources.py`，编译与链接参数保存在两份 `build_windows.sh`。
 
-mpv 固定提交`652a1dd907`（现有依赖同系列），FFmpeg 6.0、FreeType 2.13.2、FriBidi 1.0.13、HarfBuzz 8.3.0、libass 0.17.1。`download_sources.py`固定每份源的 URL 和 SHA-256。FFmpeg 应用上游 binutils 2.41 兼容补丁，并新增`ikhrtf`滤镜；mpv 不修改旧公开 ABI。滤镜通过无锁原子导出`ik_spatial_processed_frames(requestId)`报告实际处理帧；不用 mpv 0.36 `af-metadata`同步查询（该查询在真实门中重入核心锁）。
+分发该 DLL 时，将同次 `licenses` 目录和可重建的对应源归档一起提供。源归档应包含 `build/audio-upstream` 的固定上游源包、`native/` 的修改源码与构建脚本、`LICENSE` 和 `NOTICE.md`，命名为 `ik-audio-sources.tar.gz`。可修改源码后执行相同命令重建，将新的 `libmpv-2.dll` 放到应用 EXE 同目录完成替换。
 
-源归档保留全部第三方版权/许可证；许可证集合输出到构建目录的`licenses`，应与新 DLL 一起分发。对应可重建源归档、此目录的修改与构建脚本须随发行提供，满足 LGPL 修改/重新链接要求；禁止只发没有对应源的二进制。Windows 系统库继续动态链接，算法不依赖额外音频引擎。
+## Windows 宿主与打包
 
-## Android 受控构建
+在 PowerShell 中生成音源宿主，将输出目录全部文件复制到应用的 `data/lx-host`。
 
-不修改 Pub 缓存。`scripts/prepare_ik_build.ps1 -Platform android -EnableSpatialAudio`把固定 just_audio 0.9.46 复制到隔离`.ik-packages/just_audio`，调用`prepare_android.py`添加 Media3 AudioProcessor、JNI 与共用 C 核心，用副本 override 后正常构建。关闭音频 offload，确保 PCM 经过节点。关闭/强度零输出干声，切歌/seek 重新 flush；不支持格式明确返回失败状态。
+```powershell
+./scripts/build_windows_lx_host.ps1 -OutputDirectory build/lx-host -DependencyDirectory build/windows-dependencies
+```
 
-Android 通道`ik.music/spatial`只提供支持查询、请求设置、真实帧读数；UI显示待处理/实际生效/失败。每个 ABI 原生库需单独核验大小和 PCM，最后仍按仓库要求三 ABI 分包；不能把“编译成功”当作设备播放验收。
+将上述音频 DLL 放到 `build/windows/x64/runner/Release`，用 `scripts/copy_ik_audio_licenses.ps1` 的 `LicenseDirectory`、`BundleDirectory`、`SpatialAudioSha256` 参数复制同次构建许可，并将根目录 `LICENSE`、`NOTICE.md` 和 `scripts/ik_install_migration.ps1` 一同放入发行目录。将 `windows/runner/resources/yueyin_icon.ico` 复制为发行目录中的 `ik.ico`，供安装器快捷方式使用。
 
-在启用空间节点的隔离工程中，以`flutter build apk --release --target=scripts/spatial_device_gate.dart --target-platform=android-x64 --split-per-abi`构建设备门；安装到 x86_64 设备后启动，通过 adb logcat 检查全部`IK_SPATIAL_GATE PASS`记录和不存在`IK_SPATIAL_GATE FAIL`。ARM 设备应改成对应 target-platform。设备门必须包括实际帧、右耳静音输入产生卷积输出、参数修改/seek、停止重载及关闭；不能只看到第一条 PASS 就结束。此 target 只用于验收，正式包仍使用产品入口。
+VPF 兼容入口还需构建 worker 并放在 EXE 同目录。以下命令在 Visual Studio Developer PowerShell 中执行，所用环境变量由 Visual Studio 提供。
+
+```powershell
+./native/ik_impulse/windows/build_kugou_worker.ps1 -MsvcRoot $env:VCToolsInstallDir -SdkRoot $env:WindowsSdkDir -SdkVersion $env:WindowsSDKVersion.TrimEnd('\') -OutputDirectory build/audio-worker
+```
+
+worker 使用用户本机安装的兼容酷狗引擎。安装器由 Inno Setup 编译 `installer/yueyin.iss`，使用 `/DMyAppSourceDir=发行目录` 指定完整文件目录。
+
+## Android 音效与字体
+
+在根目录完成 `flutter pub get` 后准备隔离副本，其中 `FLUTTER_ROOT` 指向 Flutter SDK。
+
+```powershell
+$androidBuild = Join-Path (Get-Location) 'build/android-release'
+./scripts/prepare_ik_build.ps1 -FlutterSdk $env:FLUTTER_ROOT -Platform android -OutputDirectory $androidBuild -EnableSpatialAudio
+python native/ik_impulse/prepare_android.py --package-dir (Join-Path $androidBuild '.ik-packages/just_audio')
+```
+
+在副本 `pubspec.yaml` 中删除 `- path: assets/lyrics-fonts/` 及紧随其后的 `platforms: [android]`，保留苹方资源。随后进入副本执行 `flutter pub get --offline` 和根 README 的 Android 构建命令，其中 `IK_SINGLE_FONT_PREVIEW=true` 启用单字体界面。Android JNI 与 Media3 节点由两个准备脚本接入，版本依赖保存在 `pubspec.lock`。

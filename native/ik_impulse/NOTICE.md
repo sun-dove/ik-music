@@ -31,4 +31,4 @@ https://github.com/HiFi-LoFi/FFTConvolver
 
 48 kHz 的左右声道主峰位于 5995 帧，约 124896 微秒。44.1 kHz 的左右声道主峰位于 5508 帧，约 124898 微秒。主峰延后会用于歌词时间补偿。分块尺寸为 256，卷积接口支持任意长度输入，输出与输入帧数相同。启用时先保持原声并向卷积核填入一个主峰时长的历史，再进行 150 ms 交叉过渡。关闭使用 150 ms 交叉过渡。
 
-可复核的生成程序为 generate_clear.py，详细参数为 data/clear-profile.json。
+生成参数及处理步骤保存在 generate_clear.py。

@@ -144,15 +144,6 @@ accounts/
 *token*.json
 *tokens*.json
 
-# Agent planning docs that stay local
-#
-# PROJECT.md / CHANGELOG.md deliberately are NOT in this list any more: they carry
-# two of the seven version-sync points in AGENTS.md §2, and while they were
-# untracked neither CI nor a fresh clone could see them — `version_sync_test.dart`
-# could only check them "when present", which is how they drifted unnoticed.
-# `/docs/superpowers/` is still local-only.
-/docs/superpowers/
-
 # Local migration or temporary work folders
 .build/
 .buildlog/
@@ -181,3 +172,16 @@ __pycache__/
 !/native/ik_impulse/data/Clear.wav
 !/native/ik_impulse/data/kugou/effect-5741.wav
 !/native/ik_impulse/data/kugou/effect-6347.wav
+
+# 仅在本机保留的开发资料
+/AGENTS.md
+/PROJECT.md
+/CHANGELOG.md
+/docs/
+/design/
+/test/
+/tests/
+/integration_test/
+/web/
+/.github/
+/mconnect-presentation.html

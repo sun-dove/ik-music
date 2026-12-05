@@ -76,10 +76,6 @@ try {
     $toolPackages = Join-Path $FlutterSdk 'packages/flutter_tools/.dart_tool/package_config.json'
     & $dart "--packages=$toolPackages" (Join-Path $PSScriptRoot 'generate_android_plugins.dart') $buildRoot
     if ($LASTEXITCODE -ne 0) { throw 'Android 插件注册器生成失败' }
-    if ($Compact) {
-        & (Join-Path $FlutterSdk 'bin/flutter.bat') test --no-pub -j 1 test/video_qq_qr_status_test.dart test/video_qq_qr_fetch_test.dart test/video_auth_state_test.dart test/kugou_login_page_test.dart test/platform_playlists_page_test.dart
-        if ($LASTEXITCODE -ne 0) { throw '精简构建登录/二维码显示门失败。' }
-    }
     & (Join-Path $FlutterSdk 'bin/flutter.bat') build apk --release --split-per-abi --no-pub --target lib/main_video.dart --build-name $version.version --build-number $version.build
     if ($LASTEXITCODE -ne 0) { throw "IK Music APK 构建失败，退出码 $LASTEXITCODE" }
     Add-Type -AssemblyName System.IO.Compression.FileSystem

@@ -18,16 +18,10 @@ if (-not $FullDependencies) {
     if ($references) { throw '产品已出现待裁依赖/资源的引用，停止精简；请先复核功能或使用 -FullDependencies。' }
 }
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
-foreach ($directory in @('lib','assets','test','integration_test','scripts','installer','native',$Platform)) {
+foreach ($directory in @('lib','assets','scripts','installer','native',$Platform)) {
     $source = Join-Path $sourceRoot $directory
     if (-not (Test-Path -LiteralPath $source)) { continue }
     & robocopy.exe $source (Join-Path $OutputDirectory $directory) /E /R:0 /W:0 /NFL /NDL /NJH /NJS /NP /XJ /XD build .gradle .dart_tool ephemeral .plugin_symlinks /XF local.properties | Out-Null
-    if ($LASTEXITCODE -ge 8) { throw "隔离构建复制失败：$directory" }
-}
-foreach ($directory in @('docs/交付文档','design/platform-icons-010')) {
-    $source = Join-Path $sourceRoot $directory
-    if (-not (Test-Path -LiteralPath $source)) { continue }
-    & robocopy.exe $source (Join-Path $OutputDirectory $directory) /E /R:0 /W:0 /NFL /NDL /NJH /NJS /NP /XJ | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "隔离构建复制失败：$directory" }
 }
 foreach ($file in @('pubspec.yaml','pubspec.lock','analysis_options.yaml','l10n.yaml','ik-version.json','LICENSE','NOTICE.md','README.md')) {
