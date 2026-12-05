@@ -1,3 +1,5 @@
+import '../../../l10n/ik_workspace_strings.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -48,7 +50,7 @@ Future<SongActionResult?> showIkMobileSongMenu(
                 ListTile(
                   key: const ValueKey('ik-mobile-song-play'),
                   leading: const Icon(Icons.play_arrow_rounded),
-                  title: const Text('播放'),
+                  title: const Text(IkWorkspaceStrings.play),
                   onTap: () => Navigator.pop(sheet, playback),
                 ),
               for (final action in [

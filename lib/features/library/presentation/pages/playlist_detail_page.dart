@@ -1,3 +1,5 @@
+import '../../../../l10n/ik_library_revision_strings.dart';
+
 import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
@@ -550,7 +552,12 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
       return Column(
         children: [
           ListTile(
-            title: Text('已读取 ${songs.length} 首，${failure.message}'),
+            title: Text(
+              IkLibraryRevisionStrings.partiallyLoaded(
+                songs.length,
+                failure.message,
+              ),
+            ),
             trailing: TextButton(
               onPressed: _load,
               child: Text(context.l10n.commonRetry),
@@ -1039,7 +1046,7 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
                         Icons.drag_handle,
                         size: 20,
                         color: cs.outline,
-                        semanticLabel: '拖动排序',
+                        semanticLabel: IkPlaylistTableStrings.reorder,
                       ),
                     ),
                   ),
@@ -1070,7 +1077,7 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
                     Icons.drag_handle,
                     size: 20,
                     color: cs.outline,
-                    semanticLabel: '拖动排序',
+                    semanticLabel: IkPlaylistTableStrings.reorder,
                   ),
                 )
               : Text(

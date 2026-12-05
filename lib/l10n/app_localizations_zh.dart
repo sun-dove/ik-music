@@ -190,9 +190,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get customColor => '自定义颜色';
 
   @override
-  String get defaultLabel => '默认';
-
-  @override
   String get audioFade => '淡入淡出';
 
   @override

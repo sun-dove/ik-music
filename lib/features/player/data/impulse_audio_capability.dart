@@ -1,3 +1,5 @@
+import '../../../l10n/ik_impulse_strings.dart';
+
 class ImpulsePreset {
   const ImpulsePreset({
     required this.id,
@@ -10,15 +12,43 @@ class ImpulsePreset {
 }
 
 const impulsePresets = <ImpulsePreset>[
-  ImpulsePreset(id: 0, name: 'Clear 音效', author: 'Sakura'),
-  ImpulsePreset(id: 35, name: 'SRS 3D音效', author: '蝰蛇音效'),
-  ImpulsePreset(id: 109, name: 'TruStadio Pro环绕音效', author: '蝰蛇音效'),
-  ImpulsePreset(id: 211, name: '酷狗M1耳机音效', author: '蝰蛇音效'),
-  ImpulsePreset(id: 255, name: 'XHIFI音效Pro', author: 'Archy'),
-  ImpulsePreset(id: 4371, name: '麒麟音效·中华有为', author: '超声巨无霸'),
-  ImpulsePreset(id: 5895, name: '然音-原声HiFi', author: '超声巨无霸'),
-  ImpulsePreset(id: 6347, name: '疯狂HiFi', author: '魔客'),
-  ImpulsePreset(id: 5741, name: '全景Sound™临场影院', author: '帐号已注销'),
+  ImpulsePreset(id: 0, name: IkImpulseStrings.clearName, author: 'Sakura'),
+  ImpulsePreset(
+    id: 35,
+    name: IkImpulseStrings.srsName,
+    author: IkImpulseStrings.viperAuthor,
+  ),
+  ImpulsePreset(
+    id: 109,
+    name: IkImpulseStrings.truStudioName,
+    author: IkImpulseStrings.viperAuthor,
+  ),
+  ImpulsePreset(
+    id: 211,
+    name: IkImpulseStrings.kugouM1Name,
+    author: IkImpulseStrings.viperAuthor,
+  ),
+  ImpulsePreset(id: 255, name: IkImpulseStrings.xhifiName, author: 'Archy'),
+  ImpulsePreset(
+    id: 4371,
+    name: IkImpulseStrings.kirinName,
+    author: IkImpulseStrings.ultrasoundAuthor,
+  ),
+  ImpulsePreset(
+    id: 5895,
+    name: IkImpulseStrings.naturalHifiName,
+    author: IkImpulseStrings.ultrasoundAuthor,
+  ),
+  ImpulsePreset(
+    id: 6347,
+    name: IkImpulseStrings.crazyHifiName,
+    author: IkImpulseStrings.mokeAuthor,
+  ),
+  ImpulsePreset(
+    id: 5741,
+    name: IkImpulseStrings.cinemaName,
+    author: IkImpulseStrings.deletedAccountAuthor,
+  ),
 ];
 
 ImpulsePreset impulsePresetById(int id) => impulsePresets.firstWhere(
@@ -121,22 +151,22 @@ class VpfImportException extends FormatException {
 }
 
 String vpfImportErrorMessage(int code) => switch (code) {
-  1 => '无法读取 VPF 配置或配套脉冲文件',
-  2 => 'VPF 配置损坏或版本不支持',
-  3 => '这份 VPF 包含尚未支持的模块或参数',
-  4 => 'VPF 配置或配套脉冲超过资源限制',
-  5 => 'VPF 配置包含无效数值',
-  6 => '音效编号已被其他配置使用，请重新添加',
-  7 => '这份 VPF 需要配套的 WAV 或 IRS 脉冲文件',
-  _ => 'VPF 音效准备失败，请重新选择',
+  1 => IkImpulseStrings.vpfReadFailed,
+  2 => IkImpulseStrings.vpfInvalid,
+  3 => IkImpulseStrings.vpfModulesUnsupported,
+  4 => IkImpulseStrings.vpfResourceLimit,
+  5 => IkImpulseStrings.vpfInvalidValues,
+  6 => IkImpulseStrings.idConflict,
+  7 => IkImpulseStrings.vpfImpulseRequired,
+  _ => IkImpulseStrings.vpfPrepareFailed,
 };
 
 String impulseImportErrorMessage(int code) => switch (code) {
-  1 => '无法读取音效文件，请重新选择',
-  2 => '音效文件损坏或 WAV 数据不完整',
-  3 => '支持单声道或双声道的 PCM、浮点 WAV/IRS 音效文件',
-  4 => '音效文件过大，请选择长度不超过 10 秒的脉冲文件',
-  5 => '音效文件包含无效数值或全部静音',
-  6 => '音效准备所需内存不足，请关闭部分音效后重试',
-  _ => '音效文件导入失败，请重新选择',
+  1 => IkImpulseStrings.importReadFailed,
+  2 => IkImpulseStrings.importInvalid,
+  3 => IkImpulseStrings.importSupportedFormats,
+  4 => IkImpulseStrings.importTooLarge,
+  5 => IkImpulseStrings.importInvalidValues,
+  6 => IkImpulseStrings.importMemoryUnavailable,
+  _ => IkImpulseStrings.importFailedRetry,
 };

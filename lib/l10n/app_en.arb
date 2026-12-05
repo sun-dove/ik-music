@@ -71,7 +71,6 @@
   "floatingLyricsStrokeWidth": "Stroke width",
   "floatingLyricsShadowOpacity": "Shadow strength",
   "customColor": "Custom colour",
-  "defaultLabel": "Default",
 
   "audioFade": "Crossfade",
   "audioFadeSubtitle": "Smoothly ramp the volume on play/pause; off by default",

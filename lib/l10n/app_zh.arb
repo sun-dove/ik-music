@@ -71,7 +71,6 @@
   "floatingLyricsStrokeWidth": "描边强度",
   "floatingLyricsShadowOpacity": "阴影强度",
   "customColor": "自定义颜色",
-  "defaultLabel": "默认",
 
   "audioFade": "淡入淡出",
   "audioFadeSubtitle": "播放、暂停时平滑调整音量，默认关闭",

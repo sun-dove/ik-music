@@ -1,3 +1,6 @@
+import '../../../l10n/ik_song_comment_strings.dart';
+import '../../../l10n/ik_impulse_strings.dart';
+
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui show Gradient;
@@ -296,7 +299,7 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
       await _fontLibrary.ensure(family);
     } catch (_) {
       if (mounted && _savedStyle.fontFamily == family) {
-        _fontIssue = '上次选择的字体无法读取，已沿用应用字体';
+        _fontIssue = IkLyricsStyleStrings.savedFontUnavailable;
       }
     }
     if (mounted && (ikSingleFontPreview || _savedStyle.fontFamily == family)) {
@@ -419,7 +422,7 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
             } on FormatException catch (e) {
               issue = e.message;
             } catch (_) {
-              issue = '字体无法载入或保存，请选择有效的 TTF 或 OTF';
+              issue = IkLyricsStyleStrings.fontLoadSaveFailed;
             } finally {
               if (context.mounted) update(() => saving = false);
             }
@@ -525,7 +528,7 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
       context,
       sheetKey: 'ik-mobile-effects-sheet',
       closeKey: 'ik-mobile-effects-close',
-      title: '快捷音效',
+      title: IkImpulseStrings.quickEffects,
       fitContent: true,
       child: Builder(
         builder: (context) => ikMobileQuickEffects(
@@ -1288,7 +1291,7 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
                       children: [
                         _icon(
                           key: const ValueKey('ik-mobile-player-comments'),
-                          label: '歌曲评论',
+                          label: IkSongCommentStrings.title,
                           icon: Icons.chat_bubble_outline_rounded,
                           onPressed: () => _withDiscCovered(
                             () =>
@@ -1297,7 +1300,7 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
                         ),
                         _icon(
                           key: const ValueKey('ik-mobile-player-effects'),
-                          label: '音效',
+                          label: IkImpulseStrings.effects,
                           icon: Icons.graphic_eq_rounded,
                           onPressed: () => _withDiscCovered(_quickEffects),
                         ),

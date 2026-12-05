@@ -1,3 +1,4 @@
+import 'l10n/ik_impulse_strings.dart';
 import 'l10n/source_strings.dart';
 
 import 'dart:async';
@@ -100,11 +101,11 @@ Future<void> main() async {
       'pako 2.1.0',
     ], await rootBundle.loadString('assets/lx-runtime/pako-LICENSE'));
     yield LicenseEntryWithLineBreaks([
-      'Android Open Source Project · 经典均衡器预设',
+      IkImpulseStrings.aospLicenseName,
     ], await rootBundle.loadString('assets/audio-effects/AOSP-LICENSE'));
     if (ikClearImpulsePreviewEnabled) {
       yield LicenseEntryWithLineBreaks(
-        ['Sakura · Clear· 公开脉冲'],
+        [IkImpulseStrings.clearLicenseName],
         await rootBundle.loadString(
           'assets/audio-effects/Clear-impulse-NOTICE',
         ),

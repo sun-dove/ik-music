@@ -1,3 +1,5 @@
+import '../../l10n/ik_lyrics_style_strings.dart';
+
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -57,7 +59,9 @@ class WindowsAppearance extends ChangeNotifier {
     if (selected?.family == family && selected?.label != null) {
       return selected!.label!;
     }
-    return useBundledPingFang && family == 'IkPingFangSC' ? '苹方' : family;
+    return useBundledPingFang && family == 'IkPingFangSC'
+        ? IkLyricsStyleStrings.pingFang
+        : family;
   }
 
   String get activeFontName {
@@ -73,13 +77,15 @@ class WindowsAppearance extends ChangeNotifier {
     if (selected != null) {
       return selected.label ?? fontDisplayName(selected.family);
     }
-    return useBundledPingFang ? '苹方' : WindowsMusicStrings.defaultFont;
+    return useBundledPingFang
+        ? IkLyricsStyleStrings.pingFang
+        : WindowsMusicStrings.defaultFont;
   }
 
   String get currentFontLabel => fontError == null
       ? fontLabel
       : useBundledPingFang
-      ? '苹方'
+      ? IkLyricsStyleStrings.pingFang
       : WindowsMusicStrings.defaultFont;
   static Color backgroundOverlay(Brightness brightness) =>
       (brightness == Brightness.dark

@@ -1,3 +1,4 @@
+import '../../l10n/ik_library_revision_strings.dart';
 import '../../l10n/expanded_strings.dart';
 
 import 'package:dio/dio.dart';
@@ -158,13 +159,17 @@ class VideoKugouCatalog {
       (playlist) =>
           !playlist.collected &&
           playlist.editId != null &&
-          const {'我喜欢', '我的收藏', '我喜欢的音乐'}.contains(playlist.name.trim()),
+          const {
+            '我喜欢', // i18n-exempt: 酷狗喜欢歌单的协议名称
+            '我的收藏', // i18n-exempt: 酷狗喜欢歌单的协议名称
+            '我喜欢的音乐', // i18n-exempt: 酷狗喜欢歌单的协议名称
+          }.contains(playlist.name.trim()),
     );
     if (candidates.length > 1) {
       return const VideoLibrary(
         error: VideoFailure(
           VideoFailureKind.invalidResponse,
-          '酷狗返回了多个同名喜欢歌单，请在我的歌单中打开查看',
+          IkLibraryRevisionStrings.multipleKugouLikes,
           canRetry: true,
         ),
       );

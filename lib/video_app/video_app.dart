@@ -1,3 +1,5 @@
+import '../l10n/ik_song_comment_strings.dart';
+import '../l10n/ik_library_revision_strings.dart';
 import '../l10n/source_strings.dart';
 
 import '../l10n/video_strings.dart';
@@ -1086,7 +1088,12 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
         if (library.error case final error?) {
           _notice(error.message);
         } else if (library.complete) {
-          _notice('${videoPlatformLabel(platform)}收藏已同步，共 ${library.loaded} 首');
+          _notice(
+            IkLibraryRevisionStrings.platformLikesSynced(
+              videoPlatformLabel(platform),
+              library.loaded,
+            ),
+          );
         }
       }
     } finally {
@@ -2501,7 +2508,7 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
             (_windowsPagePreview ||
                 (widget.mobileExperience && ikAndroidPagePreviewEnabled)))
           SongMenuExtraAction(
-            label: '歌曲评论',
+            label: IkSongCommentStrings.title,
             icon: Icons.chat_bubble_outline_rounded,
             onSelected: () async {
               await showIkSongComments(

@@ -1,3 +1,5 @@
+import '../../l10n/ik_impulse_strings.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -22,7 +24,7 @@ class IkQuickEffectsButton extends StatelessWidget {
     useRootOverlay: true,
     menuChildren: [_EffectsMenu(onAudioSettings: onAudioSettings)],
     builder: (_, controller, _) => IconButton(
-      tooltip: '快捷音效',
+      tooltip: IkImpulseStrings.quickEffects,
       onPressed: () =>
           controller.isOpen ? controller.close() : controller.open(),
       icon: const Icon(Icons.graphic_eq_rounded, size: 23),
@@ -55,7 +57,7 @@ class _EffectsMenu extends ConsumerWidget {
         : ref.watch(ikImpulseLibraryProvider);
     final impulseName =
         impulseLibrary?.presetById(impulse?.desired.presetId ?? 0)?.name ??
-        '音效';
+        IkImpulseStrings.effects;
     final hasImpulseSelection =
         impulseLibrary?.presets.any(
           (preset) => preset.id == impulse?.desired.presetId,
@@ -75,7 +77,7 @@ class _EffectsMenu extends ConsumerWidget {
       try {
         await change();
       } catch (_) {
-        showIssue('音效未能保存，请重试');
+        showIssue(IkImpulseStrings.saveFailed);
       }
     }
 
@@ -139,11 +141,11 @@ class _EffectsMenu extends ConsumerWidget {
             _ => null,
           },
           label: switch (spatial.status) {
-            IkSpatialStatus.failed => '耳机 3D 环绕 · 重试',
-            IkSpatialStatus.unsupported => '耳机 3D 环绕 · 不支持',
-            IkSpatialStatus.waiting => '耳机 3D 环绕 · 等待播放',
-            IkSpatialStatus.applying => '耳机 3D 环绕 · 切换中',
-            _ => '耳机 3D 环绕',
+            IkSpatialStatus.failed => IkImpulseStrings.spatialRetry,
+            IkSpatialStatus.unsupported => IkImpulseStrings.spatialUnsupported,
+            IkSpatialStatus.waiting => IkImpulseStrings.spatialWaiting,
+            IkSpatialStatus.applying => IkImpulseStrings.spatialApplying,
+            _ => IkImpulseStrings.spatialName,
           },
         ),
         if (impulse != null) ...[
@@ -167,11 +169,17 @@ class _EffectsMenu extends ConsumerWidget {
             label: switch (impulse.status) {
               IkImpulseStatus.failed =>
                 impulse.desired.enabled
-                    ? '$impulseName · 关闭'
-                    : '$impulseName · 重试',
-              IkImpulseStatus.unsupported => '$impulseName · 不支持',
-              IkImpulseStatus.waiting => '$impulseName · 等待播放',
-              IkImpulseStatus.applying => '$impulseName · 切换中',
+                    ? IkImpulseStrings.presetOff(impulseName)
+                    : IkImpulseStrings.presetRetry(impulseName),
+              IkImpulseStatus.unsupported => IkImpulseStrings.presetUnavailable(
+                impulseName,
+              ),
+              IkImpulseStatus.waiting => IkImpulseStrings.presetWaiting(
+                impulseName,
+              ),
+              IkImpulseStatus.applying => IkImpulseStrings.presetApplying(
+                impulseName,
+              ),
               _ => impulseName,
             },
           ),
@@ -192,7 +200,7 @@ class _EffectsMenu extends ConsumerWidget {
             ),
           ),
         entry(
-          '关闭均衡器',
+          IkImpulseStrings.disableEqualizer,
           !settings.equalizerEnabled,
           () => notifier.setEqualizerEnabled(false),
         ),
@@ -203,10 +211,14 @@ class _EffectsMenu extends ConsumerWidget {
             () => notifier.setQuickEqualizerPreset(preset),
           ),
         if (settings.beforeQuickPreset != null)
-          entry('恢复原调音', false, () => notifier.setQuickEqualizerPreset(null))
+          entry(
+            IkImpulseStrings.restoreTuning,
+            false,
+            () => notifier.setQuickEqualizerPreset(null),
+          )
         else
           entry(
-            '我的调音 · ${settings.equalizerPreset.displayName}',
+            IkImpulseStrings.myTuning(settings.equalizerPreset.displayName),
             settings.equalizerEnabled,
             () => notifier.setEqualizerEnabled(true),
           ),
@@ -224,7 +236,9 @@ class _EffectsMenu extends ConsumerWidget {
         action(
           leadingIcon: const Icon(Icons.tune_rounded, size: 18),
           onPressed: onAudioSettings,
-          label: mobile ? '播放与音效设置' : '调节均衡器…',
+          label: mobile
+              ? IkImpulseStrings.audioSettings
+              : IkImpulseStrings.adjustEqualizer,
         ),
         if (mobile)
           action(
@@ -238,12 +252,14 @@ class _EffectsMenu extends ConsumerWidget {
                           .instance
                           .activeAndroidAudioSessionId,
                     );
-                if (!opened) showIssue('此设备未提供系统音效面板');
+                if (!opened) {
+                  showIssue(IkImpulseStrings.systemEffectsUnavailable);
+                }
               } catch (_) {
-                showIssue('未能打开系统音效面板，请重试');
+                showIssue(IkImpulseStrings.systemEffectsFailed);
               }
             },
-            label: '系统音效',
+            label: IkImpulseStrings.systemEffects,
           )
         else
           action(
@@ -258,9 +274,9 @@ class _EffectsMenu extends ConsumerWidget {
               } catch (_) {
                 // 部分 Windows 版本或系统策略会拒绝打开声音设置。
               }
-              showIssue('未能打开 Windows 声音设置');
+              showIssue(IkImpulseStrings.windowsSoundSettingsFailed);
             },
-            label: 'Windows 声音设置',
+            label: IkImpulseStrings.windowsSoundSettings,
           ),
       ],
     );

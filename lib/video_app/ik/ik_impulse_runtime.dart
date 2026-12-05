@@ -106,14 +106,15 @@ class IkImpulseCoordinator extends StateNotifier<IkImpulseState> {
       ? presetLookup!(id)
       : impulsePresets.where((preset) => preset.id == id).firstOrNull;
 
-  String _presetName(int id) => _preset(id)?.name ?? '导入音效';
+  String _presetName(int id) =>
+      _preset(id)?.name ?? IkImpulseStrings.importedName;
 
   Future<void> validateImport(String path) {
     final operation = _importValidation.then((_) async {
       final backend = capability();
       if (backend is! ImpulseImportCapable ||
           !await (backend as ImpulseImportCapable).supportsImpulseImports()) {
-        throw UnsupportedError('当前音频引擎不支持导入音效，请使用支持导入的预览版');
+        throw UnsupportedError(IkImpulseStrings.importRequiresPreview);
       }
       const validationId = -2147483647;
       final imports = backend as ImpulseImportCapable;
@@ -142,7 +143,7 @@ class IkImpulseCoordinator extends StateNotifier<IkImpulseState> {
       final backend = capability();
       if (backend is! VpfImportCapable ||
           !await (backend as VpfImportCapable).supportsVpfImports()) {
-        throw UnsupportedError('VPF 音效需要本机已安装的受支持酷狗 Windows 引擎');
+        throw UnsupportedError(IkImpulseStrings.vpfEngineRequired);
       }
       const validationId = -2147483647;
       final imports = backend as VpfImportCapable;
@@ -166,7 +167,7 @@ class IkImpulseCoordinator extends StateNotifier<IkImpulseState> {
       if (backend is! KugouBuiltinEffectCapable ||
           backend is! VpfImportCapable ||
           !await supportsVpfImports()) {
-        throw UnsupportedError('3D 丽音需要本机已安装的受支持酷狗 Windows 引擎');
+        throw UnsupportedError(IkImpulseStrings.kugou3dEngineRequired);
       }
       const validationId = -2147483647;
       try {
@@ -187,7 +188,7 @@ class IkImpulseCoordinator extends StateNotifier<IkImpulseState> {
       await _queue(const ImpulseSettings());
       if (state.status == IkImpulseStatus.failed ||
           state.desired.presetId == id && state.desired.enabled) {
-        throw StateError('音效关闭失败，请重试');
+        throw StateError(IkImpulseStrings.disableFailed);
       }
     }
     if (id < 0) {
@@ -357,7 +358,7 @@ class IkImpulseCoordinator extends StateNotifier<IkImpulseState> {
         if (format == 'kugou3d') {
           if (backend is! KugouBuiltinEffectCapable ||
               !await supportsVpfImports()) {
-            throw UnsupportedError('3D 丽音需要本机已安装的受支持酷狗 Windows 引擎');
+            throw UnsupportedError(IkImpulseStrings.kugou3dEngineRequired);
           }
           await (backend as KugouBuiltinEffectCapable).importKugouBuiltin(
             desired.presetId,
@@ -366,10 +367,12 @@ class IkImpulseCoordinator extends StateNotifier<IkImpulseState> {
         } else if (format == 'vpf') {
           if (backend is! VpfImportCapable ||
               !await (backend as VpfImportCapable).supportsVpfImports()) {
-            throw UnsupportedError('VPF 音效需要本机已安装的受支持酷狗 Windows 引擎');
+            throw UnsupportedError(IkImpulseStrings.vpfEngineRequired);
           }
           final path = await importedFilePath?.call(desired.presetId);
-          if (path == null) throw const FormatException('导入音效文件不存在，请重新添加');
+          if (path == null) {
+            throw const FormatException(IkImpulseStrings.importedFileMissing);
+          }
           await (backend as VpfImportCapable).importVpfFile(
             desired.presetId,
             path,
@@ -379,10 +382,12 @@ class IkImpulseCoordinator extends StateNotifier<IkImpulseState> {
           if (backend is! ImpulseImportCapable ||
               !await (backend as ImpulseImportCapable)
                   .supportsImpulseImports()) {
-            throw UnsupportedError('当前音频引擎不支持导入音效');
+            throw UnsupportedError(IkImpulseStrings.importsUnsupported);
           }
           final path = await importedFilePath?.call(desired.presetId);
-          if (path == null) throw const FormatException('导入音效文件不存在，请重新添加');
+          if (path == null) {
+            throw const FormatException(IkImpulseStrings.importedFileMissing);
+          }
           await (backend as ImpulseImportCapable).importImpulseFile(
             desired.presetId,
             path,

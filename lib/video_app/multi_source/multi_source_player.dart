@@ -1,3 +1,4 @@
+import '../../l10n/ik_impulse_strings.dart';
 import '../../l10n/source_strings.dart';
 
 import 'dart:async';
@@ -303,7 +304,7 @@ class _SourceAudio
   @override
   Future<void> importImpulseFile(int presetId, String path) {
     if (delegate is! ImpulseImportCapable) {
-      throw UnsupportedError('当前音频引擎不支持导入音效');
+      throw UnsupportedError(IkImpulseStrings.importsUnsupported);
     }
     return (delegate as ImpulseImportCapable).importImpulseFile(presetId, path);
   }
@@ -322,7 +323,7 @@ class _SourceAudio
   @override
   Future<void> importVpfFile(int presetId, String path, {String? impulsePath}) {
     if (delegate is! VpfImportCapable) {
-      throw UnsupportedError('当前音频引擎不支持 VPF 配置');
+      throw UnsupportedError(IkImpulseStrings.vpfUnsupported);
     }
     return (delegate as VpfImportCapable).importVpfFile(
       presetId,
@@ -340,7 +341,7 @@ class _SourceAudio
   @override
   Future<void> importKugouBuiltin(int presetId, int effectType) {
     if (delegate is! KugouBuiltinEffectCapable) {
-      throw UnsupportedError('当前音频引擎不支持经典 3D 丽音');
+      throw UnsupportedError(IkImpulseStrings.kugou3dUnsupported);
     }
     return (delegate as KugouBuiltinEffectCapable).importKugouBuiltin(
       presetId,

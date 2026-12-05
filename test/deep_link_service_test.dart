@@ -59,19 +59,30 @@ void main() {
   Future<List<InboundLinkOutcome>> run(
     _FakeLinkSource source, {
     void Function()? afterStart,
-    Duration wait = const Duration(milliseconds: 50),
+    bool expectOutcome = true,
   }) async {
     final outcomes = <InboundLinkOutcome>[];
+    final received = Completer<void>();
     final service = DeepLinkService(
       source: source,
       handler: InboundLinkHandler(playlists: playlists),
-      onOutcome: outcomes.add,
+      onOutcome: (outcome) {
+        outcomes.add(outcome);
+        if (!received.isCompleted) received.complete();
+      },
     );
-    await service.start();
-    afterStart?.call();
-    await Future<void>.delayed(wait);
-    await service.dispose();
-    await source.close();
+    try {
+      await service.start();
+      afterStart?.call();
+      if (expectOutcome) {
+        await received.future.timeout(const Duration(seconds: 5));
+      }
+      // 冷启动重放由微任务投递，等待本轮事件完成后再断言只有一次结果。
+      await Future<void>.delayed(Duration.zero);
+    } finally {
+      await service.dispose();
+      await source.close();
+    }
     return outcomes;
   }
 
@@ -165,7 +176,7 @@ void main() {
       initial: Uri.parse('mconnect://unknown?x=1'),
     );
 
-    final outcomes = await run(source);
+    final outcomes = await run(source, expectOutcome: false);
 
     expect(outcomes, isEmpty);
   });

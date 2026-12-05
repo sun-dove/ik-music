@@ -260,7 +260,7 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
     final canvas = VideoTheme.canvas(context);
     final fontFamily = _lyricsFontFamily;
     final fontLabels = _previewLyrics
-        ? const {'IkPingFangSC': '苹方'}
+        ? const {'IkPingFangSC': IkLyricsStyleStrings.pingFang}
         : const <String, String>{};
     return IkLyricsStylePanel(
       key: const ValueKey('ik-player-lyrics-style-panel'),

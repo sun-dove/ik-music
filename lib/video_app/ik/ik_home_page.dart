@@ -1,3 +1,5 @@
+import '../../l10n/ik_recommendation_catalog_strings.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -723,7 +725,7 @@ class _RadioListState extends State<_RadioList> {
               spacing: 8,
               children: [
                 Text(
-                  '推荐电台',
+                  IkRecommendationCatalogStrings.radios,
                   style: Theme.of(context).textTheme.titleMedium
                       ?.copyWith(fontSize: 18, fontWeight: FontWeight.w700),
                 ),
@@ -736,7 +738,11 @@ class _RadioListState extends State<_RadioList> {
                       _expanded ? Icons.expand_less : Icons.expand_more,
                       size: 18,
                     ),
-                    label: Text(_expanded ? '收起' : '全部电台'),
+                    label: Text(
+                      _expanded
+                          ? IkRecommendationCatalogStrings.collapse
+                          : IkRecommendationCatalogStrings.allRadios,
+                    ),
                   ),
               ],
             ),
@@ -748,11 +754,13 @@ class _RadioListState extends State<_RadioList> {
                 child: TextButton.icon(
                   onPressed: widget.retry,
                   icon: const Icon(Icons.refresh, size: 16),
-                  label: const Text('电台加载失败，重试'),
+                  label: const Text(
+                    IkRecommendationCatalogStrings.radioLoadFailed,
+                  ),
                 ),
               ),
               data: (stations) => stations.isEmpty
-                  ? const Text('暂无推荐电台')
+                  ? const Text(IkRecommendationCatalogStrings.noRadios)
                   : Wrap(
                       key: mobile
                           ? const ValueKey('ik-mobile-radio-list')
@@ -835,7 +843,9 @@ class _RadioListState extends State<_RadioList> {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    station.category.isEmpty ? '网易云电台' : station.category,
+                    station.category.isEmpty
+                        ? IkRecommendationCatalogStrings.neteaseRadio
+                        : station.category,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -889,7 +899,7 @@ class _RadioPrograms extends ConsumerWidget {
           ),
         ),
         IconButton(
-          tooltip: '关闭',
+          tooltip: IkStrings.close,
           onPressed: () => Navigator.pop(context),
           icon: const Icon(Icons.close),
         ),
@@ -902,15 +912,23 @@ class _RadioPrograms extends ConsumerWidget {
           error: (_, _) => Center(
             child: TextButton(
               onPressed: () => ref.invalidate(provider),
-              child: const Text('节目加载失败，重试'),
+              child: const Text(
+                IkRecommendationCatalogStrings.programLoadFailed,
+              ),
             ),
           ),
           data: (songs) => songs.isEmpty
-              ? const Center(child: Text('暂无节目'))
+              ? const Center(
+                  child: Text(IkRecommendationCatalogStrings.noPrograms),
+                )
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('最近 ${songs.length} 期'),
+                    Text(
+                      IkRecommendationCatalogStrings.recentPrograms(
+                        songs.length,
+                      ),
+                    ),
                     Expanded(
                       child: IkFilterableTrackList(
                         songs: songs,

@@ -1,3 +1,7 @@
+import '../../l10n/windows_music_strings.dart';
+import '../../l10n/ik_strings.dart';
+import '../../l10n/ik_impulse_strings.dart';
+
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -69,7 +73,7 @@ class _ImpulseManagerState extends ConsumerState<_ImpulseManager> {
               ? error.message
               : error is UnsupportedError
               ? error.message
-              : '音效操作未完成，请重试';
+              : IkImpulseStrings.operationFailed;
         });
       }
     } finally {
@@ -91,7 +95,9 @@ class _ImpulseManagerState extends ConsumerState<_ImpulseManager> {
     );
     final picked = selection?.files.single;
     if (picked == null) return;
-    if (picked.path == null) throw const FormatException('无法读取所选音效文件');
+    if (picked.path == null) {
+      throw const FormatException(IkImpulseStrings.pickedFileUnavailable);
+    }
     IkImportedImpulse imported;
     if (picked.name.toLowerCase().endsWith('.vpf')) {
       try {
@@ -103,13 +109,17 @@ class _ImpulseManagerState extends ConsumerState<_ImpulseManager> {
       } on VpfImportException catch (error) {
         if (error.code != 7) rethrow;
         final companion = await FilePicker.pickFiles(
-          dialogTitle: '选择 ${picked.name} 配套的脉冲文件',
+          dialogTitle: IkImpulseStrings.selectPairedImpulse(picked.name),
           type: FileType.custom,
           allowedExtensions: ['wav', 'irs'],
         );
         final impulse = companion?.files.single;
         if (impulse == null) return;
-        if (impulse.path == null) throw const FormatException('无法读取配套脉冲文件');
+        if (impulse.path == null) {
+          throw const FormatException(
+            IkImpulseStrings.pairedImpulseUnavailable,
+          );
+        }
         imported = await library.importVpfFile(
           File(picked.path!),
           picked.name,
@@ -140,31 +150,32 @@ class _ImpulseManagerState extends ConsumerState<_ImpulseManager> {
     if (preset == null) return;
     _confirmingRemoval = true;
     final active = ref.read(ikImpulseRuntimeProvider).desired;
-    final title = '移除“${preset.name}”？';
+    final title = IkImpulseStrings.removeTitle(preset.name);
     final message = [
       id >= 0 ||
               ref.read(ikImpulseLibraryProvider).importedById(id)?.bundled ==
                   true
-          ? '移除后可通过“恢复内置音效”重新显示。'
+          ? IkImpulseStrings.restoreBuiltInHint
           : ref
                     .read(ikImpulseLibraryProvider)
                     .importedById(id)
                     ?.isKugouBuiltin ==
                 true
-          ? '移除后可通过“添加 3D 丽音”重新加入。'
-          : '将删除悦音保存的音效副本。原始文件仍保留在原位置，可再次导入。',
-      if (active.enabled && active.presetId == id) '此音效正在启用，移除后会关闭音效。',
+          ? IkImpulseStrings.restoreKugou3dHint
+          : IkImpulseStrings.removeImportedHint,
+      if (active.enabled && active.presetId == id)
+        IkImpulseStrings.removeActiveHint,
     ].join('\n\n');
     List<Widget> buttons(BuildContext confirmation) => [
       TextButton(
         key: const ValueKey('ik-impulse-remove-cancel'),
         onPressed: () => Navigator.pop(confirmation, false),
-        child: const Text('取消'),
+        child: const Text(WindowsMusicStrings.cancel),
       ),
       FilledButton(
         key: const ValueKey('ik-impulse-remove-confirm'),
         onPressed: () => Navigator.pop(confirmation, true),
-        child: const Text('移除'),
+        child: const Text(IkImpulseStrings.remove),
       ),
     ];
     final confirmed = widget.mobile
@@ -238,12 +249,12 @@ class _ImpulseManagerState extends ConsumerState<_ImpulseManager> {
               children: [
                 Expanded(
                   child: Text(
-                    '管理音效',
+                    IkImpulseStrings.manage,
                     style: Theme.of(context).textTheme.titleLarge,
                   ),
                 ),
                 IconButton(
-                  tooltip: '关闭',
+                  tooltip: IkStrings.close,
                   onPressed: () => Navigator.of(context).pop(),
                   icon: const Icon(Icons.close_rounded),
                 ),
@@ -259,14 +270,14 @@ class _ImpulseManagerState extends ConsumerState<_ImpulseManager> {
                   key: const ValueKey('ik-impulse-import'),
                   onPressed: _busy ? null : _import,
                   icon: const Icon(Icons.add_rounded, size: 18),
-                  label: const Text('添加音效'),
+                  label: const Text(IkImpulseStrings.add),
                 ),
                 if (_supportsVpf &&
                     !library.imported.any((item) => item.isKugouBuiltin))
                   TextButton(
                     key: const ValueKey('ik-kugou-3d-add'),
                     onPressed: _busy ? null : _addKugou3d,
-                    child: const Text('添加 3D 丽音'),
+                    child: const Text(IkImpulseStrings.addKugou3d),
                   ),
                 if (library.hasRemovedBuiltIns)
                   TextButton(
@@ -278,7 +289,7 @@ class _ImpulseManagerState extends ConsumerState<_ImpulseManager> {
                                 .read(ikImpulseLibraryProvider.notifier)
                                 .restoreBuiltIns,
                           ),
-                    child: const Text('恢复内置音效'),
+                    child: const Text(IkImpulseStrings.restoreBuiltIn),
                   ),
               ],
             ),
@@ -286,8 +297,8 @@ class _ImpulseManagerState extends ConsumerState<_ImpulseManager> {
               padding: const EdgeInsets.symmetric(vertical: 8),
               child: Text(
                 _supportsVpf
-                    ? '支持 WAV、IRS、VPF，VPF 与 3D 丽音使用本机酷狗引擎'
-                    : '支持 WAV、IRS 音效文件',
+                    ? IkImpulseStrings.supportedWindowsFiles
+                    : IkImpulseStrings.supportedFiles,
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
@@ -302,7 +313,7 @@ class _ImpulseManagerState extends ConsumerState<_ImpulseManager> {
               child: library.presets.isEmpty
                   ? const Padding(
                       padding: EdgeInsets.symmetric(vertical: 24),
-                      child: Text('还没有音效，可以添加文件或恢复内置音效'),
+                      child: Text(IkImpulseStrings.emptyLibrary),
                     )
                   : ListView.separated(
                       shrinkWrap: true,
@@ -324,7 +335,7 @@ class _ImpulseManagerState extends ConsumerState<_ImpulseManager> {
                                 ),
                           trailing: IconButton(
                             key: ValueKey('ik-impulse-remove-${preset.id}'),
-                            tooltip: '移除${preset.name}',
+                            tooltip: IkImpulseStrings.removeNamed(preset.name),
                             onPressed: _busy ? null : () => _remove(preset.id),
                             icon: const Icon(Icons.remove_circle_outline),
                           ),

@@ -62,12 +62,15 @@ class LocalMusicPage extends ConsumerWidget {
                 color: Theme.of(context).colorScheme.outline,
               ),
               const SizedBox(height: 12),
-              Text('本地音乐库为空', style: Theme.of(context).textTheme.titleMedium),
+              Text(
+                IkLibraryRevisionStrings.localEmpty,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
               const SizedBox(height: 14),
               FilledButton.icon(
                 onPressed: notifier.pickAndScanDirectory,
                 icon: const Icon(Icons.folder_open, size: 18),
-                label: const Text('选择文件夹'),
+                label: const Text(IkLibraryRevisionStrings.chooseFolder),
               ),
             ],
           ),
@@ -88,7 +91,9 @@ class LocalMusicPage extends ConsumerWidget {
           onPressed: () => notifier.setSelectionMode(!state.selectionMode),
         ),
       IconButton(
-        tooltip: mobileTools ? '重新扫描' : '重新扫描（仅读取变化的文件）',
+        tooltip: mobileTools
+            ? IkLibraryRevisionStrings.rescan
+            : '重新扫描（仅读取变化的文件）',
         icon: const Icon(Icons.refresh),
         onPressed:
             state.isScanning ||
@@ -316,7 +321,8 @@ class _DesktopLocalHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scan = state.lastScan;
-    final directory = state.selectedDirectory ?? '尚未选择文件夹';
+    final directory =
+        state.selectedDirectory ?? IkLibraryRevisionStrings.chooseFolderFirst;
     final views = SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: _viewSelector(state, notifier),
@@ -347,10 +353,14 @@ class _DesktopLocalHeader extends StatelessWidget {
               ),
               if (scan != null)
                 Tooltip(
-                  message:
-                      '本次解析 ${scan.parsedCount} · 复用 ${scan.reusedCount} · 移除 ${scan.removedCount} · ${scan.elapsed.inMilliseconds}ms',
+                  message: IkLibraryRevisionStrings.scanDetails(
+                    scan.parsedCount,
+                    scan.reusedCount,
+                    scan.removedCount,
+                    scan.elapsed.inMilliseconds,
+                  ),
                   child: Text(
-                    '共 ${scan.totalCount} 首',
+                    IkLibraryRevisionStrings.localTotal(scan.totalCount),
                     key: const Key('local-music-scan-summary'),
                     style: theme.textTheme.bodySmall,
                   ),
@@ -384,7 +394,7 @@ class _DesktopLocalHeader extends StatelessWidget {
                       Expanded(
                         child: IkTrackFilterField(
                           query: state.query.keyword,
-                          hintText: '搜索本地歌曲、歌手或专辑',
+                          hintText: IkLibraryRevisionStrings.localSearch,
                           onChanged: notifier.setKeyword,
                         ),
                       ),
@@ -410,7 +420,10 @@ class _DesktopLocalHeader extends StatelessWidget {
             ),
           if (state.isQueryActive)
             Text(
-              '筛选后 ${state.queriedTracks.length} / ${state.tracks.length} 首',
+              IkLibraryRevisionStrings.localFiltered(
+                state.queriedTracks.length,
+                state.tracks.length,
+              ),
               key: const Key('local-music-filter-summary'),
               style: theme.textTheme.bodySmall,
             ),
@@ -438,12 +451,12 @@ class _DesktopLocalHeader extends StatelessWidget {
               ),
           ],
           leadingIcon: const Icon(Icons.sort, size: 18),
-          child: Text('排序 · ${query.sort.label}'),
+          child: Text(IkLibraryRevisionStrings.sortNamed(query.sort.label)),
         ),
         CheckboxMenuButton(
           value: query.descending,
           onChanged: (_) => notifier.toggleSortDirection(),
-          child: const Text('降序'),
+          child: const Text(IkLibraryRevisionStrings.descending),
         ),
         const Divider(height: 1),
         for (final filter in LocalTrackFilter.values)
@@ -456,17 +469,17 @@ class _DesktopLocalHeader extends StatelessWidget {
         CheckboxMenuButton(
           value: state.mergeWithOnline,
           onChanged: (value) => notifier.setMergeWithOnline(value == true),
-          child: const Text('与在线曲库去重'),
+          child: const Text(IkLibraryRevisionStrings.deduplicateOnline),
         ),
         if (state.isQueryActive)
           MenuItemButton(
             leadingIcon: const Icon(Icons.clear_all_rounded, size: 18),
             onPressed: notifier.clearQuery,
-            child: const Text('清除筛选'),
+            child: const Text(IkLibraryRevisionStrings.clearLocalFilter),
           ),
       ],
       builder: (context, controller, _) => IconButton(
-        tooltip: '排序与筛选',
+        tooltip: IkLibraryRevisionStrings.sortAndFilter,
         onPressed: () =>
             controller.isOpen ? controller.close() : controller.open(),
         icon: const Icon(Icons.tune_rounded, size: 19),
@@ -745,7 +758,7 @@ class _LocalLibraryBody extends StatelessWidget {
     if (state.songs.isEmpty) {
       if (desktop && !state.isScanning && state.selectedDirectory != null) {
         return const AsyncStateView.empty(
-          title: '此文件夹中没有可播放的音乐',
+          title: IkLibraryRevisionStrings.folderEmpty,
           icon: Icons.library_music_outlined,
         );
       }

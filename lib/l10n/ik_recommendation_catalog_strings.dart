@@ -35,4 +35,14 @@ abstract final class IkRecommendationCatalogStrings {
 
   static String loaded(int count) => '已加载 $count 张';
   static String songs(int count) => '$count 首';
+
+  static const radios = '推荐电台';
+  static const collapse = '收起';
+  static const allRadios = '全部电台';
+  static const radioLoadFailed = '电台加载失败，重试';
+  static const noRadios = '暂无推荐电台';
+  static const neteaseRadio = '网易云电台';
+  static const programLoadFailed = '节目加载失败，重试';
+  static const noPrograms = '暂无节目';
+  static String recentPrograms(int count) => '最近 $count 期';
 }

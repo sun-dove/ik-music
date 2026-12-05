@@ -130,9 +130,50 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // A bare colour disc announced nothing; the swatch now carries the
-    // "custom colour" label plus its selected state.
-    expect(find.bySemanticsLabel(RegExp('自定义颜色')), findsWidgets);
+    final textColorTile = find.byKey(
+      const Key('floating-lyrics-text-color-tile'),
+    );
+    final customColor = find.descendant(
+      of: textColorTile,
+      matching: find.byTooltip('自定义颜色'),
+    );
+    await tester.scrollUntilVisible(
+      customColor,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+
+    expect(customColor.hitTestable(), findsOneWidget);
+    expect(
+      tester.getSemantics(customColor),
+      matchesSemantics(
+        tooltip: '自定义颜色',
+        isButton: true,
+        isFocusable: true,
+        hasEnabledState: true,
+        isEnabled: true,
+        hasFocusAction: true,
+        hasTapAction: true,
+      ),
+    );
+    final selectedColor = find.descendant(
+      of: textColorTile,
+      matching: find.bySemanticsLabel('歌词底色 #FFFFFF'),
+    );
+    expect(
+      tester.getSemantics(selectedColor),
+      matchesSemantics(
+        label: '歌词底色 #FFFFFF',
+        tooltip: '#FFFFFF',
+        isButton: true,
+        isFocusable: true,
+        isSelected: true,
+        hasSelectedState: true,
+        hasFocusAction: true,
+        hasTapAction: true,
+      ),
+    );
   });
 
   testWidgets('the diagnostics overflow menu is labelled for screen readers', (

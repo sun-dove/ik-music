@@ -1,3 +1,5 @@
+import '../../l10n/ik_song_comment_strings.dart';
+
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -69,7 +71,7 @@ class SongCommentsService {
       _dio =
           dio ??
           createPlatformDio(
-            label: '歌曲评论',
+            label: IkSongCommentStrings.title,
             headers: {
               'User-Agent': 'Mozilla/5.0',
               'Referer': 'https://y.qq.com/',
@@ -97,14 +99,16 @@ class SongCommentsService {
     String? cursor,
     CancelToken? cancelToken,
   }) async {
-    if (page < 1 || limit < 1) throw ArgumentError('页码和每页条数必须大于零');
+    if (page < 1 || limit < 1) {
+      throw ArgumentError(IkSongCommentStrings.invalidPagination);
+    }
     final token = cancelToken ?? CancelToken();
     try {
       if (token.isCancelled) throw token.cancelError!;
       if (song.id.trim().isEmpty) {
         throw const VideoFailure(
           VideoFailureKind.unavailable,
-          '这首歌缺少平台歌曲信息，暂时无法读取评论',
+          IkSongCommentStrings.missingSong,
         );
       }
       final result = switch (song.platform) {
@@ -125,7 +129,7 @@ class SongCommentsService {
         ),
         PlatformType.local => throw const VideoFailure(
           VideoFailureKind.unavailable,
-          '本地歌曲没有平台评论',
+          IkSongCommentStrings.localUnavailable,
         ),
       };
       if (token.isCancelled) throw token.cancelError!;
@@ -133,7 +137,10 @@ class SongCommentsService {
     } on DioException catch (error) {
       if (error.response?.statusCode == 401 ||
           error.response?.statusCode == 403) {
-        throw const VideoFailure(VideoFailureKind.permission, '平台暂未开放这首歌的公开评论');
+        throw const VideoFailure(
+          VideoFailureKind.permission,
+          IkSongCommentStrings.permissionUnavailable,
+        );
       }
       throw VideoFailure.from(error);
     } catch (error) {
@@ -190,7 +197,7 @@ class SongCommentsService {
     int limit,
     CancelToken token,
   ) async {
-    const hotNotice = '平台当前仅返回首批热门评论';
+    const hotNotice = IkSongCommentStrings.hotFirstPageOnly;
     if (sort == SongCommentSort.hot && page > 1) {
       return const SongCommentsPage(
         items: [],
@@ -203,7 +210,7 @@ class SongCommentsService {
     if (numericId == null || numericId <= 0) {
       throw const VideoFailure(
         VideoFailureKind.unavailable,
-        '暂时无法取得这首 QQ 音乐歌曲的评论信息',
+        IkSongCommentStrings.qqUnavailable,
         canRetry: true,
       );
     }
@@ -269,7 +276,7 @@ class SongCommentsService {
     if (mixSongId == null || (_int(mixSongId) ?? 0) <= 0) {
       throw const VideoFailure(
         VideoFailureKind.unavailable,
-        '暂时无法取得这首酷狗歌曲的评论信息',
+        IkSongCommentStrings.kugouUnavailable,
         canRetry: true,
       );
     }
@@ -298,7 +305,7 @@ class SongCommentsService {
     final user = _map(row['user']);
     return SongComment(
       id: _requiredId(row['commentId']),
-      nickname: _text(user['nickname']) ?? '音乐用户',
+      nickname: _text(user['nickname']) ?? IkSongCommentStrings.anonymousUser,
       content: _content(row['content']),
       avatarUrl: _text(user['avatarUrl']),
       createdAt: _epoch(row['time']),
@@ -307,7 +314,9 @@ class SongCommentsService {
         for (final reply in _optionalRows(row['beReplied']))
           if (reply['content'] is String)
             SongCommentReply(
-              nickname: _text(_map(reply['user'])['nickname']) ?? '音乐用户',
+              nickname:
+                  _text(_map(reply['user'])['nickname']) ??
+                  IkSongCommentStrings.anonymousUser,
               content: _content(reply['content']),
             ),
       ],
@@ -316,7 +325,9 @@ class SongCommentsService {
 
   static SongComment _qqComment(Map row) => SongComment(
     id: _requiredId(row['commentid']),
-    nickname: _text(row['nick'] ?? row['rootcommentnick']) ?? '音乐用户',
+    nickname:
+        _text(row['nick'] ?? row['rootcommentnick']) ??
+        IkSongCommentStrings.anonymousUser,
     content: _qqContent(row['rootcommentcontent']),
     avatarUrl: _text(row['avatarurl']),
     createdAt: _epoch(row['time'], seconds: true),
@@ -325,7 +336,9 @@ class SongCommentsService {
       for (final reply in _optionalRows(row['middlecommentcontent']))
         if ((reply['subcommentcontent'] ?? reply['content']) is String)
           SongCommentReply(
-            nickname: _text(reply['replynick'] ?? reply['nick']) ?? '音乐用户',
+            nickname:
+                _text(reply['replynick'] ?? reply['nick']) ??
+                IkSongCommentStrings.anonymousUser,
             content: _qqContent(reply['subcommentcontent'] ?? reply['content']),
           ),
     ],
@@ -336,7 +349,7 @@ class SongCommentsService {
     final likes = _map(row['like']);
     return SongComment(
       id: _requiredId(row['id']),
-      nickname: _text(row['user_name']) ?? '音乐用户',
+      nickname: _text(row['user_name']) ?? IkSongCommentStrings.anonymousUser,
       content: _content(row['content']),
       avatarUrl: _text(row['user_pic']),
       createdAt: date == null ? null : DateTime.tryParse('$date+08:00'),
@@ -344,7 +357,9 @@ class SongCommentsService {
       replies: [
         if (_text(row['pcontent']) case final String content)
           SongCommentReply(
-            nickname: _text(row['puser_name'] ?? row['pusername']) ?? '音乐用户',
+            nickname:
+                _text(row['puser_name'] ?? row['pusername']) ??
+                IkSongCommentStrings.anonymousUser,
             content: content,
           ),
       ],
@@ -353,7 +368,7 @@ class SongCommentsService {
 
   static VideoFailure get _invalid => const VideoFailure(
     VideoFailureKind.invalidResponse,
-    '平台返回的评论数据不完整，请重试',
+    IkSongCommentStrings.invalidResponse,
     canRetry: true,
   );
 
@@ -365,7 +380,7 @@ class SongCommentsService {
       code == 401 || code == 403
           ? VideoFailureKind.permission
           : VideoFailureKind.unavailable,
-      '平台暂时无法提供这首歌的评论',
+      IkSongCommentStrings.serviceUnavailable,
       canRetry: code != 401 && code != 403 && code != 404,
     );
   }

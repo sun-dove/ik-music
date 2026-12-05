@@ -1,3 +1,5 @@
+import '../../../l10n/ik_lyrics_style_strings.dart';
+
 import 'dart:async';
 import 'dart:io';
 
@@ -22,8 +24,10 @@ class IkMobileLyricFonts {
   static const pingFangAsset = 'assets/fonts/PingFangSC-Regular.otf';
   static const bundled = {
     pingFangFamily: pingFangAsset,
-    '简体黑体': 'assets/lyrics-fonts/NotoSansSC-Regular.otf',
-    '简体宋体': 'assets/lyrics-fonts/NotoSerifSC-Regular.otf',
+    IkLyricsStyleStrings.sansChinese:
+        'assets/lyrics-fonts/NotoSansSC-Regular.otf',
+    IkLyricsStyleStrings.serifChinese:
+        'assets/lyrics-fonts/NotoSerifSC-Regular.otf',
   };
   static const _stored = 'ik.mobile.lyrics.fonts.v1';
   static final _id = RegExp(r'^YueyinLyric_([0-9a-f]{64})$');
@@ -31,11 +35,15 @@ class IkMobileLyricFonts {
   static final _loading = <String, Future<void>>{};
 
   Map<String, String> get labels {
-    if (ikSingleFontPreview) return const {pingFangFamily: '苹方'};
+    if (ikSingleFontPreview) {
+      return const {pingFangFamily: IkLyricsStyleStrings.pingFang};
+    }
     final saved = box?.get(_stored);
     return {
       for (final family in bundled.keys)
-        family: family == pingFangFamily ? '苹方' : family,
+        family: family == pingFangFamily
+            ? IkLyricsStyleStrings.pingFang
+            : family,
       if (saved is Map)
         for (final entry in saved.entries)
           if (entry.key is String &&
@@ -53,7 +61,9 @@ class IkMobileLyricFonts {
       _id.hasMatch(family);
 
   Future<File> _file(String family) async {
-    if (!_id.hasMatch(family)) throw const FormatException('字体记录无法识别');
+    if (!_id.hasMatch(family)) {
+      throw const FormatException(IkLyricsStyleStrings.fontRecordInvalid);
+    }
     final support = await getApplicationSupportDirectory();
     return File(
       p.join(
@@ -111,25 +121,31 @@ class IkMobileLyricFonts {
     final result = await FilePicker.pickFiles(type: FileType.any);
     final picked = result?.files.single;
     if (picked == null) return null;
-    if (picked.path == null) throw const FormatException('无法读取所选字体');
+    if (picked.path == null) {
+      throw const FormatException(IkLyricsStyleStrings.pickedFontUnavailable);
+    }
     return importFile(File(picked.path!), picked.name);
   }
 
   Future<String> importFile(File source, String name) async {
     final extension = p.extension(name).toLowerCase();
     if (extension == '.ttc' || extension == '.otc') {
-      throw const FormatException('这是字体集合，请选择单字面的 TTF 或 OTF');
+      throw const FormatException(
+        IkLyricsStyleStrings.fontCollectionUnsupported,
+      );
     }
     if (!const {'.otf', '.ttf'}.contains(extension)) {
-      throw const FormatException('请选择 TTF 或 OTF 字体文件');
+      throw const FormatException(IkLyricsStyleStrings.selectFontFile);
     }
     if (await source.length() > 64 * 1024 * 1024) {
-      throw const FormatException('请选择 64 MB 以内的字体文件');
+      throw const FormatException(IkLyricsStyleStrings.fontFileTooLarge);
     }
     final bytes = await source.readAsBytes();
     if (bytes.length >= 4 &&
         ByteData.sublistView(bytes).getUint32(0) == 0x74746366) {
-      throw const FormatException('这是字体集合，请选择单字面的 TTF 或 OTF');
+      throw const FormatException(
+        IkLyricsStyleStrings.fontCollectionUnsupported,
+      );
     }
     final family = 'YueyinLyric_${sha256.convert(bytes)}';
     if (!isReady(family)) {

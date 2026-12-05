@@ -17,7 +17,7 @@ void main() {
     expect(
       entry,
       contains(
-        'sandbox:windowsSandbox==null?null:IkCatalogSandbox(IkSerializedWindowsLxSandbox(windowsSandbox)),',
+        'sandbox:prewarmedSandbox==null?null:IkCatalogSandbox(IkSerializedWindowsLxSandbox(prewarmedSandbox)),',
       ),
     );
     expect(
@@ -26,14 +26,35 @@ void main() {
     );
   });
 
-  test('串行W02 Managed创建跟踪与退出shutdown保持', () {
+  test('串行W02 Managed平台守卫、空白预热与退出shutdown保持', () {
     expect(
       entry,
       contains(
         'finalwindowsSandbox=PlatformUtils.isWindows?ManagedWindowsLxSandbox():null;',
       ),
     );
-    expect(entry, contains('awaitwindowsSandbox!.shutdown();'));
+    expect(
+      entry,
+      contains(
+        'finalprewarmedSandbox=windowsSandbox==null?null:IkPrewarmedWindowsLxSandbox(windowsSandbox);',
+      ),
+    );
+    expect(
+      RegExp(r'IkPrewarmedWindowsLxSandbox\(').allMatches(entry),
+      hasLength(1),
+    );
+    expect(
+      entry,
+      contains(
+        'WidgetsBinding.instance.addPostFrameCallback((_){prewarmedSandbox?.warmUp();',
+      ),
+    );
+    expect(
+      entry,
+      contains(
+        'awaitprewarmedSandbox?.shutdown();awaitwindowsSandbox!.shutdown();',
+      ),
+    );
   });
 
   test('串行W03 播放下载导入更新手动管理共用原sourceEngine', () {

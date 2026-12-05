@@ -204,9 +204,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get customColor => 'Custom colour';
 
   @override
-  String get defaultLabel => 'Default';
-
-  @override
   String get audioFade => 'Crossfade';
 
   @override

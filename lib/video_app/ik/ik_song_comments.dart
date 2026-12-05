@@ -1,3 +1,8 @@
+import '../../l10n/ik_workspace_strings.dart';
+import '../../l10n/ik_strings.dart';
+import '../../l10n/ik_song_comment_strings.dart';
+import '../../l10n/ik_recommendation_catalog_strings.dart';
+
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -162,13 +167,13 @@ class _SongCommentsPanelState extends ConsumerState<_SongCommentsPanel> {
             children: [
               Expanded(
                 child: Text(
-                  '歌曲评论',
+                  IkSongCommentStrings.title,
                   style: Theme.of(context).textTheme.titleLarge,
                 ),
               ),
               IconButton(
                 key: const ValueKey('ik-song-comments-close'),
-                tooltip: '关闭',
+                tooltip: IkStrings.close,
                 onPressed: () => Navigator.pop(context),
                 icon: const Icon(Icons.close_rounded),
               ),
@@ -188,7 +193,10 @@ class _SongCommentsPanelState extends ConsumerState<_SongCommentsPanel> {
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
           child: Text(
-            '${widget.song.platform.displayName}${_total == null ? '' : ' · $_total 条'}',
+            IkSongCommentStrings.platformTotal(
+              widget.song.platform.displayName,
+              _total,
+            ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
@@ -213,7 +221,11 @@ class _SongCommentsPanelState extends ConsumerState<_SongCommentsPanel> {
                       minimumSize: const Size(76, 44),
                     ),
                     onPressed: () => _select(sort),
-                    child: Text(sort == SongCommentSort.hot ? '热门' : '最新'),
+                    child: Text(
+                      sort == SongCommentSort.hot
+                          ? IkSongCommentStrings.hot
+                          : IkSongCommentStrings.latest,
+                    ),
                   ),
                 ),
             ],
@@ -239,7 +251,9 @@ class _SongCommentsPanelState extends ConsumerState<_SongCommentsPanel> {
           padding: const EdgeInsets.all(24),
           child: _failure == null
               ? Text(
-                  _sort == SongCommentSort.hot ? '暂时还没有热门评论' : '暂时还没有评论',
+                  _sort == SongCommentSort.hot
+                      ? IkSongCommentStrings.emptyHot
+                      : IkSongCommentStrings.empty,
                   key: const ValueKey('ik-song-comments-empty'),
                 )
               : _error(more: false),
@@ -290,7 +304,7 @@ class _SongCommentsPanelState extends ConsumerState<_SongCommentsPanel> {
             child: TextButton(
               key: const ValueKey('ik-song-comments-load-more'),
               onPressed: () => _load(more: true),
-              child: const Text('加载更多'),
+              child: const Text(IkRecommendationCatalogStrings.loadMore),
             ),
           );
         },
@@ -312,7 +326,7 @@ class _SongCommentsPanelState extends ConsumerState<_SongCommentsPanel> {
           key: const ValueKey('ik-song-comments-retry'),
           onPressed: () => _load(more: more),
           icon: const Icon(Icons.refresh_rounded),
-          label: const Text('重试'),
+          label: const Text(IkWorkspaceStrings.retry),
         ),
       ],
     ],
@@ -411,7 +425,7 @@ class _CommentItem extends StatelessWidget {
                       style: secondary,
                     ),
                   Semantics(
-                    label: '${comment.likeCount} 次赞',
+                    label: IkSongCommentStrings.likes(comment.likeCount),
                     child: ExcludeSemantics(
                       child: Row(
                         mainAxisSize: MainAxisSize.min,

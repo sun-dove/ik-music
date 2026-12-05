@@ -670,8 +670,12 @@ class _PlatformPlaylistsPageState extends ConsumerState<PlatformPlaylistsPage>
                 children: [
                   Text(
                     expired
-                        ? '${platform.displayName}登录已过期'
-                        : '登录${platform.displayName}后查看歌单',
+                        ? IkLibraryRevisionStrings.platformLoginExpired(
+                            platform.displayName,
+                          )
+                        : IkLibraryRevisionStrings.platformLoginForPlaylists(
+                            platform.displayName,
+                          ),
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.bodyMedium,
                   ),
@@ -679,7 +683,11 @@ class _PlatformPlaylistsPageState extends ConsumerState<PlatformPlaylistsPage>
                   FilledButton(
                     key: ValueKey('ik-playlists-login-${platform.name}'),
                     onPressed: () => context.push('/settings/accounts'),
-                    child: Text(expired ? '重新登录' : '去登录'),
+                    child: Text(
+                      expired
+                          ? IkLibraryRevisionStrings.loginAgain
+                          : IkLibraryRevisionStrings.goLogin,
+                    ),
                   ),
                 ],
               ),
@@ -821,7 +829,9 @@ class _PlatformPlaylistsPageState extends ConsumerState<PlatformPlaylistsPage>
                     TextButton(
                       key: ValueKey('ik-playlists-account-${activeTab.name}'),
                       onPressed: () => context.push('/settings/accounts'),
-                      child: const Text('账号管理'),
+                      child: const Text(
+                        IkLibraryRevisionStrings.accountManagement,
+                      ),
                     ),
                   ],
                 ),

@@ -1,3 +1,7 @@
+import '../../l10n/ik_workspace_strings.dart';
+import '../../l10n/ik_strings.dart';
+import '../../l10n/ik_impulse_strings.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -45,12 +49,14 @@ class _IkImpulsePresetPickerState extends ConsumerState<IkImpulsePresetPicker> {
     final selector = !hasSelection
         ? TextButton(
             onPressed: () => showIkImpulseManager(context),
-            child: Text(visible.isEmpty ? '添加音效' : '选择音效'),
+            child: Text(
+              visible.isEmpty ? IkImpulseStrings.add : IkImpulseStrings.select,
+            ),
           )
         : showPicker
         ? IkSelect<int>(
             key: const ValueKey('ik-impulse-preset-picker'),
-            label: '音效预设',
+            label: IkImpulseStrings.preset,
             value: state.desired.presetId,
             items: state.presetsSupported
                 ? {for (final item in visible) item.id: item.name}
@@ -58,7 +64,9 @@ class _IkImpulsePresetPickerState extends ConsumerState<IkImpulsePresetPicker> {
                     if (!library.removedBuiltInIds.contains(0))
                       0: impulsePresets.first.name,
                     if (preset != null && preset.id != 0)
-                      preset.id: '${preset.name} · 不支持',
+                      preset.id: IkImpulseStrings.presetUnavailable(
+                        preset.name,
+                      ),
                   },
             dismissOnSystemBack: true,
             onChanged: actions.selectPreset,
@@ -66,7 +74,7 @@ class _IkImpulsePresetPickerState extends ConsumerState<IkImpulsePresetPicker> {
         : Text(preset!.name);
     final management = IconButton(
       key: const ValueKey('ik-impulse-manage'),
-      tooltip: '管理音效',
+      tooltip: IkImpulseStrings.manage,
       onPressed: () => showIkImpulseManager(context),
       icon: const Icon(Icons.tune_rounded, size: 20),
     );
@@ -105,14 +113,17 @@ class _IkImpulsePresetPickerState extends ConsumerState<IkImpulsePresetPicker> {
           const SizedBox(height: 4),
           Text(
             state.status == IkImpulseStatus.applying
-                ? '正在准备音效…'
+                ? IkImpulseStrings.preparing
                 : state.message.isEmpty
-                ? '关闭'
+                ? IkStrings.close
                 : state.message,
             style: Theme.of(context).textTheme.bodySmall,
           ),
           if (state.status == IkImpulseStatus.failed)
-            TextButton(onPressed: actions.retry, child: const Text('重试')),
+            TextButton(
+              onPressed: actions.retry,
+              child: const Text(IkWorkspaceStrings.retry),
+            ),
         ],
       ),
     );

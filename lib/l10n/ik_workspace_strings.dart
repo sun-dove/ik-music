@@ -81,4 +81,7 @@ abstract final class IkWorkspaceStrings {
   static String tracks(int count) => '$count 首';
   static String previewTracks(int count) => '先听这 $count 首';
   static String minutes(int count) => '$count 分钟';
+
+  static const open = '打开';
+  static const play = '播放';
 }

@@ -1,3 +1,5 @@
+import '../../l10n/ik_library_revision_strings.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -87,7 +89,7 @@ class IkTrackFilterField extends StatefulWidget {
     this.hintText,
   });
 
-  static const noMatches = '本页没有匹配的歌曲';
+  static const noMatches = IkLibraryRevisionStrings.noPageMatches;
   final String query;
   final String? hintText;
   final ValueChanged<String> onChanged;
@@ -124,7 +126,7 @@ class _IkTrackFilterFieldState extends State<IkTrackFilterField> {
       style: Theme.of(context).textTheme.bodyMedium,
       decoration: InputDecoration(
         isDense: true,
-        hintText: widget.hintText ?? '在本页搜索歌曲、歌手或专辑',
+        hintText: widget.hintText ?? IkLibraryRevisionStrings.pageSearch,
         contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
         prefixIcon: const Icon(Icons.search, size: 18),
         prefixIconConstraints: const BoxConstraints(minWidth: 36),
@@ -135,7 +137,7 @@ class _IkTrackFilterFieldState extends State<IkTrackFilterField> {
         suffixIcon: _controller.text.isEmpty
             ? null
             : IconButton(
-                tooltip: '清空筛选',
+                tooltip: IkLibraryRevisionStrings.clearFilter,
                 padding: EdgeInsets.zero,
                 icon: const Icon(Icons.close, size: 16),
                 onPressed: () {

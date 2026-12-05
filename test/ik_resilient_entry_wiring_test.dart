@@ -23,7 +23,7 @@ void main() {
     expect(
       entry,
       contains(
-        'IkCatalogSandbox(IkSerializedWindowsLxSandbox(windowsSandbox))',
+        'IkCatalogSandbox(IkSerializedWindowsLxSandbox(prewarmedSandbox))',
       ),
     );
   });

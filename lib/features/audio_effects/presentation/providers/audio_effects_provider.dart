@@ -1,3 +1,5 @@
+import '../../../../l10n/ik_impulse_strings.dart';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -8,14 +10,14 @@ const _audioEffectsKey = 'audio_effects_settings';
 enum EqualizerPreset { flat, bassBoost, vocal, rock, custom }
 
 enum QuickEqualizerPreset {
-  warmBass('温暖低频', [4, 2, -1, -1, 0]),
-  clearVocal('清晰人声', [-3, -1, 2, 3, -1]),
-  brightStage('明亮现场', [2, -2, -1, 2, 3]),
+  warmBass(IkImpulseStrings.warmBass, [4, 2, -1, -1, 0]),
+  clearVocal(IkImpulseStrings.clearVocal, [-3, -1, 2, 3, -1]),
+  brightStage(IkImpulseStrings.brightStage, [2, -2, -1, 2, 3]),
 
   // AOSP EffectBundle.h 的五段 SoftPresets，来源及许可随包附于 assets/audio-effects。
-  classicPop('经典流行', [-1, 2, 5, 1, -2]),
-  classicDance('经典舞曲', [6, 0, 2, 4, 1]),
-  classicJazz('经典爵士', [4, 2, -2, 2, 5]);
+  classicPop(IkImpulseStrings.classicPop, [-1, 2, 5, 1, -2]),
+  classicDance(IkImpulseStrings.classicDance, [6, 0, 2, 4, 1]),
+  classicJazz(IkImpulseStrings.classicJazz, [4, 2, -2, 2, 5]);
 
   const QuickEqualizerPreset(this.label, this.gains);
   final String label;

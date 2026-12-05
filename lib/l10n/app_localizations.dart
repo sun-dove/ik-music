@@ -452,12 +452,6 @@ abstract class AppLocalizations {
   /// **'自定义颜色'**
   String get customColor;
 
-  /// No description provided for @defaultLabel.
-  ///
-  /// In zh, this message translates to:
-  /// **'默认'**
-  String get defaultLabel;
-
   /// No description provided for @audioFade.
   ///
   /// In zh, this message translates to:

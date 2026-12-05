@@ -470,8 +470,7 @@ class _IkLibraryWorkspaceState extends State<IkLibraryWorkspace> {
     final visibleCount = matches?.length ?? songs.length;
     final loading = widget.localLoading || widget.syncing.isNotEmpty;
     final kugouError =
-        refined &&
-            widget.loggedIn.contains(PlatformType.kugou) &&
+        widget.loggedIn.contains(PlatformType.kugou) &&
             (_source == 'all' || _source == PlatformType.kugou.name)
         ? widget.libraries[PlatformType.kugou]?.error
         : null;
@@ -669,7 +668,7 @@ class _IkLibraryWorkspaceState extends State<IkLibraryWorkspace> {
                         child: const Text(IkContextualErrorStrings.reconnect),
                       ),
                     ),
-                if (kugouError != null)
+                if (refined && kugouError != null)
                   _syncIssue(context, PlatformType.kugou, kugouError),
                 if (songs.isEmpty && !loading && kugouError == null)
                   Padding(
@@ -1001,6 +1000,7 @@ class _IkCompactSyncControlState extends State<_IkCompactSyncControl> {
                     ConstrainedBox(
                       constraints: const BoxConstraints(maxHeight: 220),
                       child: SingleChildScrollView(
+                        primary: false,
                         child: Text(
                           widget.error?.message ??
                               IkQuickWorkspaceStrings.accountUnavailable,

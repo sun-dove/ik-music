@@ -1,3 +1,5 @@
+import '../../../l10n/ik_impulse_strings.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
@@ -334,7 +336,7 @@ class MediaKitWindowsAudioController
   Future<void> importImpulseFile(int presetId, String path) async {
     if (presetId >= 0) throw ArgumentError.value(presetId, 'presetId');
     if (!await supportsImpulseImports()) {
-      throw UnsupportedError('当前音频引擎不支持导入音效');
+      throw UnsupportedError(IkImpulseStrings.importsUnsupported);
     }
     final backend = _backend;
     if (backend is ImpulseImportCapable) {
@@ -389,7 +391,7 @@ class MediaKitWindowsAudioController
   }) async {
     if (presetId >= 0) throw ArgumentError.value(presetId, 'presetId');
     if (!await supportsVpfImports()) {
-      throw UnsupportedError('当前音频引擎不支持 VPF 配置');
+      throw UnsupportedError(IkImpulseStrings.vpfUnsupported);
     }
     final backend = _backend;
     if (backend is VpfImportCapable) {
@@ -429,7 +431,7 @@ class MediaKitWindowsAudioController
   Future<void> importKugouBuiltin(int presetId, int effectType) async {
     if (presetId >= 0) throw ArgumentError.value(presetId, 'presetId');
     if (!await supportsVpfImports()) {
-      throw UnsupportedError('3D 丽音需要本机已安装的受支持酷狗 Windows 引擎');
+      throw UnsupportedError(IkImpulseStrings.kugou3dEngineRequired);
     }
     final backend = _backend;
     if (backend is KugouBuiltinEffectCapable) {

@@ -140,7 +140,7 @@ class IkLyricsStylePanel extends StatelessWidget {
                           future: samples[font],
                           builder: (context, data) => Text(
                             data.data == false
-                                ? '字体暂时无法读取'
+                                ? IkLyricsStyleStrings.fontReadUnavailable
                                 : IkLyricsStyleStrings.previewMain,
                             style: TextStyle(
                               fontFamily: data.data == true ? font : null,
@@ -152,8 +152,8 @@ class IkLyricsStylePanel extends StatelessWidget {
               if (onImportFont != null)
                 ListTile(
                   leading: const Icon(Icons.file_open_outlined),
-                  title: const Text('导入字体'),
-                  subtitle: const Text('选择有使用权的 TTF 或 OTF 单字面文件'),
+                  title: const Text(IkLyricsStyleStrings.importFont),
+                  subtitle: const Text(IkLyricsStyleStrings.importFontHint),
                   onTap: () => Navigator.pop(context, import),
                 ),
             ],
@@ -242,7 +242,7 @@ class IkLyricsStylePanel extends StatelessWidget {
                 child: TextButton.icon(
                   onPressed: busy ? null : onImportFont,
                   icon: const Icon(Icons.file_open_outlined, size: 18),
-                  label: const Text('导入字体'),
+                  label: const Text(IkLyricsStyleStrings.importFont),
                 ),
               ),
             if (!ikSingleFontPreview) ...[
@@ -398,7 +398,9 @@ class _IkLyricsRenderModeControlState
     try {
       await ref.read(ikLyricsRenderModeProvider.notifier).setMode(mode);
     } catch (_) {
-      if (mounted) setState(() => _issue = '歌词渲染方式保存失败，请重试');
+      if (mounted) {
+        setState(() => _issue = IkLyricsStyleStrings.renderSaveFailed);
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -415,15 +417,16 @@ class _IkLyricsRenderModeControlState
           runSpacing: 6,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            const Text('歌词渲染方式'),
+            const Text(IkLyricsStyleStrings.renderMode),
             IkSelect<IkLyricsRenderMode>(
               key: const ValueKey('ik-lyrics-render-mode-select'),
-              label: '歌词渲染方式',
+              label: IkLyricsStyleStrings.renderMode,
               value: mode,
               items: const {
-                IkLyricsRenderMode.line: '整句高亮',
-                IkLyricsRenderMode.timed: '按时间逐字',
-                IkLyricsRenderMode.estimated: '估算逐字',
+                IkLyricsRenderMode.line: IkLyricsStyleStrings.renderLine,
+                IkLyricsRenderMode.timed: IkLyricsStyleStrings.renderTimed,
+                IkLyricsRenderMode.estimated:
+                    IkLyricsStyleStrings.renderEstimated,
               },
               onChanged: _setMode,
               enabled: !_saving,
@@ -469,7 +472,9 @@ class _IkEstimatedWordPreviewControlState
           .read(ikEstimatedWordPreviewProvider.notifier)
           .setEnabled(enabled);
     } catch (_) {
-      if (mounted) setState(() => _issue = '逐字预览设置保存失败，请重试');
+      if (mounted) {
+        setState(() => _issue = IkLyricsStyleStrings.wordPreviewSaveFailed);
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -486,8 +491,8 @@ class _IkEstimatedWordPreviewControlState
           SwitchListTile.adaptive(
             key: const ValueKey('ik-estimated-word-preview-switch'),
             contentPadding: EdgeInsets.zero,
-            title: const Text('普通歌词逐字预览'),
-            subtitle: const Text('无逐字时间时按句估算，可切回整句高亮'),
+            title: const Text(IkLyricsStyleStrings.wordPreview),
+            subtitle: const Text(IkLyricsStyleStrings.wordPreviewHint),
             value: enabled,
             onChanged: _saving ? null : _setEnabled,
           ),
@@ -515,18 +520,18 @@ class IkLyricsTimingControl extends ConsumerWidget {
     final timing = ref.read(lyricsOffsetProvider.notifier);
     final seconds = offset.inMilliseconds.abs() / 1000;
     final description = offset == Duration.zero
-        ? '0.0 秒'
-        : '${offset.isNegative ? '延后' : '提前'} ${seconds.toStringAsFixed(1)} 秒';
+        ? IkLyricsStyleStrings.zeroOffset
+        : IkLyricsStyleStrings.offsetDescription(offset.isNegative, seconds);
     return Wrap(
       crossAxisAlignment: WrapCrossAlignment.center,
       spacing: 6,
       children: [
-        const Text('歌词校准'),
+        const Text(IkLyricsStyleStrings.timing),
         Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             IconButton(
-              tooltip: '歌词延后 0.1 秒',
+              tooltip: IkLyricsStyleStrings.delayStep,
               onPressed: offset > minLyricsOffset
                   ? () => timing.adjust(-_step)
                   : null,
@@ -534,14 +539,14 @@ class IkLyricsTimingControl extends ConsumerWidget {
             ),
             Text(description, key: const ValueKey('ik-lyric-timing-offset')),
             IconButton(
-              tooltip: '歌词提前 0.1 秒',
+              tooltip: IkLyricsStyleStrings.advanceStep,
               onPressed: offset < maxLyricsOffset
                   ? () => timing.adjust(_step)
                   : null,
               icon: const Icon(Icons.add_rounded, size: 19),
             ),
             IconButton(
-              tooltip: '重置歌词校准',
+              tooltip: IkLyricsStyleStrings.resetTiming,
               onPressed: offset == Duration.zero ? null : timing.reset,
               icon: const Icon(Icons.restart_alt_rounded, size: 19),
             ),

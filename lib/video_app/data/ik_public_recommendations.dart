@@ -183,11 +183,17 @@ class IkPublicRecommendations {
       ));
     }
     final ordered = [
-      ...stations.where((station) => station.category == '音乐播客'),
       ...stations.where(
-        (station) => station.category != '音乐播客' && station.category != '有声书',
+        (station) => station.category == '音乐播客', // i18n-exempt: 网易电台分类协议值
       ),
-      ...stations.where((station) => station.category == '有声书'),
+      ...stations.where(
+        (station) =>
+            station.category != '音乐播客' && // i18n-exempt: 网易电台分类协议值
+            station.category != '有声书', // i18n-exempt: 网易电台分类协议值
+      ),
+      ...stations.where(
+        (station) => station.category == '有声书', // i18n-exempt: 网易电台分类协议值
+      ),
     ];
     if (!all) return ordered.take(4).toList();
     final ids = <String>{};

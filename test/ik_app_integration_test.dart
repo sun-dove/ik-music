@@ -82,6 +82,7 @@ import 'package:mconnect/video_app/ik/ik_home_page.dart';
 import 'package:mconnect/video_app/ik/ik_shell.dart';
 import 'package:mconnect/video_app/ik/ik_workspace.dart';
 import 'package:mconnect/video_app/ik/ik_workspace_navigation.dart';
+import 'package:mconnect/video_app/ik/ik_windows_preview.dart';
 import 'package:mconnect/video_app/ik/ik_personal_daily_page.dart';
 import 'package:mconnect/video_app/ik/ik_recent_page.dart';
 import 'package:mconnect/video_app/ik/mobile/ik_mobile_preview.dart';
@@ -2760,12 +2761,23 @@ void main() {
       '读取酷狗收藏失败',
       canRetry: true,
     );
+    Future<void> expectSyncFailure() async {
+      if (!ikWindowsPagePreview) {
+        expect(find.text(failure.message), findsNothing);
+        await tester.tap(
+          find.byKey(const ValueKey('ik-library-sync-status-kugou')),
+        );
+        await drain(tester);
+      }
+      expect(find.text(failure.message), findsOneWidget);
+      expect(find.text(IkStrings.emptyLikes), findsNothing);
+    }
+
     app.catalog.syncResult = const VideoLibrary(error: failure);
     tester.widget<IkLibraryWorkspace>(library).onSync(platform);
     await drain(tester);
     expect(find.text('酷狗测试的收藏'), findsOneWidget);
-    expect(find.text(failure.message), findsOneWidget);
-    expect(find.text(IkStrings.emptyLikes), findsNothing);
+    await expectSyncFailure();
 
     app.catalog.syncResult = const VideoLibrary(
       songs: [Song(id: 'new', platform: platform, name: '这次读到的歌', artists: [])],
@@ -2780,8 +2792,7 @@ void main() {
     await drain(tester);
     expect(find.text('酷狗测试的收藏'), findsNothing);
     expect(find.text('这次读到的歌'), findsNothing);
-    expect(find.text(failure.message), findsOneWidget);
-    expect(find.text(IkStrings.emptyLikes), findsNothing);
+    await expectSyncFailure();
     app.catalog.syncResult = const VideoLibrary(total: 0, complete: true);
     await tester.tap(find.text('重新同步'));
     await drain(tester);

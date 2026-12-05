@@ -1,3 +1,5 @@
+import '../../l10n/ik_song_comment_strings.dart';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -309,7 +311,7 @@ class IkPlaybackBar extends ConsumerWidget {
         ? null
         : IconButton(
             key: const ValueKey('ik-bar-comments'),
-            tooltip: '歌曲评论',
+            tooltip: IkSongCommentStrings.title,
             onPressed: () => onComments!(song),
             icon: const Icon(Icons.chat_bubble_outline_rounded, size: 19),
           );

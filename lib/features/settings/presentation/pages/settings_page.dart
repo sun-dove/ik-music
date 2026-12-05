@@ -1,3 +1,5 @@
+import '../../../../l10n/ik_lyrics_style_strings.dart';
+
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -548,8 +550,12 @@ class SettingsFloatingLyricsPage extends ConsumerWidget {
           SwitchListTile(
             key: const Key('floating-lyrics-single-line'),
             secondary: const Icon(Icons.short_text_rounded),
-            title: const Text('单行歌词'),
-            subtitle: Text(floatingLyrics.singleLine ? '显示当前歌词' : '显示两行歌词'),
+            title: const Text(IkLyricsStyleStrings.singleLineLyrics),
+            subtitle: Text(
+              floatingLyrics.singleLine
+                  ? IkLyricsStyleStrings.showCurrentLine
+                  : IkLyricsStyleStrings.showTwoLines,
+            ),
             value: floatingLyrics.singleLine,
             onChanged: floatingLyricsNotifier.setSingleLine,
           ),

@@ -26,4 +26,39 @@ abstract final class IkLibraryRevisionStrings {
   static const batchAdd = '加歌单';
   static const removeFromLibrary = '移出曲库';
   static String selectedTracks(int count) => '已选 $count 首';
+
+  static const loginAgain = '重新登录';
+  static const goLogin = '去登录';
+  static const accountManagement = '账号管理';
+  static String platformLoginExpired(String platform) => '$platform登录已过期';
+  static String platformLoginForPlaylists(String platform) =>
+      '登录$platform后查看歌单';
+  static const noPageMatches = '本页没有匹配的歌曲';
+  static const pageSearch = '在本页搜索歌曲、歌手或专辑';
+  static const clearFilter = '清空筛选';
+  static String platformLikesSynced(String platform, int count) =>
+      '$platform收藏已同步，共 $count 首';
+  static const multipleKugouLikes = '酷狗返回了多个同名喜欢歌单，请在我的歌单中打开查看';
+  static String partiallyLoaded(int count, String message) =>
+      '已读取 $count 首，$message';
+  static const localEmpty = '本地音乐库为空';
+  static const chooseFolder = '选择文件夹';
+  static const rescan = '重新扫描';
+  static const chooseFolderFirst = '尚未选择文件夹';
+  static const localSearch = '搜索本地歌曲、歌手或专辑';
+  static const descending = '降序';
+  static const deduplicateOnline = '与在线曲库去重';
+  static const clearLocalFilter = '清除筛选';
+  static const sortAndFilter = '排序与筛选';
+  static const folderEmpty = '此文件夹中没有可播放的音乐';
+  static String scanDetails(
+    int parsed,
+    int reused,
+    int removed,
+    int milliseconds,
+  ) => '本次解析 $parsed · 复用 $reused · 移除 $removed · ${milliseconds}ms';
+  static String localTotal(int count) => '共 $count 首';
+  static String sortNamed(String name) => '排序 · $name';
+  static String localFiltered(int matched, int total) =>
+      '筛选后 $matched / $total 首';
 }

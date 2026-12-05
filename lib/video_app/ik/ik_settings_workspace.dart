@@ -1,3 +1,5 @@
+import '../../l10n/ik_impulse_strings.dart';
+
 import 'dart:async';
 import 'dart:io';
 
@@ -174,7 +176,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
     try {
       await fonts.ensure(family);
     } catch (_) {
-      if (mounted) _errors['lyric-style'] = '字体无法读取，请重新选择或导入';
+      if (mounted) _errors['lyric-style'] = IkLyricsStyleStrings.fontReselect;
     }
     if (mounted) setState(() {});
   }
@@ -695,9 +697,13 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                 .instance
                 .activeAndroidAudioSessionId,
           );
-      if (!opened && mounted) _errors['systemEffects'] = '此设备未提供系统音效面板';
+      if (!opened && mounted) {
+        _errors['systemEffects'] = IkImpulseStrings.systemEffectsUnavailable;
+      }
     } catch (_) {
-      if (mounted) _errors['systemEffects'] = '未能打开系统音效面板，请重试';
+      if (mounted) {
+        _errors['systemEffects'] = IkImpulseStrings.systemEffectsFailed;
+      }
     }
   });
 
@@ -786,9 +792,9 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
       children: [
         if (_refinedMobile && PlatformUtils.isAndroid)
           _row(
-            '系统音效',
+            IkImpulseStrings.systemEffects,
             _button(
-              '打开',
+              IkWorkspaceStrings.open,
               _busy.contains('systemEffects') ? null : _openSystemAudioEffects,
             ),
             key: 'systemEffects',
@@ -1110,7 +1116,8 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
             preset: preset.displayName,
           for (final preset in QuickEqualizerPreset.values)
             preset: preset.label,
-          if (effects.beforeQuickPreset != null) 'restore': '恢复原调音',
+          if (effects.beforeQuickPreset != null)
+            'restore': IkImpulseStrings.restoreTuning,
         },
         enabled: available && !_busy.contains('effects'),
         dismissOnSystemBack: true,
@@ -1454,7 +1461,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                                 : '',
                           ) as String;
                           final items = <String, String>{
-                            '': '系统字体',
+                            '': IkLyricsStyleStrings.systemFont,
                             ...mobileFonts.labels,
                           };
                           final value = items.containsKey(saved) ? saved : '';
@@ -1922,12 +1929,15 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
   }
 
   Widget _floatingLineCount(bool singleLine) => _row(
-    '显示行数',
+    IkLyricsStyleStrings.displayLines,
     IkSelect<bool>(
       key: const ValueKey('ik-floating-line-count'),
-      label: '显示行数',
+      label: IkLyricsStyleStrings.displayLines,
       value: singleLine,
-      items: const {true: '单行', false: '双行'},
+      items: const {
+        true: IkLyricsStyleStrings.singleLine,
+        false: IkLyricsStyleStrings.doubleLine,
+      },
       enabled: !_busy.contains('lyric-style'),
       onChanged: (value) => _run(
         'lyric-style',
@@ -1980,7 +1990,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
           label: IkLyricsStyleStrings.font,
           value: settings.fontFamily ?? 'sans-serif',
           items: {
-            'sans-serif': '系统字体',
+            'sans-serif': IkLyricsStyleStrings.systemFont,
             if (settings.fontFamily != null &&
                 settings.fontFamily != 'sans-serif')
               settings.fontFamily!:
@@ -1997,7 +2007,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
               ? null
               : () => _run('lyric-style', _importFloatingFont),
           icon: const Icon(Icons.file_open_outlined, size: 18),
-          label: const Text('导入字体'),
+          label: const Text(IkLyricsStyleStrings.importFont),
         ),
       ],
     );

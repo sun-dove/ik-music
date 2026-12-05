@@ -1,3 +1,5 @@
+import '../../l10n/ik_impulse_strings.dart';
+
 import 'dart:async';
 import 'dart:io';
 
@@ -27,15 +29,15 @@ class IkBundledImpulseAsset {
 
 const ikAndroidImpulseAssets = <IkBundledImpulseAsset>[
   IkBundledImpulseAsset(
-    '通用耳机（脉冲部分）.irs',
+    '通用耳机（脉冲部分）.irs', // i18n-exempt: 固定音效资源文件名，与 assets 清单一致
     'f914c3adc2143b71428d8fbbc0933e6275205f7bd5aef3c5d1a41243a4dfdd28',
   ),
   IkBundledImpulseAsset(
-    '通用汽车音效.irs',
+    '通用汽车音效.irs', // i18n-exempt: 固定音效资源文件名，与 assets 清单一致
     '962ed1c46c0ba81a8e4451a1017043083c2c3d467a95a3816a44778508d220b2',
   ),
   IkBundledImpulseAsset(
-    '虚拟空间氛围感音效.irs',
+    '虚拟空间氛围感音效.irs', // i18n-exempt: 固定音效资源文件名，与 assets 清单一致
     'ed18183ad9ae663714c72f4b43dcd4a0811860b9aa0c931169805e8843086a0f',
   ),
   IkBundledImpulseAsset(
@@ -43,11 +45,11 @@ const ikAndroidImpulseAssets = <IkBundledImpulseAsset>[
     'b60ff166329ce343ea0864e5bd51d32b25039d8569100ef9b385b91321525d44',
   ),
   IkBundledImpulseAsset(
-    'ClearAudio+音效.irs',
+    'ClearAudio+音效.irs', // i18n-exempt: 固定音效资源文件名，与 assets 清单一致
     '43708f4c8e75057ee7fc2f145f46eddedb3cb40c85d05275e263b250e88863c1',
   ),
   IkBundledImpulseAsset(
-    'TruStadio Pro环绕音效.irs',
+    'TruStadio Pro环绕音效.irs', // i18n-exempt: 固定音效资源文件名，与 assets 清单一致
     '0ede8c7f790c7ce3bb912b9af8be19215fd40af567aec81c3c14651f31448de8',
     builtInId: 109,
   ),
@@ -334,14 +336,16 @@ class IkImpulseLibrary extends StateNotifier<IkImpulseLibraryState> {
     final asset = bundledAssets
         .where((asset) => asset.digest == item.digest)
         .firstOrNull;
-    if (asset == null) throw const FormatException('内置音效资源不可用，请重新安装预览版');
+    if (asset == null) {
+      throw const FormatException(IkImpulseStrings.bundledUnavailable);
+    }
     final data = await assetBundle.load(asset.assetPath);
     final bytes = data.buffer.asUint8List(
       data.offsetInBytes,
       data.lengthInBytes,
     );
     if (sha256.convert(bytes).toString() != item.digest) {
-      throw const FormatException('内置音效文件校验失败，请重新安装预览版');
+      throw const FormatException(IkImpulseStrings.bundledInvalid);
     }
     final partial = File('${destination.path}.asset.part');
     try {
@@ -359,7 +363,7 @@ class IkImpulseLibrary extends StateNotifier<IkImpulseLibraryState> {
     required Future<void> Function(String filePath) validate,
   }) => _serialize(() async {
     if (!{'.wav', '.irs'}.contains(path.extension(name).toLowerCase())) {
-      throw const FormatException('请选择 WAV 或 IRS 音效文件');
+      throw const FormatException(IkImpulseStrings.selectImpulseFile);
     }
     final digest = (await sha256.bind(source.openRead()).first).toString();
     final duplicate = state.imported
@@ -367,14 +371,14 @@ class IkImpulseLibrary extends StateNotifier<IkImpulseLibraryState> {
         .firstOrNull;
     if (duplicate == null &&
         (state.nextId <= _firstReservedId || state.nextId >= 0)) {
-      throw const FormatException('音效目录无法分配新记录，请恢复应用备份后重试');
+      throw const FormatException(IkImpulseStrings.libraryIdExhausted);
     }
     final item =
         duplicate ??
         IkImportedImpulse(
           id: state.nextId,
           name: path.basenameWithoutExtension(name).trim().isEmpty
-              ? '导入音效'
+              ? IkImpulseStrings.importedName
               : path.basenameWithoutExtension(name).trim(),
           digest: digest,
         );
@@ -389,7 +393,7 @@ class IkImpulseLibrary extends StateNotifier<IkImpulseLibraryState> {
         final copiedDigest = (await sha256.bind(partial.openRead()).first)
             .toString();
         if (copiedDigest != digest) {
-          throw const FormatException('音效文件在读取时发生变化，请重新选择');
+          throw const FormatException(IkImpulseStrings.fileChanged);
         }
         await partial.rename(destination.path);
       }
@@ -421,7 +425,7 @@ class IkImpulseLibrary extends StateNotifier<IkImpulseLibraryState> {
     validate,
   }) => _serialize(() async {
     if (path.extension(name).toLowerCase() != '.vpf') {
-      throw const FormatException('请选择 VPF 音效配置');
+      throw const FormatException(IkImpulseStrings.selectVpfFile);
     }
     final digest = (await sha256.bind(source.openRead()).first).toString();
     final impulseDigest = impulse == null
@@ -437,14 +441,16 @@ class IkImpulseLibrary extends StateNotifier<IkImpulseLibraryState> {
         .firstOrNull;
     if (duplicate == null &&
         (state.nextId <= _firstReservedId || state.nextId >= 0)) {
-      throw const FormatException('音效目录无法分配新记录，请恢复应用备份后重试');
+      throw const FormatException(IkImpulseStrings.libraryIdExhausted);
     }
     final displayName = path.basenameWithoutExtension(name).trim();
     final item =
         duplicate ??
         IkImportedImpulse(
           id: state.nextId,
-          name: displayName.isEmpty ? '导入音效' : displayName,
+          name: displayName.isEmpty
+              ? IkImpulseStrings.importedName
+              : displayName,
           digest: digest,
           format: 'vpf',
           impulseDigest: impulseDigest,
@@ -464,12 +470,12 @@ class IkImpulseLibrary extends StateNotifier<IkImpulseLibraryState> {
       }
       if ((await sha256.bind(destination.openRead()).first).toString() !=
           digest) {
-        throw const FormatException('VPF 文件内容发生变化，请重新选择');
+        throw const FormatException(IkImpulseStrings.vpfChanged);
       }
       if (impulseDestination != null &&
           (await sha256.bind(impulseDestination.openRead()).first).toString() !=
               impulseDigest) {
-        throw const FormatException('配套脉冲内容发生变化，请重新选择');
+        throw const FormatException(IkImpulseStrings.pairedImpulseChanged);
       }
       await validate(destination.path, impulseDestination?.path);
       if (duplicate != null) return duplicate;
@@ -499,12 +505,12 @@ class IkImpulseLibrary extends StateNotifier<IkImpulseLibraryState> {
         .firstOrNull;
     if (existing != null) return existing;
     if (state.nextId <= _firstReservedId || state.nextId >= 0) {
-      throw const FormatException('音效目录无法分配新记录，请恢复应用备份后重试');
+      throw const FormatException(IkImpulseStrings.libraryIdExhausted);
     }
     await validate();
     final item = IkImportedImpulse(
       id: state.nextId,
-      name: '3D丽音',
+      name: IkImpulseStrings.kugou3dName,
       digest: _kugou3dDigest,
       format: 'kugou3d',
     );
@@ -561,7 +567,7 @@ class IkImpulseLibrary extends StateNotifier<IkImpulseLibraryState> {
               }
             } catch (_) {
               // 多文件清理可能已部分完成，保留已提交的移除状态。
-              throw const FormatException('音效已移除，应用副本清理未完成');
+              throw const FormatException(IkImpulseStrings.removeCleanupFailed);
             }
             return;
           }

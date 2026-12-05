@@ -1,3 +1,5 @@
+import '../../../l10n/ik_impulse_strings.dart';
+
 import 'package:flutter/services.dart';
 
 import 'impulse_audio_capability.dart';
@@ -44,7 +46,7 @@ class AndroidImpulseAudio
         throw FormatException(impulseImportErrorMessage(code ?? -1));
       }
     } on PlatformException catch (error) {
-      throw FormatException(error.message ?? '音效文件导入失败');
+      throw FormatException(error.message ?? IkImpulseStrings.importFailed);
     }
   }
 

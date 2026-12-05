@@ -1,3 +1,6 @@
+import '../../l10n/windows_music_strings.dart';
+import '../../l10n/ik_lyrics_style_strings.dart';
+
 import 'package:flutter/material.dart';
 
 /// 歌词与外观共用的紧凑色板，完整色谱入口始终可见。
@@ -111,7 +114,7 @@ class MusicColorPalette extends StatelessWidget {
         ),
         const SizedBox(width: 4),
         IconButton.filledTonal(
-          tooltip: '自定义颜色',
+          tooltip: IkLyricsStyleStrings.customColor,
           onPressed: onChanged == null
               ? null
               : () async {
@@ -206,7 +209,7 @@ class _MusicColorEditorState extends State<_MusicColorEditor> {
     final digits = input.trim().replaceFirst(RegExp(r'^#'), '');
     final valid = RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(digits);
     setState(() {
-      _error = valid ? null : '请输入六位色值，例如 #78D9C5';
+      _error = valid ? null : IkLyricsStyleStrings.invalidHexColor;
       if (valid) {
         _color = HSVColor.fromColor(
           Color(0xff000000 | int.parse(digits, radix: 16)),
@@ -249,7 +252,7 @@ class _MusicColorEditorState extends State<_MusicColorEditor> {
                   ),
                 ),
                 IconButton(
-                  tooltip: '取消',
+                  tooltip: WindowsMusicStrings.cancel,
                   onPressed: () => Navigator.pop(context),
                   icon: const Icon(Icons.close_rounded),
                 ),
@@ -260,7 +263,7 @@ class _MusicColorEditorState extends State<_MusicColorEditor> {
             const SizedBox(height: 12),
             _slider(
               key: const Key('floating-color-picker-hue'),
-              label: '色相',
+              label: IkLyricsStyleStrings.hue,
               value: _color.hue,
               max: 360,
               suffix: '°',
@@ -268,7 +271,7 @@ class _MusicColorEditorState extends State<_MusicColorEditor> {
             ),
             _slider(
               key: const Key('floating-color-picker-saturation'),
-              label: '饱和度',
+              label: IkLyricsStyleStrings.saturation,
               value: _color.saturation * 100,
               max: 100,
               suffix: '%',
@@ -276,7 +279,7 @@ class _MusicColorEditorState extends State<_MusicColorEditor> {
             ),
             _slider(
               key: const Key('floating-color-picker-value'),
-              label: '明度',
+              label: IkLyricsStyleStrings.brightness,
               value: _color.value * 100,
               max: 100,
               suffix: '%',
@@ -290,7 +293,7 @@ class _MusicColorEditorState extends State<_MusicColorEditor> {
               enableSuggestions: false,
               textCapitalization: TextCapitalization.characters,
               decoration: InputDecoration(
-                labelText: '十六进制色值',
+                labelText: IkLyricsStyleStrings.hexColor,
                 hintText: '#RRGGBB',
                 errorText: _error,
                 prefixIcon: Padding(
@@ -319,15 +322,15 @@ class _MusicColorEditorState extends State<_MusicColorEditor> {
                   TextButton(
                     onPressed: () =>
                         _select(HSVColor.fromColor(widget.fallbackColor!)),
-                    child: const Text('恢复默认'),
+                    child: const Text(IkLyricsStyleStrings.reset),
                   ),
                 TextButton(
                   onPressed: () => Navigator.pop(context),
-                  child: const Text('取消'),
+                  child: const Text(WindowsMusicStrings.cancel),
                 ),
                 FilledButton(
                   onPressed: _error == null ? _apply : null,
-                  child: const Text('应用颜色'),
+                  child: const Text(IkLyricsStyleStrings.applyColor),
                 ),
               ],
             ),
@@ -346,7 +349,7 @@ class _MusicColorEditorState extends State<_MusicColorEditor> {
             .withValue((1 - point.dy / height).clamp(0, 1)),
       );
       return Semantics(
-        label: '色谱，可拖动选择饱和度和明度，也可使用下方滑块',
+        label: IkLyricsStyleStrings.spectrumHint,
         child: GestureDetector(
           key: const ValueKey('music-color-spectrum'),
           onTapDown: (details) => select(details.localPosition),
