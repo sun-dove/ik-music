@@ -4,11 +4,29 @@
 #include <windows.h>
 
 #include <cstdint>
+#include <cmath>
 #include <string>
+
+#ifdef YUEYIN_BUILD
+#include "ik_desktop_host.h"
+#endif
 
 namespace {
 
 constexpr char kChannelName[] = "com.mconnect.mconnect/floating_lyrics";
+
+#ifdef YUEYIN_BUILD
+BOOL CALLBACK WakeLyricsSettingsWindow(HWND window, LPARAM) {
+  DWORD process = 0;
+  GetWindowThreadProcessId(window, &process);
+  if (process != GetCurrentProcessId() ||
+      !GetPropW(window, IkDesktopHost::WindowProperty())) {
+    return TRUE;
+  }
+  PostMessageW(window, IkDesktopHost::WakeMessage(), 0, 0);
+  return FALSE;
+}
+#endif
 
 std::wstring Utf8ToWide(const std::string& value) {
   if (value.empty()) {
@@ -146,6 +164,36 @@ FloatingLyricsChannel::FloatingLyricsChannel(
   window_.SetEventCallback([this](const std::string& event) {
     SendEventToFlutter(event);
   });
+  compact_window_.SetEventCallback([this](const std::string& event) {
+    if (!channel_) return;
+    if (event == "windowResized") {
+      flutter::EncodableMap args;
+      args[flutter::EncodableValue("width")] =
+          flutter::EncodableValue(compact_window_.GetWidth());
+      args[flutter::EncodableValue("height")] =
+          flutter::EncodableValue(compact_window_.GetHeight());
+      channel_->InvokeMethod(event,
+          std::make_unique<flutter::EncodableValue>(args));
+    } else if (event == "lockChanged") {
+      channel_->InvokeMethod(event,
+          std::make_unique<flutter::EncodableValue>(compact_window_.IsLocked()));
+    } else if (event == "previous" || event == "playPause" || event == "next") {
+      flutter::EncodableMap args;
+      args[flutter::EncodableValue("action")] = flutter::EncodableValue(event);
+      channel_->InvokeMethod("controlRequested",
+          std::make_unique<flutter::EncodableValue>(args));
+    } else if (event == "smallerFont" || event == "largerFont") {
+      channel_->InvokeMethod("adjustFontSize", std::make_unique<flutter::EncodableValue>(
+          event == "smallerFont" ? -1 : 1));
+    } else if (event == "settingsRequested") {
+#ifdef YUEYIN_BUILD
+      EnumWindows(WakeLyricsSettingsWindow, 0);
+#endif
+      channel_->InvokeMethod("settingsRequested", nullptr);
+    } else {
+      channel_->InvokeMethod(event, nullptr);
+    }
+  });
 }
 
 FloatingLyricsChannel::~FloatingLyricsChannel() = default;
@@ -181,6 +229,7 @@ void FloatingLyricsChannel::HandleMethodCall(
   }
 
   if (method == "hide") {
+    compact_window_.Hide();
     window_.Hide();
     result->Success(flutter::EncodableValue(true));
     return;
@@ -192,6 +241,71 @@ void FloatingLyricsChannel::HandleMethodCall(
       result->Error("INVALID_ARGUMENTS", "Floating lyrics payload is missing");
       return;
     }
+
+    const auto* presentation = ArgumentsAsMap(
+        FindValue(*arguments, "windowsPresentation"));
+    if (presentation != nullptr && GetInt(*presentation, "version", 0) == 1 &&
+        GetString(*presentation, "style") == "compact") {
+      CompactLyricsContent content;
+      content.text = Utf8ToWide(GetString(*arguments, "text"));
+      content.translation = Utf8ToWide(GetString(*arguments, "translation"));
+      content.next_text = Utf8ToWide(GetString(*arguments, "nextText"));
+      const auto family = GetString(*presentation, "fontFamily");
+      if (!family.empty()) content.font_family = Utf8ToWide(family);
+      content.native_font_file = Utf8ToWide(GetString(*arguments, "nativeFontFile"));
+      content.single_line = GetBool(*arguments, "singleLine", false);
+      const auto* line_count = FindValue(*arguments, "singleLine");
+      content.line_count_explicit = line_count && std::get_if<bool>(line_count);
+      content.width = GetInt(*arguments, "width", 320);
+      content.height = GetInt(*arguments, "height", 92);
+      content.font_size = GetDouble(*presentation, "fontSize",
+          GetDouble(*arguments, "fontSize", 23));
+      GetColorArgb(*arguments, "textColor", &content.text_color);
+      GetColorArgb(*arguments, "highlightColor", &content.current_color);
+      content.other_color = content.text_color;
+      GetColorArgb(*presentation, "currentLineColor", &content.current_color);
+      GetColorArgb(*presentation, "otherLineColor", &content.other_color);
+      GetColorArgb(*presentation, "backgroundColor", &content.background_color);
+      content.shadow_opacity = GetDouble(*presentation, "shadowOpacity",
+          GetDouble(*arguments, "shadowOpacity", 0.78));
+      content.stroke_width = GetDouble(*arguments, "strokeWidth", 0.7);
+      content.highlight_progress = GetDouble(*arguments, "highlightProgress", 0);
+      content.highlight_rate = GetDouble(*arguments, "highlightRate", 0);
+      const auto* plan = FindValue(*arguments, "highlightTimeline");
+      const auto* points = plan ? std::get_if<flutter::EncodableList>(plan) : nullptr;
+      if (points && !points->empty() && points->size() % 2 == 0) {
+        double previous_ms = -1;
+        for (size_t i = 0; i < points->size(); i += 2) {
+          const auto* ms = std::get_if<double>(&(*points)[i]);
+          const auto* fraction = std::get_if<double>(&(*points)[i + 1]);
+          if (!ms || !fraction || !std::isfinite(*ms) || !std::isfinite(*fraction) ||
+              (i == 0 && *ms != 0) || *ms <= previous_ms || *fraction < 0 || *fraction > 1) {
+            content.highlight_timeline.clear();
+            break;
+          }
+          content.highlight_timeline.push_back(*ms);
+          content.highlight_timeline.push_back(*fraction);
+          previous_ms = *ms;
+        }
+      }
+      content.current_color_explicit =
+          GetBool(*presentation, "currentLineColorExplicit", false);
+      content.locked = GetBool(*arguments, "isLocked", false);
+      content.playing = GetBool(*arguments, "isPlaying", false);
+      content.has_song = GetBool(*arguments, "hasSong", false);
+      content.line_key = Utf8ToWide(GetString(*presentation, "lineKey"));
+      content.session_key = Utf8ToWide(GetString(*arguments, "sessionKey"));
+      content.smooth_mode = GetBool(*presentation, "smoothMode", false);
+      content.motion_enabled = GetBool(*presentation, "motionEnabled", true);
+      content.reduce_motion = GetBool(*presentation, "reduceMotion", false);
+      content.font_controls = GetBool(*presentation, "fontControls", false);
+      window_.Hide();
+      const bool ok = compact_window_.Present(content, method == "show");
+      result->Success(flutter::EncodableValue(ok));
+      return;
+    }
+    // 缺省请求明确回到旧窗口，不继承上一次 IK 的呈现选择。
+    compact_window_.Hide();
 
     const std::wstring text = Utf8ToWide(GetString(*arguments, "text"));
     const std::wstring translation =

@@ -73,7 +73,9 @@ LRESULT FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   if (desktop_channel_ && message == WM_TIMER && desktop_channel_->HandleTimer(wparam)) return 0;
   if (desktop_channel_ && message == WM_CLOSE &&
       desktop_policy_.NeedsExitPreparation() && desktop_channel_->PrepareExit()) return 0;
-  if (auto result = desktop_policy_.HandleMessage(hwnd, message, wparam, lparam)) {
+  if (auto result = desktop_policy_.HandleMessageWithTray(
+          hwnd, message, wparam, lparam,
+          ik_desktop_channel_ && ik_desktop_channel_->close_to_tray())) {
     return *result;
   }
 #endif

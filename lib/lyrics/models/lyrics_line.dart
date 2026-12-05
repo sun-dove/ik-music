@@ -283,18 +283,17 @@ class LyricsDocument {
       final wordMatches = wordRegex.allMatches(textContent);
 
       if (wordMatches.isNotEmpty) {
-        var currentMs = timestamp;
         for (final wm in wordMatches) {
+          final wordOffset = int.parse(wm.group(1)!);
           final wordDuration = int.parse(wm.group(2)!);
           final word = wm.group(3)!;
           words.add(
             WordTiming(
               word: word,
-              start: Duration(milliseconds: currentMs),
+              start: Duration(milliseconds: timestamp + wordOffset),
               duration: Duration(milliseconds: wordDuration),
             ),
           );
-          currentMs += wordDuration;
         }
       }
 
@@ -329,9 +328,7 @@ class LyricsDocument {
   /// * the leading `[start,dur]` has **no colons**, so this is not LRC and the
   ///   LRC regex never matches it — routing it to the LRC parser loses the whole
   ///   song silently;
-  /// * every `(start,dur,flags)` triple is one chunk **relative to the line
-  ///   start**, and a line carries one triple per chunk: that is the word-by-word
-  ///   timing;
+  /// * 网易云原始逐字时间是歌曲的绝对时间；也兼容已有以行首为零点的文件。
   /// * the first lines of a real payload are credits (`制作人`, `作词`, …), not the
   ///   first sung line, so nothing here may assume line 0 is the first lyric.
   ///
@@ -351,7 +348,13 @@ class LyricsDocument {
 
       final words = <WordTiming>[];
       final textBuffer = StringBuffer();
-      for (final chunk in chunkRegex.allMatches(rest)) {
+      final chunks = chunkRegex.allMatches(rest);
+      // 原始 YRC 的首词与句首对齐（或稍晚）。相对格式的第一个词从零附近计时。
+      final first = chunks.firstOrNull;
+      final origin = first != null && int.parse(first.group(1)!) < lineStartMs
+          ? lineStartMs
+          : 0;
+      for (final chunk in chunks) {
         final chunkStartMs = int.parse(chunk.group(1)!);
         final chunkDurationMs = int.parse(chunk.group(2)!);
         final chunkText = chunk.group(4)!;
@@ -360,7 +363,7 @@ class LyricsDocument {
         words.add(
           WordTiming(
             word: chunkText,
-            start: Duration(milliseconds: lineStartMs + chunkStartMs),
+            start: Duration(milliseconds: origin + chunkStartMs),
             duration: Duration(milliseconds: chunkDurationMs),
           ),
         );

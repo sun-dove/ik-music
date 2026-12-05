@@ -260,6 +260,41 @@ class KugouApi {
     return _decodeResponse(res.data);
   }
 
+  /// 使用曲目的 MixSongID 读取热门或最新评论，支持分页和取消。
+  Future<Map<String, dynamic>> getSongComments(
+    String mixSongId, {
+    bool latest = false,
+    int page = 1,
+    int limit = 20,
+    CancelToken? cancelToken,
+  }) async {
+    final params = _signedAndroidParams({
+      'ver': 6,
+      'mixsongid': mixSongId,
+      'need_show_image': 1,
+      'p': page,
+      'pagesize': limit,
+      'extdata': '0',
+      'code': 'fc4be23b4e972707f36b8a828a93ba8a',
+    });
+    final response = await _dio.post(
+      'https://gateway.kugou.com/mcomment/r/v1/rank/'
+      '${latest ? 'newest' : 'topliked'}',
+      queryParameters: params,
+      data: '',
+      options: Options(
+        headers: {
+          'User-Agent': 'Android15-1070-11083-46-0-DiscoveryDRADProtocol-wifi',
+          'dfid': params['dfid'],
+          'mid': params['mid'],
+          'clienttime': params['clienttime'].toString(),
+        },
+      ),
+      cancelToken: cancelToken,
+    );
+    return _decodeResponse(response.data);
+  }
+
   Future<Map<String, dynamic>> getSongPlaybackUrl(
     String hash, {
     String? albumId,
@@ -1019,6 +1054,40 @@ class KugouApi {
     return _decodeResponse(res.data);
   }
 
+  /// 只读取自建歌单首曲及封面，供 Windows 歌单图片回退使用。
+  Future<Map<String, dynamic>> getUserPlaylistCoverPreview(String listid) =>
+      getCloudPlaylistSongPage(listid, limit: 1);
+
+  /// 用户云歌单详情。目录与歌曲页使用同一登录客户端。
+  Future<Map<String, dynamic>> getCloudPlaylistSongPage(
+    String listid, {
+    int page = 1,
+    int limit = 100,
+  }) async {
+    final data = {
+      'listid': listid,
+      'userid': _userid ?? '0',
+      'token': _token ?? '',
+      'type': 0,
+      'page': page,
+      'pagesize': limit,
+      'area_code': 1,
+      'allplatform': 1,
+      'show_cover': 1,
+    };
+    final res = await _dio.post(
+      KugouEndpoints.userPlaylistCoverPreview,
+      data: data,
+      queryParameters: _signedAndroidParams(
+        const {},
+        jsonEncode(data),
+        _clientMode,
+      ),
+      options: Options(headers: {'x-router': 'cloudlist.service.kugou.com'}),
+    );
+    return _decodeResponse(res.data);
+  }
+
   /// Get liked/collected songs
   Future<Map<String, dynamic>> getLikedSongs({
     int page = 1,
@@ -1032,9 +1101,15 @@ class KugouApi {
         'pagesize': limit,
         if (_token != null) 'token': _token,
         if (_userid != null) 'userid': _userid,
-        'appid': 1005,
+        'appid': _clientMode == KugouPlaybackClient.lite ? 3116 : 1005,
       },
+      // 此端点拒绝访问时，已登录的云歌单接口仍可能可用。
+      options: Options(
+        validateStatus: (status) =>
+            status == 403 || (status != null && status >= 200 && status < 300),
+      ),
     );
+    if (res.statusCode == 403) return {'status': 0, 'error_code': 403};
     return _decodeResponse(res.data);
   }
 

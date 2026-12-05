@@ -15,13 +15,26 @@ import '../../../../models/platform_type.dart';
 import '../../../../models/playlist.dart';
 import '../../../../models/song.dart';
 import '../../../../platform/base/platform_registry.dart';
+import '../../../../platform/kugou/kugou_platform.dart';
+import '../../../../video_app/data/video_catalog.dart';
+import '../../../../video_app/data/video_kugou_catalog.dart';
 import '../../../../l10n/l10n.dart';
 import '../../../../l10n/ik_strings.dart';
+import '../../../../l10n/ik_alignment_strings.dart';
+import '../../../../l10n/ik_playlist_table_strings.dart';
+import '../../../../l10n/video_strings.dart';
+import '../../../../video_app/ik/ik_song_table.dart';
+import '../../../../video_app/ik/mobile/ik_mobile_scope.dart';
+import '../../../../video_app/ui/catalog_pages.dart';
+import '../../../../video_app/ui/video_shell.dart';
+import '../../../../video_app/ui/playlist_artwork.dart';
+import '../../../download/domain/entities/download_task.dart';
 import '../../../download/presentation/providers/download_provider.dart';
 import '../../../download/presentation/providers/download_quality_provider.dart';
 import '../../../download/presentation/widgets/download_button.dart';
 import '../../../player/presentation/providers/player_provider.dart';
 import '../providers/my_playlists_provider.dart';
+import '../providers/likes_provider.dart';
 
 /// A playlist's songs, plus the interaction layer on top: long-press to select,
 /// batch actions, drag-to-reorder for 自建歌单, and the shared song action menu.
@@ -29,14 +42,20 @@ class PlaylistDetailPage extends ConsumerStatefulWidget {
   final PlatformType platform;
   final String playlistId;
   final String playlistName;
+  final String? cloudListId;
   final String? coverUrl;
+  final bool desktopTable;
+  final bool unifiedSongRows;
 
   const PlaylistDetailPage({
     super.key,
     required this.platform,
     required this.playlistId,
     required this.playlistName,
+    this.cloudListId,
     this.coverUrl,
+    this.desktopTable = false,
+    this.unifiedSongRows = false,
   });
 
   @override
@@ -47,14 +66,18 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
   List<Song>? _songs;
   Object? _error;
   bool _loading = true;
+  int _loadGeneration = 0;
 
   bool _selectionMode = false;
   final Set<String> _selectedKeys = <String>{};
   bool _busy = false;
+  String _trackQuery = '';
 
   /// Only 自建歌单 can be reordered: a platform playlist's order belongs to the
   /// platform, and there is no API to push an order back to it.
   bool get _isLocalPlaylist => widget.platform == PlatformType.local;
+  bool get _unifiedRows =>
+      widget.unifiedSongRows || IkSongTableScope.isEnabled(context);
 
   @override
   void initState() {
@@ -76,13 +99,29 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
   }
 
   Future<void> _load() async {
+    final generation = ++_loadGeneration;
     if (mounted) setState(() => _loading = true);
     try {
-      final songs = await _fetchSongs();
-      if (!mounted) return;
+      final adapter =
+          widget.platform == PlatformType.kugou && widget.cloudListId != null
+          ? PlatformRegistry.get(widget.platform)
+          : null;
+      VideoLibrary? cloudSongs;
+      if (adapter is KugouPlatform) {
+        cloudSongs = await adapter.readCloudPlaylist(
+          Playlist(
+            id: widget.playlistId,
+            name: widget.playlistName,
+            platform: widget.platform,
+            editId: widget.cloudListId,
+          ),
+        );
+      }
+      final songs = cloudSongs?.songs ?? await _fetchSongs();
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _songs = songs;
-        _error = null;
+        _error = cloudSongs?.error;
         _loading = false;
         // Drop selections whose song is gone (e.g. after a batch removal).
         _selectedKeys.removeWhere(
@@ -91,11 +130,25 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
         if (_selectedKeys.isEmpty) _selectionMode = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _error = e;
         _loading = false;
       });
+    }
+  }
+
+  @override
+  void didUpdateWidget(PlaylistDetailPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.playlistId != widget.playlistId ||
+        oldWidget.platform != widget.platform ||
+        oldWidget.cloudListId != widget.cloudListId) {
+      _songs = null;
+      _trackQuery = '';
+      _selectedKeys.clear();
+      _selectionMode = false;
+      unawaited(_load());
     }
   }
 
@@ -129,12 +182,9 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
     });
   }
 
-  /// Selects every song in the playlist.
-  void _selectAll() {
+  void _selectAll(List<Song> visible) {
     setState(() {
-      _selectedKeys
-        ..clear()
-        ..addAll(_songsOrEmpty.map(_keyOf));
+      _selectedKeys.addAll(visible.map(_keyOf));
     });
   }
 
@@ -170,11 +220,49 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
     BuildContext buttonContext,
     Song song,
   ) async {
+    if (IkMobileScope.of(buttonContext)?.refinedPages == true) {
+      final menu = IkSongTableScope.of(buttonContext)?.onMenu;
+      if (menu != null) {
+        await menu(buttonContext, song, null);
+        return;
+      }
+    }
     await showSongActionsMenu(
       buttonContext,
       ref,
       song: song,
       isLocal: song.platform == PlatformType.local,
+    );
+  }
+
+  Future<void> _openDesktopSongMenu(
+    BuildContext menuContext,
+    Song song, {
+    Offset? position,
+  }) async {
+    final menu = IkSongTableScope.of(menuContext)?.onMenu;
+    if (_unifiedRows && menu != null) {
+      await menu(menuContext, song, position);
+      return;
+    }
+    await showSongActionsMenuAt(
+      menuContext,
+      ref,
+      song: song,
+      position: position,
+      isLocal: song.platform == PlatformType.local,
+      isLiked: ref
+          .read(likesProvider)
+          .songs
+          .any((liked) => _keyOf(liked) == _keyOf(song)),
+      isDownloaded: ref
+          .read(downloadProvider)
+          .tasks
+          .any(
+            (task) =>
+                _keyOf(task.song) == _keyOf(song) &&
+                task.status == DownloadStatus.completed,
+          ),
     );
   }
 
@@ -343,6 +431,16 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
   @override
   Widget build(BuildContext context) {
     final songs = _songsOrEmpty;
+    final filterTracks =
+        (widget.desktopTable || IkMobileScope.isEnabled(context)) &&
+        IkSongTableScope.trackFilteringEnabled(context);
+    final matches = filterTracks
+        ? ikMatchingTrackIndices(songs, _trackQuery)
+        : null;
+    if (widget.desktopTable ||
+        IkMobileScope.of(context)?.refinedPages == true) {
+      ref.watch(playerProvider.select((state) => state.currentSong));
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -355,7 +453,9 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
             : null,
         title: Text(_selectionMode ? '已选 ${_selectedKeys.length} 首' : '歌单详情'),
         actions: _selectionMode
-            ? _selectionActions(songs)
+            ? _selectionActions(
+                matches == null ? songs : [for (final i in matches) songs[i]],
+              )
             : [
                 if (songs.isNotEmpty)
                   IconButton(
@@ -365,13 +465,41 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
                   ),
               ],
       ),
-      body: _buildBody(songs),
+      body: filterTracks && songs.isNotEmpty && !_loading && _error == null
+          ? Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 6,
+                  ),
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: IkTrackFilterField(
+                      query: _trackQuery,
+                      onChanged: (value) => setState(() {
+                        _trackQuery = value;
+                        _selectedKeys.clear();
+                        _selectionMode = false;
+                      }),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: matches?.isEmpty == true
+                      ? const Center(child: Text(IkTrackFilterField.noMatches))
+                      : _buildBody(songs, matches: matches),
+                ),
+              ],
+            )
+          : _buildBody(songs),
     );
   }
 
   List<Widget> _selectionActions(List<Song> songs) {
-    final allSelected =
-        songs.isNotEmpty && _selectedKeys.length == songs.length;
+    final allSelected = songs.every(
+      (song) => _selectedKeys.contains(_keyOf(song)),
+    );
     return [
       // Two explicit entries rather than one toggle: "全选 / 全不选" is what the
       // user asked for, and a single icon whose meaning flips is easy to
@@ -379,7 +507,7 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
       IconButton(
         icon: const Icon(Icons.select_all),
         tooltip: context.l10n.librarySelectAll,
-        onPressed: _busy || allSelected ? null : _selectAll,
+        onPressed: _busy || allSelected ? null : () => _selectAll(songs),
       ),
       IconButton(
         icon: const Icon(Icons.deselect),
@@ -414,9 +542,23 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
     ];
   }
 
-  Widget _buildBody(List<Song> songs) {
+  Widget _buildBody(List<Song> songs, {List<int>? matches}) {
     if (_loading) {
       return const AsyncStateView.loading();
+    }
+    if (_error case final VideoFailure failure when songs.isNotEmpty) {
+      return Column(
+        children: [
+          ListTile(
+            title: Text('已读取 ${songs.length} 首，${failure.message}'),
+            trailing: TextButton(
+              onPressed: _load,
+              child: Text(context.l10n.commonRetry),
+            ),
+          ),
+          Expanded(child: _songList(songs, matches: matches)),
+        ],
+      );
     }
     if (_error != null) {
       // No `message`: `_error` is whatever `_fetchSongs` threw (often a
@@ -424,21 +566,40 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
       // rather than a raw exception to the user.
       return AsyncStateView.error(
         title: '加载歌单失败',
+        message: _error is VideoFailure
+            ? (_error as VideoFailure).message
+            : null,
         onRetry: () => unawaited(_load()),
       );
     }
     if (songs.isEmpty) {
+      if (widget.desktopTable) {
+        return Column(
+          children: [
+            _header(songs),
+            const Expanded(
+              child: AsyncStateView.empty(title: IkPlaylistTableStrings.empty),
+            ),
+          ],
+        );
+      }
       return const AsyncStateView.empty(title: '歌单暂无歌曲');
     }
 
+    return _songList(songs, matches: matches);
+  }
+
+  Widget _songList(List<Song> songs, {List<int>? matches}) {
     return AppScrollbar(
       builder: (controller) {
         // Drag-to-reorder only where it can be persisted, and never while the
         // rows are checkboxes (dragging a selected row is ambiguous).
-        if (_isLocalPlaylist && !_selectionMode) {
+        if (_isLocalPlaylist && !_selectionMode && matches == null) {
           return ReorderableListView.builder(
             scrollController: controller,
-            header: _header(songs),
+            header: widget.desktopTable
+                ? _desktopHeader(songs)
+                : _header(songs),
             buildDefaultDragHandles: false,
             itemCount: songs.length,
             proxyDecorator: (child, index, animation) =>
@@ -448,22 +609,35 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
             // so [_onReorder] must not apply the classic `-1` correction again.
             onReorderItem: (oldIndex, newIndex) =>
                 unawaited(_onReorder(songs, oldIndex, newIndex)),
-            itemBuilder: (context, index) => _songTile(
-              songs[index],
-              index,
-              key: ValueKey('reorder-${_keyOf(songs[index])}-$index'),
-              dragHandleIndex: index,
-            ),
+            itemBuilder: (context, index) => widget.desktopTable
+                ? _desktopSongRow(
+                    songs[index],
+                    index,
+                    key: ValueKey('reorder-${_keyOf(songs[index])}-$index'),
+                    dragHandleIndex: index,
+                  )
+                : _songTile(
+                    songs[index],
+                    index,
+                    key: ValueKey('reorder-${_keyOf(songs[index])}-$index'),
+                    dragHandleIndex: index,
+                  ),
           );
         }
         return ListView.builder(
           controller: controller,
           // +1 keeps the header in the same place in both modes.
-          itemCount: songs.length + 1,
+          itemCount: (matches?.length ?? songs.length) + 1,
           itemBuilder: (context, index) {
-            if (index == 0) return _header(songs);
-            final songIndex = index - 1;
-            return _songTile(songs[songIndex], songIndex);
+            if (index == 0) {
+              return widget.desktopTable
+                  ? _desktopHeader(songs, filtered: matches != null)
+                  : _header(songs);
+            }
+            final songIndex = matches?[index - 1] ?? index - 1;
+            return widget.desktopTable
+                ? _desktopSongRow(songs[songIndex], songIndex)
+                : _songTile(songs[songIndex], songIndex);
           },
         );
       },
@@ -476,18 +650,409 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
       name: widget.playlistName,
       coverUrl:
           widget.coverUrl ?? (songs.isNotEmpty ? songs.first.coverUrl : null),
+      artwork:
+          widget.desktopTable || IkMobileScope.of(context)?.refinedPages == true
+          ? PlaylistArtwork(
+              playlist: Playlist(
+                id: widget.playlistId,
+                name: widget.playlistName,
+                platform: widget.platform,
+                coverUrl: widget.coverUrl,
+                songCount: songs.length,
+              ),
+              firstSong: songs.firstOrNull,
+              size: 96,
+              radius: 8,
+            )
+          : null,
       songCount: songs.length,
       isLoading: false,
       onPlayAll: songs.isEmpty ? null : () => _playSongs(songs, 0),
+      horizontalPadding: widget.desktopTable && _unifiedRows ? 24 : 20,
+    );
+  }
+
+  double _desktopActionWidth(bool compact) =>
+      (compact ? 40.0 : 48.0) *
+      (IkSongTableScope.desktopTrackInteractionEnabled(context) ? 3 : 2);
+
+  Widget _desktopHeader(List<Song> songs, {bool filtered = false}) => Column(
+    children: [
+      _header(songs),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+            final unified = _unifiedRows;
+            final available = constraints.maxWidth / scale;
+            if (!unified && available < 760) {
+              return const SizedBox.shrink();
+            }
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: DefaultTextStyle(
+                style: Theme.of(context).textTheme.bodySmall!,
+                child: Row(
+                  children: [
+                    if (!unified)
+                      const SizedBox(width: 40, child: Text('#'))
+                    else if (_selectionMode || (_isLocalPlaylist && !filtered))
+                      const SizedBox(width: 40),
+                    const Expanded(
+                      flex: 5,
+                      child: Text(IkAlignmentStrings.song),
+                    ),
+                    if (!unified || available >= 560)
+                      const Expanded(
+                        flex: 3,
+                        child: Text(IkPlaylistTableStrings.artist),
+                      ),
+                    if (!unified || available >= 760)
+                      const Expanded(
+                        flex: 3,
+                        child: Text(IkAlignmentStrings.album),
+                      ),
+                    if (unified && available >= 900)
+                      SizedBox(
+                        width: 80 * scale,
+                        child: const Text(IkAlignmentStrings.source),
+                      ),
+                    if (!unified || available >= 460)
+                      SizedBox(
+                        width: 64 * scale,
+                        child: const Text(IkAlignmentStrings.duration),
+                      ),
+                    SizedBox(
+                      width: _desktopActionWidth(unified && available < 420),
+                      child: _selectionMode
+                          ? null
+                          : const Center(
+                              child: Text(IkAlignmentStrings.actions),
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    ],
+  );
+
+  Widget _desktopSongRow(
+    Song song,
+    int index, {
+    Key? key,
+    int? dragHandleIndex,
+  }) {
+    final doubleClick = IkSongTableScope.desktopTrackInteractionEnabled(
+      context,
+    );
+    final queue = _songsOrEmpty;
+    void play() => _playSongs(queue, index);
+    final content = LayoutBuilder(
+      builder: (context, constraints) {
+        final colors = Theme.of(context).colorScheme;
+        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final available = constraints.maxWidth / scale;
+        final unified = _unifiedRows;
+        final wide = available >= 760;
+        final showArtist = unified ? available >= 560 : wide;
+        final showSource = unified && available >= 900;
+        final compact = unified && available < 420;
+        final actionWidth = _desktopActionWidth(compact);
+        final actionStyle = compact
+            ? IconButton.styleFrom(
+                minimumSize: const Size.square(40),
+                maximumSize: const Size.square(40),
+                padding: const EdgeInsets.all(8),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              )
+            : null;
+        final selected = _selectedKeys.contains(_keyOf(song));
+        final currentSong = ref.read(playerProvider).currentSong;
+        final playing =
+            currentSong != null && _keyOf(currentSong) == _keyOf(song);
+        final duration = song.duration.inSeconds;
+        final durationLabel = duration <= 0
+            ? IkAlignmentStrings.unknownDuration
+            : '${duration ~/ 60}:${(duration % 60).toString().padLeft(2, '0')}';
+        final songCover = song.coverUrl?.trim();
+        final coverUrl = songCover != null && songCover.isNotEmpty
+            ? songCover
+            : song.album?.coverUrl?.trim();
+        final leading = SizedBox(
+          width: 40,
+          child: Center(
+            child: _selectionMode
+                ? Checkbox(
+                    value: selected,
+                    onChanged: (_) => _toggleSelection(song),
+                  )
+                : dragHandleIndex != null
+                ? ReorderableDragStartListener(
+                    index: dragHandleIndex,
+                    child: Icon(
+                      Icons.drag_handle,
+                      size: 20,
+                      color: colors.onSurfaceVariant,
+                      semanticLabel: IkPlaylistTableStrings.reorder,
+                    ),
+                  )
+                : Text(
+                    '${index + 1}'.padLeft(2, '0'),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+          ),
+        );
+        final download = song.platform == PlatformType.local
+            ? null
+            : DownloadButton(song: song, size: 22);
+        final actions = _selectionMode
+            ? SizedBox(width: actionWidth)
+            : SizedBox(
+                width: actionWidth,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    if (doubleClick) ...[
+                      SizedBox(
+                        width: actionWidth / 3,
+                        child: IconButton(
+                          style: actionStyle,
+                          tooltip: VideoStrings.play,
+                          onPressed: play,
+                          icon: Icon(
+                            playing
+                                ? Icons.graphic_eq_rounded
+                                : Icons.play_arrow_rounded,
+                            size: 21,
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: actionWidth / 3,
+                        child: download == null
+                            ? null
+                            : Center(child: download),
+                      ),
+                    ] else
+                      ?download,
+                    SizedBox(
+                      width: doubleClick ? actionWidth / 3 : null,
+                      child: Builder(
+                        builder: (buttonContext) => IconButton(
+                          style: actionStyle,
+                          icon: const Icon(Icons.more_horiz, size: 20),
+                          tooltip: IkPlaylistTableStrings.songActions,
+                          onPressed: () => unawaited(
+                            _openDesktopSongMenu(buttonContext, song),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+        return GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onSecondaryTapDown: (details) => unawaited(
+            _openDesktopSongMenu(
+              context,
+              song,
+              position: details.globalPosition,
+            ),
+          ),
+          child: Material(
+            color: _selectionMode && selected
+                ? colors.primaryContainer.withValues(alpha: .4)
+                : playing
+                ? colors.primary.withValues(alpha: .07)
+                : Colors.transparent,
+            child: InkWell(
+              onTap: _selectionMode
+                  ? () => _toggleSelection(song)
+                  : doubleClick
+                  ? null
+                  : play,
+              onDoubleTap: doubleClick && !_selectionMode ? play : null,
+              onLongPress: _selectionMode ? null : () => _enterSelection(song),
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                decoration: BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(
+                      color: colors.outlineVariant.withValues(alpha: .7),
+                    ),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    if (!unified || _selectionMode || dragHandleIndex != null)
+                      leading,
+                    Expanded(
+                      flex: 5,
+                      child: Row(
+                        children: [
+                          VideoCover(
+                            url: coverUrl,
+                            size: unified || wide ? 40 : 32,
+                            radius: 7,
+                            neteaseImageCompatibility: true,
+                          ),
+                          SizedBox(
+                            width: (unified && !compact) || wide ? 12 : 8,
+                          ),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  song.name,
+                                  maxLines: compact ? 2 : 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w500,
+                                    color: playing ? colors.primary : null,
+                                  ),
+                                ),
+                                if (!showArtist) ...[
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    song.artistNames,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall,
+                                  ),
+                                ],
+                                if (unified && !showSource && !showArtist)
+                                  Text(
+                                    videoPlatformLabel(song.platform),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelSmall,
+                                  ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                        ],
+                      ),
+                    ),
+                    if (showArtist)
+                      Expanded(
+                        flex: 3,
+                        child: Padding(
+                          padding: const EdgeInsets.only(right: 12),
+                          child: Text(
+                            song.artistNames,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                      ),
+                    if (wide)
+                      Expanded(
+                        flex: 3,
+                        child: Padding(
+                          padding: const EdgeInsets.only(right: 12),
+                          child: Text(
+                            song.album?.name ?? '',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                      ),
+                    if (showSource)
+                      SizedBox(
+                        width: 80 * scale,
+                        child: Text(
+                          videoPlatformLabel(song.platform),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                    if (unified ? available >= 460 : wide)
+                      SizedBox(
+                        width: 64 * scale,
+                        child: Text(
+                          durationLabel,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                    actions,
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    return Padding(
+      key: key ?? ValueKey(_keyOf(song)),
+      padding: const EdgeInsets.symmetric(horizontal: 24),
+      child: doubleClick && !_selectionMode
+          ? SongMenuPlayback(onPlay: play, child: content)
+          : content,
     );
   }
 
   Widget _songTile(Song song, int index, {Key? key, int? dragHandleIndex}) {
     final cs = Theme.of(context).colorScheme;
     final selected = _selectedKeys.contains(_keyOf(song));
+    final refinedMenu =
+        !_selectionMode && IkMobileScope.of(context)?.refinedPages == true;
+    final tileKey = key ?? ValueKey(_keyOf(song));
+    void play() => _playSongs(_songsOrEmpty, index);
+
+    if (refinedMenu) {
+      return SongMenuPlayback(
+        key: tileKey,
+        onPlay: play,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: IkMobileSongRow(
+            song: song,
+            playing: ref.read(playerProvider).currentSong == song,
+            onPlay: play,
+            onLongPress: () => _enterSelection(song),
+            onMore: (buttonContext) =>
+                unawaited(_openContextualSongMenu(buttonContext, song)),
+            leading: dragHandleIndex == null
+                ? null
+                : ReorderableDragStartListener(
+                    index: dragHandleIndex,
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: Icon(
+                        Icons.drag_handle,
+                        size: 20,
+                        color: cs.outline,
+                        semanticLabel: '拖动排序',
+                      ),
+                    ),
+                  ),
+            primaryAction: song.platform == PlatformType.local
+                ? null
+                : DownloadButton(song: song, size: 22),
+          ),
+        ),
+      );
+    }
 
     return ListTile(
-      key: key ?? ValueKey(_keyOf(song)),
+      key: tileKey,
       selected: _selectionMode && selected,
       selectedTileColor: cs.primaryContainer.withValues(alpha: 0.4),
       leading: SizedBox(
@@ -546,9 +1111,7 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
                   ),
               ],
             ),
-      onTap: _selectionMode
-          ? () => _toggleSelection(song)
-          : () => _playSongs(_songsOrEmpty, index),
+      onTap: _selectionMode ? () => _toggleSelection(song) : play,
       // Long-press selects; the action menu lives on the ⋮ button, so the two
       // gestures stay unambiguous.
       onLongPress: _selectionMode ? null : () => _enterSelection(song),
@@ -675,6 +1238,8 @@ class _PlaylistHeader extends StatelessWidget {
   final int songCount;
   final bool isLoading;
   final VoidCallback? onPlayAll;
+  final Widget? artwork;
+  final double horizontalPadding;
 
   const _PlaylistHeader({
     required this.platform,
@@ -683,32 +1248,40 @@ class _PlaylistHeader extends StatelessWidget {
     required this.songCount,
     required this.isLoading,
     required this.onPlayAll,
+    this.artwork,
+    this.horizontalPadding = 20,
   });
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+      padding: EdgeInsets.fromLTRB(
+        horizontalPadding,
+        16,
+        horizontalPadding,
+        20,
+      ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: coverUrl != null && coverUrl!.isNotEmpty
-                ? CachedNetworkImage(
-                    imageUrl: coverUrl!,
-                    width: 96,
-                    height: 96,
-                    fit: BoxFit.cover,
-                    memCacheWidth: 192,
-                    placeholder: (_, _) =>
-                        _CoverPlaceholder(color: cs.primaryContainer),
-                    errorWidget: (_, _, _) =>
-                        _CoverPlaceholder(color: cs.primaryContainer),
-                  )
-                : _CoverPlaceholder(color: cs.primaryContainer),
-          ),
+          artwork ??
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: coverUrl != null && coverUrl!.isNotEmpty
+                    ? CachedNetworkImage(
+                        imageUrl: coverUrl!,
+                        width: 96,
+                        height: 96,
+                        fit: BoxFit.cover,
+                        memCacheWidth: 192,
+                        placeholder: (_, _) =>
+                            _CoverPlaceholder(color: cs.primaryContainer),
+                        errorWidget: (_, _, _) =>
+                            _CoverPlaceholder(color: cs.primaryContainer),
+                      )
+                    : _CoverPlaceholder(color: cs.primaryContainer),
+              ),
           const SizedBox(width: 16),
           Expanded(
             child: Column(

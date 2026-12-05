@@ -52,8 +52,7 @@ Real line structure (values replaced with placeholders — the numbers are the s
 
 * the leading `[start,dur]` is the line's window in milliseconds (note: **no colons**, so
   it is not LRC and the existing `[mm:ss.xx]` regex will not match it);
-* each `(start,dur,flags)` triple is one chunk **relative to the line start**, and a line
-  carries one triple per chunk — this is the word-by-word timing;
+* 每个 `(start,dur,flags)` 对应一个词。2026 年 12 月复核歌曲 1824045033 的 73 行，首词绝对时间均等于句首，24.170 秒的句子首词也从 24.170 秒开始。已有的相对时间文件仍按行首加词偏移读取。
 * the first lines of a real payload are **credits** (`制作人`, `作词`, `作曲`), not lyrics,
   i.e. the parser must not assume line 0 is the first sung line.
 

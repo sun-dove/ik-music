@@ -26,6 +26,15 @@ class VideoKugouPlaylists {
   final VideoFailure? error;
 }
 
+extension KugouCloudLibrary on KugouPlatform {
+  Future<VideoKugouPlaylists> readCloudPlaylists() =>
+      VideoKugouCatalog(api: api).playlists(userId: api.userid ?? '');
+
+  Future<VideoLibrary> readCloudPlaylist(Playlist playlist) =>
+      VideoKugouCatalog(api: api)
+          .playlistSongs(playlist, userId: api.userid ?? '');
+}
+
 class VideoKugouCatalog {
   VideoKugouCatalog({KugouApi? api}) : _injected = api;
   final KugouApi? _injected;
@@ -50,10 +59,12 @@ class VideoKugouCatalog {
     final code = _int(
       response['error_code'] ?? response['errcode'] ?? response['errno'],
     );
-    if (code == 20010 || code == 20011 || code == 401) {
+    if (code == 20011 || code == 401) {
       throw LoginExpiredException();
     }
-    if ((code != null && code != 0) || response['status'] == 0) {
+    if ((code != null && code != 0) ||
+        _int(response['status']) == 0 ||
+        response['status'] == false) {
       throw const VideoFailure(
         VideoFailureKind.unavailable,
         ExpandedStrings.kugouUnavailable,
@@ -116,49 +127,68 @@ class VideoKugouCatalog {
         ),
       );
     }
-    final songs = <String, Song>{};
-    int? total;
-    try {
-      for (var page = 1; ; page++) {
-        final response = await _api.getLikedSongs(page: page, limit: 50);
-        _check(response);
-        final data = _map(response['data']);
-        total =
-            _int(data['total'] ?? data['total_count'] ?? data['count']) ??
-            total;
-        final rows = data['info'] ?? data['songs'] ?? data['list'];
-        if (rows is! List) throw _invalid;
-        final previous = songs.length;
-        for (final row in rows) {
-          final song = _song(row);
-          songs[song.id] = song;
-        }
-        final complete = total == null
-            ? rows.length < 50
-            : songs.length >= total;
-        final snapshot = VideoLibrary(
-          songs: List.unmodifiable(songs.values),
-          total: total,
-          complete: complete,
-        );
-        onProgress?.call(snapshot);
-        if (complete) return snapshot;
-        if (rows.isEmpty || songs.length == previous) {
-          throw const VideoFailure(
-            VideoFailureKind.incomplete,
-            ExpandedStrings.kugouLikesIncomplete,
-            canRetry: true,
-          );
-        }
-      }
-    } catch (error) {
-      return VideoLibrary(
-        songs: List.unmodifiable(songs.values),
-        total: total,
-        error: VideoFailure.from(error),
+    final api = _api;
+    final session = api.personalDailySessionChanges.value;
+    final direct = await _songPages(
+      (page, limit) => api.getLikedSongs(page: page, limit: limit),
+      limit: 50,
+      incompleteMessage: ExpandedStrings.kugouLikesIncomplete,
+      onProgress: (snapshot) {
+        if (snapshot.songs.isNotEmpty) onProgress?.call(snapshot);
+      },
+    );
+    if (direct.songs.isNotEmpty ||
+        direct.error?.kind == VideoFailureKind.sessionExpired ||
+        direct.error?.kind == VideoFailureKind.cancelled) {
+      return direct;
+    }
+    if (api.personalDailySessionChanges.value != session) {
+      return const VideoLibrary(error: _sessionChanged);
+    }
+
+    // 部分账号的收藏接口返回 404 或空页。只用本人目录里可明确识别的喜欢歌单回退。
+    final directory = await playlists(userId: userId);
+    if (api.personalDailySessionChanges.value != session) {
+      return const VideoLibrary(error: _sessionChanged);
+    }
+    if (directory.error case final failure?) {
+      return VideoLibrary(error: failure);
+    }
+    final candidates = directory.items.where(
+      (playlist) =>
+          !playlist.collected &&
+          playlist.editId != null &&
+          const {'我喜欢', '我的收藏', '我喜欢的音乐'}.contains(playlist.name.trim()),
+    );
+    if (candidates.length > 1) {
+      return const VideoLibrary(
+        error: VideoFailure(
+          VideoFailureKind.invalidResponse,
+          '酷狗返回了多个同名喜欢歌单，请在我的歌单中打开查看',
+          canRetry: true,
+        ),
       );
     }
+    if (candidates.length != 1) return direct;
+    final favorite = candidates.single;
+    return _songPages(
+      (page, limit) => api.getCloudPlaylistSongPage(
+        favorite.editableId,
+        page: page,
+        limit: limit,
+      ),
+      limit: 100,
+      reverseOrder: true,
+      expectedTotal: favorite.songCount > 0 ? favorite.songCount : null,
+      incompleteMessage: ExpandedStrings.kugouLikesIncomplete,
+      onProgress: onProgress,
+    );
   }
+
+  static const _sessionChanged = VideoFailure(
+    VideoFailureKind.cancelled,
+    ExpandedStrings.sessionChanged,
+  );
 
   Future<void> setLiked(Song song, bool liked) async {
     try {
@@ -190,22 +220,27 @@ class VideoKugouCatalog {
       );
     }
     final items = <String, Playlist>{};
+    final api = _api;
+    final session = api.personalDailySessionChanges.value;
     int? total;
     try {
       for (var page = 1; ; page++) {
-        final response = await _api.getUserPlaylists(page: page, limit: 50);
+        final response = await api.getUserPlaylists(page: page, limit: 50);
+        if (api.personalDailySessionChanges.value != session) {
+          throw _sessionChanged;
+        }
         _check(response);
         final data = _map(response['data']);
         total =
             _int(data['total'] ?? data['count'] ?? response['total']) ?? total;
-        final rows = <Map>[];
+        final rows = <(Map, bool)>[];
         var found = false;
-        void collect(Object? container) {
+        void collect(Object? container, {bool collected = false}) {
           if (container is List) {
             found = true;
             for (final row in container) {
               if (row is! Map) throw _invalid;
-              rows.add(row);
+              rows.add((row, collected));
             }
           } else if (container is Map) {
             for (final key in [
@@ -216,7 +251,10 @@ class VideoKugouCatalog {
               'lists',
               'data',
             ]) {
-              collect(container[key]);
+              collect(
+                container[key],
+                collected: collected || key == 'list_collect_list',
+              );
             }
           }
         }
@@ -224,7 +262,7 @@ class VideoKugouCatalog {
         collect(response);
         if (!found) throw _invalid;
         final previous = items.length;
-        for (final row in rows) {
+        for (final (row, inCollectedList) in rows) {
           final id = _text([
             row['global_collection_id'],
             row['global_specialid'],
@@ -240,6 +278,10 @@ class VideoKugouCatalog {
           ]);
           if (id == null || name == null) throw _invalid;
           final listid = _text([row['listid'], row['list_create_listid']]);
+          final owner = _text([row['list_create_userid']]);
+          final collected =
+              inCollectedList ||
+              (owner != null && owner != '0' && owner != userId);
           items[id] = Playlist(
             id: id,
             name: name,
@@ -249,6 +291,7 @@ class VideoKugouCatalog {
                   row['songcount'] ??
                       row['song_count'] ??
                       row['song_num'] ??
+                      row['total'] ??
                       row['count'],
                 ) ??
                 0,
@@ -259,7 +302,16 @@ class VideoKugouCatalog {
               row['cover'],
             ])?.replaceAll('{size}', '480'),
             editId: listid,
-            editable: listid != null,
+            editable: listid != null && !collected,
+            creatorName: _text([row['nickname'], row['username']]),
+            collected: collected,
+          );
+        }
+        if (page > 1 && rows.isNotEmpty && items.length == previous) {
+          throw const VideoFailure(
+            VideoFailureKind.incomplete,
+            ExpandedStrings.kugouPlaylistsIncomplete,
+            canRetry: true,
           );
         }
         final complete = total == null
@@ -281,6 +333,9 @@ class VideoKugouCatalog {
         }
       }
     } catch (error) {
+      if (api.personalDailySessionChanges.value != session) {
+        return const VideoKugouPlaylists(error: _sessionChanged);
+      }
       return VideoKugouPlaylists(
         items: List.unmodifiable(items.values),
         total: total,
@@ -301,23 +356,43 @@ class VideoKugouCatalog {
         ),
       );
     }
+    final api = _api;
+    final cloudPlaylist = playlist.editId?.isNotEmpty == true;
+    return _songPages(
+      (page, limit) => cloudPlaylist
+          ? api.getCloudPlaylistSongPage(
+              playlist.editableId,
+              page: page,
+              limit: limit,
+            )
+          : playlist.id.startsWith('collection_')
+          ? api.getSharedPlaylistSongs(playlist.id, page: page, limit: limit)
+          : api.getPlaylistSongs(playlist.id, page: page, limit: limit),
+      limit: 100,
+      reverseOrder: cloudPlaylist,
+      expectedTotal: playlist.songCount > 0 ? playlist.songCount : null,
+      incompleteMessage: ExpandedStrings.playlistSongsIncomplete,
+    );
+  }
+
+  Future<VideoLibrary> _songPages(
+    Future<Map<String, dynamic>> Function(int page, int limit) load, {
+    required int limit,
+    required String incompleteMessage,
+    bool reverseOrder = false,
+    int? expectedTotal,
+    void Function(VideoLibrary)? onProgress,
+  }) async {
     final songs = <String, Song>{};
-    int? total = playlist.songCount > 0 ? playlist.songCount : null;
+    final api = _api;
+    final session = api.personalDailySessionChanges.value;
+    int? total = expectedTotal;
     try {
       for (var page = 1; ; page++) {
-        final response = playlist.editId != null
-            ? await _api.getUserPlaylistSongs(
-                playlist.editableId,
-                page: page,
-                limit: 100,
-              )
-            : playlist.id.startsWith('collection_')
-            ? await _api.getSharedPlaylistSongs(
-                playlist.id,
-                page: page,
-                limit: 100,
-              )
-            : await _api.getPlaylistSongs(playlist.id, page: page, limit: 100);
+        final response = await load(page, limit);
+        if (api.personalDailySessionChanges.value != session) {
+          return const VideoLibrary(error: _sessionChanged);
+        }
         _check(response);
         final data = _map(response['data']);
         total =
@@ -333,6 +408,9 @@ class VideoKugouCatalog {
             data['songs'] ??
             data['list'] ??
             data['lists'] ??
+            response['info'] ??
+            response['songs'] ??
+            response['list'] ??
             (response['data'] is List ? response['data'] : null);
         if (rows is! List) throw _invalid;
         final previous = songs.length;
@@ -340,27 +418,38 @@ class VideoKugouCatalog {
           final song = _song(row);
           songs[song.id] = song;
         }
-        final complete = total == null
-            ? rows.length < 100
-            : songs.length >= total;
-        if (complete) {
-          return VideoLibrary(
-            songs: List.unmodifiable(songs.values),
-            total: total,
-            complete: true,
-          );
-        }
-        if (rows.isEmpty || songs.length == previous) {
-          throw const VideoFailure(
+        if ((rows.isNotEmpty && songs.length == previous) ||
+            (rows.isEmpty && total != null && songs.length < total)) {
+          throw VideoFailure(
             VideoFailureKind.incomplete,
-            ExpandedStrings.playlistSongsIncomplete,
+            incompleteMessage,
             canRetry: true,
           );
         }
+        final complete = total == null
+            ? rows.length < limit
+            : songs.length >= total;
+        if (onProgress != null || complete) {
+          // v3 云歌单按旧到新返回，合并全部已读分页后按客户端显示顺序输出。
+          final snapshot = VideoLibrary(
+            songs: List.unmodifiable(
+              reverseOrder ? songs.values.toList().reversed : songs.values,
+            ),
+            total: total,
+            complete: complete,
+          );
+          onProgress?.call(snapshot);
+          if (complete) return snapshot;
+        }
       }
     } catch (error) {
+      if (api.personalDailySessionChanges.value != session) {
+        return const VideoLibrary(error: _sessionChanged);
+      }
       return VideoLibrary(
-        songs: List.unmodifiable(songs.values),
+        songs: List.unmodifiable(
+          reverseOrder ? songs.values.toList().reversed : songs.values,
+        ),
         total: total,
         error: VideoFailure.from(error),
       );
@@ -372,27 +461,36 @@ class VideoKugouCatalog {
     final hash = _text([
       row['hash'],
       row['FileHash'],
+      row['filehash'],
+      row['file_hash'],
       _map(row['audio_info'])['hash'],
     ]);
-    var name = _text([
-      row['songname'],
-      row['song_name'],
-      row['OriSongName'],
-      row['name'],
-    ]);
+    var name = _text([row['songname'], row['song_name'], row['OriSongName']]);
     var singer =
         _text([row['singername'], row['singer_name'], row['SingerName']]) ?? '';
-    final file = _text([row['filename'], row['FileName']]) ?? '';
+    final file = (_text([row['filename'], row['FileName'], row['name']]) ?? '')
+        .replaceFirst(
+          RegExp(
+            r'\.(mp3|flac|wav|m4a|aac|ogg|ape|wma)$',
+            caseSensitive: false,
+          ),
+          '',
+        );
     if ((name == null || singer.isEmpty) && file.contains(' - ')) {
       final parts = file.split(' - ');
       singer = singer.isEmpty ? parts.first : singer;
       name ??= parts.skip(1).join(' - ');
     }
+    name ??= _text([file]);
     if (hash == null || name == null) throw _invalid;
     name = name.replaceAll(RegExp(r'<[^>]*>'), '');
     singer = singer.replaceAll(RegExp(r'<[^>]*>'), '');
-    final albumId = _text([row['album_id'], row['AlbumID']]);
-    final albumName = _text([row['album_name'], row['AlbumName']]);
+    final albumId = _text([row['album_id'], row['AlbumID'], row['albumid']]);
+    final albumName = _text([
+      row['album_name'],
+      row['AlbumName'],
+      row['albumname'],
+    ]);
     final cover = _text([
       _map(row['trans_param'])['union_cover'],
       row['album_img'],
@@ -453,7 +551,7 @@ class VideoKugouCatalog {
       'hash': hash,
       'source': 'kg',
       'songmid': ?numeric,
-      'albumId': ?_text([row['album_id'], row['AlbumID']]),
+      'albumId': ?_text([row['album_id'], row['AlbumID'], row['albumid']]),
       'albumAudioId': ?_text([
         audio['audio_group_id'],
         row['album_audio_id'],

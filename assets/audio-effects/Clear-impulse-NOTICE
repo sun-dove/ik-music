@@ -1,0 +1,76 @@
+# Clear· 公开脉冲来源与授权
+
+本试听功能使用 Sakura 公开的 Clear.wav 脉冲样本。原作者将样本发布于 KuGou Music，并公开授权多元化创作。保留其原始声道和完整脉冲长度，实际试听由 FFTConvolver 对本应用解码后的 PCM 进行卷积。
+
+- 样本作者为 Sakura。
+- 原仓库为 https://github.com/Ssssakurrra/KuGou-viper--Sound-effect
+- 固定版本为 1ac38730c2204d7b7240f0c86bf295caf6e28062。
+- 原始 Clear.wav 的 SHA-256 为 ce8b692863f96a5ef426462c217766815ccf19c48f67344d4a07f3c3617aa4ca。
+
+## 样本仓库授权原文
+
+这是我于2020年11月份起传至KuGou Music的入选环境音效脉冲样例及较好的适配样本，现决定向公众开放来授权进行多元化创作。
+
+当然如果你需要使用并修改我的样本并上传至这个开放平台，你需要在自己的作品详情中标注我[Sakura]为作品合作者。
+
+如果需要在其他地方转载或发布，请给您的发布项目注明这个开源项目位于KuGou Music的作者（Sakura）。
+
+◎这是一个非盈利项目，我不会从中收取或获得任何利润，如果你从任何地方发现这是一个收费项目，请立即退款且通过邮箱告知我。
+
+## 卷积实现
+
+FFTConvolver 由 HiFi-LoFi 提供，按 MIT License 使用。固定版本为 f2cdeb04c42141d2caec19ca4f137398b2a76b85，许可全文随附于 FFTConvolver-LICENSE，源码中保存在 fftconvolver/COPYING.txt。本应用新增保留分配的 clearHistory 方法，取消低幅尾部裁剪，并修复初始化分配失败时的资源释放与空缓冲处理。
+
+https://github.com/HiFi-LoFi/FFTConvolver
+
+## 本应用的处理参数
+
+48 kHz 核保留原始 15496 帧。44.1 kHz 核通过 147/160 的 Kaiser 窗 sinc 重采样生成，半径 64 输入帧，beta 10，截止系数为 0.98 × 147/160，并按 160/147 修正离散脉冲幅度。输出 14296 帧，保留滤波器尾部。
+
+以两个采样率、两个声道各 1048576 点 FFT 的最大幅值统一归一化，额外保留 1 dB 余量。统一增益为 0.19525727098606754，即 -14.187855698018897 dB。正常范围按此原始脉冲处理，超峰值时使用无前视快速保护，释放约 50 ms。
+
+48 kHz 的左右声道主峰位于 5995 帧，约 124896 微秒。44.1 kHz 的左右声道主峰位于 5508 帧，约 124898 微秒。主峰延后会用于歌词时间补偿。分块尺寸为 256，卷积接口支持任意长度输入，输出与输入帧数相同。启用时先保持原声并向卷积核填入一个主峰时长的历史，再进行 150 ms 交叉过渡。关闭使用 150 ms 交叉过渡。
+
+可复核的生成程序为 generate_clear.py，详细参数为 data/clear-profile.json。
+
+## 本轮增加的酷狗音效脉冲
+
+本轮个人试听预览增加八款由酷狗客户端官方公开列表返回的独立脉冲。以下保留作品名称、元数据作者、来源地址和原始文件 SHA-256。各预设使用完整脉冲，由 MIT FFTConvolver 处理，并按频响峰值预留 1 dB 余量。
+
+- SRS 3D音效，作者 蝰蛇音效，作品 ID 35。
+  http://downmobile.kugou.com/upload/custom_sound/524accaf218f085fcaa29b59819df304.irs
+  SHA-256 8d40845be8f10e84ea64354ab209a28927104ae5a4083e9ccc852ebc3227aa17
+- TruStadio Pro环绕音效，作者 蝰蛇音效，作品 ID 109。
+  http://downmobile.kugou.com/upload/custom_sound/c0d29ae4870e1311ae0866e621a42acf.irs
+  SHA-256 0ede8c7f790c7ce3bb912b9af8be19215fd40af567aec81c3c14651f31448de8
+- 酷狗M1耳机音效，作者 蝰蛇音效，作品 ID 211。
+  http://downmobile.kugou.com/upload/custom_sound/48/48e1cd15adf5478975893e293747232f.irs
+  SHA-256 3654fa603762e126ec39385b9575f3af7ca4be98207cd1621405e7379dd01980
+- XHIFI音效Pro，作者 Archy，作品 ID 255。
+  http://downmobile.kugou.com/upload/custom_sound/68/680c2fc1d10810f8f05596443ebef033.irs
+  SHA-256 6352d74b9b19048d2c73982ede94effaf3d276039790896364d5ec98aa8c6fae
+- 麒麟音效·中华有为，作者 超声巨无霸，作品 ID 4371。
+  http://downmobile.kugou.com/upload/custom_sound/2e/2e2b0abbe0a06c431d73304a1ad2be99.irs
+  SHA-256 dc97c244d1c02e017f1773dba6ae1028d5fef1fe630dd930627c9a6dd88b7a2b
+- 全景Sound™临场影院，作者 帐号已注销，作品 ID 5741。
+  http://sound.bssdlbig.kugou.com/ae566c305c8541323f4e95e8807d5bc4.wav
+  SHA-256 d9bc3a2528f2bac8fbe36832a2805d357f34c3237458b1b3652c62a0e3e0a4b6
+- 然音-原声HiFi，作者 超声巨无霸，作品 ID 5895。
+  http://sound.bssdlbig.kugou.com/55e497ff1524f09c49b503a6bde19467.irs
+  SHA-256 2515f74f2a758bb7baa3e9bda1b9cbba6e1455aedc51c9096b220da5eff126cc
+- 疯狂HiFi，作者 魔客，作品 ID 6347。
+  http://sound.bssdlbig.kugou.com/53e8b16600e4b8ecd2b3430e78a888a7.wav
+  SHA-256 88a4e02f508b81d5854c4e5a90efe55b192a15c4775a88155d444448c5a40322
+
+来源列表为 http://mobilecdn.kugou.com/api/v3/sound/list ，2026 年 12 月 3 日按热门排序读取目标作品。所有文件的实际长度均与元数据一致，vpf 字段为空。本次个人试听文件取得记录与 Clear 原作者的公开授权分别保留。
+
+2026 年 12 月 4 日安卓个人试听增量
+
+按用户要求使用其电脑交付目录“悦音音乐-Windows新增音效-1204/原文件”中保存的原始 WAV／IRS。五份新增文件原样随安卓包提供，来源信息沿用该目录的“来源清单.json”。界面显示音效名称，作品归属在本说明中保留。
+
+- 通用耳机（脉冲部分），作者 kugou，9852 字节。SHA-256 为 f914c3adc2143b71428d8fbbc0933e6275205f7bd5aef3c5d1a41243a4dfdd28。原地址 http://downmobile.kugou.com/upload/custom_sound/99/994c8a8b2d00e5b4289fce8e65319800.irs 。此文件提供完整通用耳机 VPF 中的卷积分量。
+- 通用汽车音效，作者 蒋丿小白，131160 字节。SHA-256 为 962ed1c46c0ba81a8e4451a1017043083c2c3d467a95a3816a44778508d220b2。原地址 http://sound.bssdlbig.kugou.com/3d0721eab92b2553c0d33ba90bbcb3f5.irs 。
+- 虚拟空间氛围感音效，作者 唯一的唯一，888424 字节。SHA-256 为 ed18183ad9ae663714c72f4b43dcd4a0811860b9aa0c931169805e8843086a0f。原地址 http://sound.bssdlbig.kugou.com/86e68c0f9523e8cea29a1e0159c6143e.irs 。
+- Adaptive EQ Pro™，作者 Archy，139626 字节。SHA-256 为 b60ff166329ce343ea0864e5bd51d32b25039d8569100ef9b385b91321525d44。原地址 http://sound.bssdlbig.kugou.com/1c9d938d9495ddaa53a1b2fec8a6bfc0.wav 。
+- ClearAudio+音效，作者 蝰蛇音效，65624 字节。SHA-256 为 43708f4c8e75057ee7fc2f145f46eddedb3cb40c85d05275e263b250e88863c1。原地址 http://downmobile.kugou.com/upload/custom_sound/2fac1a77b18203df5023df5c72ae084d.irs 。
+- TruStadio Pro环绕音效原文件为 65624 字节，SHA-256 为 0ede8c7f790c7ce3bb912b9af8be19215fd40af567aec81c3c14651f31448de8，与已有 ID 109 相同，继续使用既有内置核。

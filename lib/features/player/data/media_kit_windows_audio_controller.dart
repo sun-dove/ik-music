@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:math';
@@ -8,6 +9,9 @@ import 'package:just_audio/just_audio.dart' as just_audio;
 import 'package:media_kit/media_kit.dart' as media_kit;
 
 import '../../../core/diagnostics/diagnostics_service.dart';
+import 'ik_isolated_playback_clock_backend.dart';
+import 'ik_playback_clock_backend.dart';
+import 'impulse_audio_capability.dart';
 import 'player_audio_controller.dart';
 import 'spatial_audio_capability.dart';
 
@@ -42,12 +46,35 @@ abstract interface class SpatialFilterBackend {
   Future<SpatialProcessingReport> readSpatialFilter();
 }
 
+abstract interface class ImpulseFilterBackend {
+  bool get supportsImpulseFilter;
+  Future<ImpulseProcessingReport> readImpulseFilter();
+}
+
+abstract interface class ImpulsePresetFilterBackend {
+  bool get supportsImpulsePresetFilter;
+}
+
+abstract interface class ImpulseFilterCommandBackend {
+  Future<void> updateImpulseFilter(
+    ImpulseSettings settings,
+    int requestId,
+    String filter,
+  );
+}
+
 class MediaKitWindowsAudioController
     implements
         PlayerAudioController,
         PlaybackSpeedCapable,
         VerifiedEqualizerCapable,
-        SpatialAudioCapable {
+        SpatialAudioCapable,
+        ImpulseAudioCapable,
+        ImpulsePresetCapable,
+        ImpulseImportCapable,
+        VpfImportCapable,
+        KugouBuiltinEffectCapable,
+        IkPlaybackClockBackend {
   static const _frequencies = [60, 230, 910, 3600, 14000];
 
   final MediaKitWindowsBackend Function() _backendFactory;
@@ -67,6 +94,10 @@ class MediaKitWindowsAudioController
   SpatialSettings _spatial = const SpatialSettings();
   int _spatialRequest = 0;
   bool _spatialAttached = false;
+  ImpulseSettings _impulse = const ImpulseSettings();
+  int _impulseRequest = 0;
+  bool _impulseAttached = false;
+  final Set<int> _importedImpulseIds = {};
   String _equalizer = '';
 
   MediaKitWindowsAudioController({
@@ -101,9 +132,37 @@ class MediaKitWindowsAudioController
       _playerStateController.stream;
 
   @override
+  Future<IkPlaybackClockIdentity?> readPlaybackClockIdentity(
+    String expectedUrl,
+  ) {
+    final backend = _backend;
+    return backend is IkPlaybackClockBackend
+        ? (backend as IkPlaybackClockBackend).readPlaybackClockIdentity(
+            expectedUrl,
+          )
+        : Future.value(null);
+  }
+
+  @override
+  Future<IkPlaybackClockReading?> readPlaybackClock(
+    IkPlaybackClockIdentity identity,
+  ) {
+    final backend = _backend;
+    return backend is IkPlaybackClockBackend
+        ? (backend as IkPlaybackClockBackend).readPlaybackClock(identity)
+        : Future.value(null);
+  }
+
+  @override
   Future<void> setUrl(String url) async {
     final backend = _ensureBackend();
     _completed = false;
+    // af-command 只更新当前图。新媒体重建前同步已保存的图选项。
+    if (_impulseAttached) {
+      await (backend as VerifiedAudioFilterBackend).setAudioFilterVerified(
+        _combinedFilter(),
+      );
+    }
     await backend.open(url);
     await _publishKnownLocalDuration(backend, url);
     _emitPlaybackState();
@@ -139,6 +198,11 @@ class MediaKitWindowsAudioController
   @override
   Future<void> seek(Duration position) async {
     final backend = _ensureBackend();
+    if (_impulseAttached) {
+      await (backend as VerifiedAudioFilterBackend).setAudioFilterVerified(
+        _combinedFilter(),
+      );
+    }
     await backend.seek(position);
     _position = position;
     _positionController.add(position);
@@ -158,6 +222,11 @@ class MediaKitWindowsAudioController
   }) {
     final backend = _ensureBackend();
     _equalizer = _equalizerFilter(enabled: enabled, bandGains: bandGains);
+    if (_impulseAttached) {
+      return (backend as VerifiedAudioFilterBackend).setAudioFilterVerified(
+        _combinedFilter(),
+      );
+    }
     if (_spatialAttached) {
       return backend.setAudioFilter(_combinedFilter());
     }
@@ -173,7 +242,7 @@ class MediaKitWindowsAudioController
   }) {
     final backend = _ensureBackend();
     _equalizer = _equalizerFilter(enabled: enabled, bandGains: bandGains);
-    if (_spatialAttached) {
+    if (_spatialAttached || _impulseAttached) {
       return (backend as VerifiedAudioFilterBackend).setAudioFilterVerified(
         _combinedFilter(),
       );
@@ -217,9 +286,7 @@ class MediaKitWindowsAudioController
       _spatial = previous;
       _spatialRequest = oldRequest;
       _spatialAttached = wasAttached;
-      await backend.setAudioFilter(
-        wasAttached ? _combinedFilter() : _equalizer,
-      );
+      await backend.setAudioFilter(_combinedFilter());
       rethrow;
     }
   }
@@ -231,14 +298,244 @@ class MediaKitWindowsAudioController
     return (backend as SpatialFilterBackend).readSpatialFilter();
   }
 
+  @override
+  Future<bool> supportsImpulseAudio() async {
+    final backend = _ensureBackend();
+    return backend is ImpulseFilterBackend &&
+        (backend as ImpulseFilterBackend).supportsImpulseFilter;
+  }
+
+  @override
+  Future<bool> supportsImpulsePresets() async {
+    final backend = _backend;
+    return backend is ImpulsePresetFilterBackend
+        ? (backend as ImpulsePresetFilterBackend).supportsImpulsePresetFilter
+        : _nativeImpulsePresetsSupported();
+  }
+
+  @override
+  Future<bool> supportsImpulseImports() async {
+    final backend = _backend;
+    if (backend is ImpulseImportCapable) {
+      return (backend as ImpulseImportCapable).supportsImpulseImports();
+    }
+    try {
+      return DynamicLibrary.open('libmpv-2.dll')
+              .lookupFunction<Int32 Function(), int Function()>(
+                'ik_impulse_import_version',
+              )() ==
+          1;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<void> importImpulseFile(int presetId, String path) async {
+    if (presetId >= 0) throw ArgumentError.value(presetId, 'presetId');
+    if (!await supportsImpulseImports()) {
+      throw UnsupportedError('当前音频引擎不支持导入音效');
+    }
+    final backend = _backend;
+    if (backend is ImpulseImportCapable) {
+      await (backend as ImpulseImportCapable).importImpulseFile(presetId, path);
+    } else {
+      final code = await compute(_importNativeImpulse, (presetId, path));
+      if (code != 0) throw FormatException(impulseImportErrorMessage(code));
+    }
+    _importedImpulseIds.add(presetId);
+  }
+
+  @override
+  Future<void> removeImportedImpulse(int presetId) async {
+    final backend = _backend;
+    if (backend is ImpulseImportCapable) {
+      await (backend as ImpulseImportCapable).removeImportedImpulse(presetId);
+    } else if (await supportsImpulseImports()) {
+      DynamicLibrary.open('libmpv-2.dll')
+          .lookupFunction<Void Function(Int32), void Function(int)>(
+            'ik_impulse_remove_imported',
+          )(presetId);
+    }
+    _importedImpulseIds.remove(presetId);
+  }
+
+  @override
+  Future<bool> supportsVpfImports() async {
+    final backend = _backend;
+    if (backend is VpfImportCapable) {
+      return (backend as VpfImportCapable).supportsVpfImports();
+    }
+    try {
+      final library = DynamicLibrary.open('libmpv-2.dll');
+      return library.lookupFunction<Int32 Function(), int Function()>(
+                'ik_vpf_import_version',
+              )() ==
+              1 &&
+          library.lookupFunction<Int32 Function(), int Function()>(
+                'ik_kugou_engine_available',
+              )() ==
+              1;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<void> importVpfFile(
+    int presetId,
+    String path, {
+    String? impulsePath,
+  }) async {
+    if (presetId >= 0) throw ArgumentError.value(presetId, 'presetId');
+    if (!await supportsVpfImports()) {
+      throw UnsupportedError('当前音频引擎不支持 VPF 配置');
+    }
+    final backend = _backend;
+    if (backend is VpfImportCapable) {
+      await (backend as VpfImportCapable).importVpfFile(
+        presetId,
+        path,
+        impulsePath: impulsePath,
+      );
+    } else {
+      final code = await compute(_importNativeVpf, (
+        presetId,
+        path,
+        impulsePath,
+      ));
+      if (code != 0) throw VpfImportException(code);
+    }
+    _importedImpulseIds.add(presetId);
+  }
+
+  @override
+  Future<void> removeImportedVpf(int presetId) async {
+    final backend = _backend;
+    if (backend is VpfImportCapable) {
+      await (backend as VpfImportCapable).removeImportedVpf(presetId);
+    } else {
+      final library = DynamicLibrary.open('libmpv-2.dll');
+      if (library.providesSymbol('ik_vpf_remove_imported')) {
+        library.lookupFunction<Void Function(Int32), void Function(int)>(
+          'ik_vpf_remove_imported',
+        )(presetId);
+      }
+    }
+    _importedImpulseIds.remove(presetId);
+  }
+
+  @override
+  Future<void> importKugouBuiltin(int presetId, int effectType) async {
+    if (presetId >= 0) throw ArgumentError.value(presetId, 'presetId');
+    if (!await supportsVpfImports()) {
+      throw UnsupportedError('3D 丽音需要本机已安装的受支持酷狗 Windows 引擎');
+    }
+    final backend = _backend;
+    if (backend is KugouBuiltinEffectCapable) {
+      await (backend as KugouBuiltinEffectCapable).importKugouBuiltin(
+        presetId,
+        effectType,
+      );
+    } else {
+      final code = await compute(_importNativeKugouBuiltin, (
+        presetId,
+        effectType,
+      ));
+      if (code != 0) throw VpfImportException(code);
+    }
+    _importedImpulseIds.add(presetId);
+  }
+
+  @override
+  Future<void> applyImpulseAudio(
+    ImpulseSettings settings,
+    int requestId,
+  ) async {
+    if (impulsePresetById(settings.presetId).id != settings.presetId &&
+        !_importedImpulseIds.contains(settings.presetId)) {
+      throw ArgumentError.value(settings.presetId, 'presetId');
+    }
+    // 默认关闭路径不创建播放器、不写音频图。
+    if (!settings.enabled && !_impulseAttached) return;
+    final backend = _ensureBackend();
+    if (!await supportsImpulseAudio() ||
+        backend is! VerifiedAudioFilterBackend) {
+      throw UnsupportedError('impulse');
+    }
+    if (settings.presetId != 0 && !await supportsImpulsePresets()) {
+      throw UnsupportedError('impulse_presets');
+    }
+    final previous = _impulse;
+    final previousRequest = _impulseRequest;
+    final wasAttached = _impulseAttached;
+    _impulse = settings;
+    _impulseRequest = requestId;
+    _impulseAttached = true;
+    try {
+      if (wasAttached && backend is ImpulseFilterCommandBackend) {
+        await (backend as ImpulseFilterCommandBackend).updateImpulseFilter(
+          settings,
+          requestId,
+          _combinedFilter(),
+        );
+      } else {
+        await (backend as VerifiedAudioFilterBackend).setAudioFilterVerified(
+          _combinedFilter(),
+        );
+      }
+    } catch (_) {
+      _impulse = previous;
+      _impulseRequest = previousRequest;
+      _impulseAttached = wasAttached;
+      await backend.setAudioFilter(_combinedFilter());
+      rethrow;
+    }
+  }
+
+  @override
+  Future<ImpulseProcessingReport> readImpulseAudio() async {
+    final backend = _ensureBackend();
+    if (backend is! ImpulseFilterBackend) throw UnsupportedError('impulse');
+    final report = await (backend as ImpulseFilterBackend).readImpulseFilter();
+    // 停止后无音频图时仍可确认已关闭，保留本控制器已保存的非零预设。
+    if (_impulse.presetId != 0 &&
+        !_impulse.enabled &&
+        !backend.playing &&
+        backend.duration == Duration.zero &&
+        report.sampleRate == 0 &&
+        !report.enabled &&
+        !report.transitioning &&
+        report.error == null) {
+      return ImpulseProcessingReport(
+        requestId: report.requestId,
+        processedFrames: report.processedFrames,
+        presetId: _impulse.presetId,
+      );
+    }
+    return report;
+  }
+
   String _combinedFilter() {
-    final eq = _equalizer.isEmpty
-        ? ''
-        : '${_equalizer.substring(7, _equalizer.length - 1)},';
-    return '@ikspatial:lavfi=[${eq}ikhrtf='
-        'enabled=${_spatial.enabled ? 1 : 0}:'
-        'strength=${_spatial.strength}:azimuth=${_spatial.azimuth}:'
-        'elevation=${_spatial.elevation}:request=$_spatialRequest]';
+    var filter = _equalizer;
+    if (_spatialAttached) {
+      final eq = _equalizer.isEmpty
+          ? ''
+          : '${_equalizer.substring(7, _equalizer.length - 1)},';
+      filter =
+          '@ikspatial:lavfi=[${eq}ikhrtf='
+          'enabled=${_spatial.enabled ? 1 : 0}:'
+          'strength=${_spatial.strength}:azimuth=${_spatial.azimuth}:'
+          'elevation=${_spatial.elevation}:request=$_spatialRequest]';
+    }
+    if (_impulseAttached) {
+      final impulse =
+          '@ikimpulse:lavfi=[ikimpulse='
+          'enabled=${_impulse.enabled ? 1 : 0}:request=$_impulseRequest'
+          '${_impulse.presetId == 0 ? '' : ':preset=${_impulse.presetId}'}]';
+      filter = filter.isEmpty ? impulse : '$filter,$impulse';
+    }
+    return filter;
   }
 
   @override
@@ -247,6 +544,11 @@ class MediaKitWindowsAudioController
   @override
   Future<void> setPlaybackSpeed(double speed) async {
     final backend = _ensureBackend();
+    if (_impulseAttached) {
+      await (backend as VerifiedAudioFilterBackend).setAudioFilterVerified(
+        _combinedFilter(),
+      );
+    }
     _playbackSpeed = speed;
     await backend.setSpeed(speed);
   }
@@ -407,12 +709,27 @@ class RealMediaKitWindowsBackend
     implements
         MediaKitWindowsBackend,
         VerifiedAudioFilterBackend,
-        SpatialFilterBackend {
+        SpatialFilterBackend,
+        ImpulseFilterBackend,
+        ImpulsePresetFilterBackend,
+        ImpulseFilterCommandBackend,
+        IkPlaybackClockBackend {
   final media_kit.Player _player;
+  late final IkIsolatedPlaybackClockBackend _playbackClockReader =
+      IkIsolatedPlaybackClockBackend(
+        getHandle: () async {
+          final platform = _player.platform;
+          return platform is media_kit.NativePlayer ? await platform.handle : 0;
+        },
+      );
   StreamSubscription<media_kit.PlayerLog>? _filterLogSubscription;
   String? _filterFailure;
   bool _spatialFilterEnabled = false;
   int _spatialNativeRequest = -1;
+  bool _impulseFilterAttached = false;
+  int _impulseNativeRequest = -1;
+  bool _impulseDesiredEnabled = false;
+  int _impulseNativePreset = 0;
 
   @override
   bool get supportsSpatialFilter {
@@ -440,6 +757,96 @@ class RealMediaKitWindowsBackend
       processedFrames: frames,
       error: _filterFailure,
     );
+  }
+
+  @override
+  bool get supportsImpulseFilter {
+    try {
+      return DynamicLibrary.open('libmpv-2.dll')
+              .lookupFunction<Int32 Function(), int Function()>(
+                'ik_impulse_abi_version',
+              )() ==
+          1;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  bool get supportsImpulsePresetFilter => _nativeImpulsePresetsSupported();
+
+  @override
+  Future<ImpulseProcessingReport> readImpulseFilter() async {
+    final library = DynamicLibrary.open('libmpv-2.dll');
+    int read(String name) =>
+        library.lookupFunction<Int64 Function(Int64), int Function(int)>(
+          'ik_impulse_report_$name',
+        )(_impulseNativeRequest);
+    final error = read('error');
+    final sampleRate = read('sample_rate');
+    final idleAndDisabled =
+        !_impulseDesiredEnabled &&
+        !_player.state.playing &&
+        _player.state.duration == Duration.zero;
+    return ImpulseProcessingReport(
+      requestId:
+          sampleRate > 0 ||
+              idleAndDisabled ||
+              error != 0 ||
+              _filterFailure != null
+          ? _impulseNativeRequest
+          : -1,
+      processedFrames: read('frames'),
+      enabled: read('enabled') != 0,
+      transitioning: read('transitioning') != 0,
+      presetId: supportsImpulsePresetFilter ? read('preset') : 0,
+      sampleRate: sampleRate,
+      delayMicroseconds: read('delay_microseconds'),
+      error: _filterFailure ?? (error == 0 ? null : 'impulse_native_$error'),
+    );
+  }
+
+  @override
+  Future<void> updateImpulseFilter(
+    ImpulseSettings settings,
+    int requestId,
+    String filter,
+  ) async {
+    final platform = _player.platform;
+    if (platform is! media_kit.NativePlayer) throw UnsupportedError('impulse');
+    if (!_player.state.playing && _player.state.duration == Duration.zero) {
+      await setAudioFilterVerified(filter);
+      return;
+    }
+    _filterFailure = null;
+    if (settings.presetId != _impulseNativePreset) {
+      await platform.command(['af-command', 'ikimpulse', 'enabled', '0']);
+      final report = await readImpulseFilter();
+      if (report.enabled || report.transitioning) {
+        throw StateError('impulse_preset_switch_pending');
+      }
+      await platform.command([
+        'af-command',
+        'ikimpulse',
+        'preset',
+        '${settings.presetId}',
+      ]);
+      _impulseNativePreset = settings.presetId;
+    }
+    await platform.command([
+      'af-command',
+      'ikimpulse',
+      'enabled',
+      settings.enabled ? '1' : '0',
+    ]);
+    await platform.command([
+      'af-command',
+      'ikimpulse',
+      'request',
+      '$requestId',
+    ]);
+    _impulseNativeRequest = requestId;
+    _impulseDesiredEnabled = settings.enabled;
   }
 
   RealMediaKitWindowsBackend._(this._player);
@@ -477,6 +884,16 @@ class RealMediaKitWindowsBackend
   Stream<Object> get errorStream => _player.stream.error;
 
   @override
+  Future<IkPlaybackClockIdentity?> readPlaybackClockIdentity(
+    String expectedUrl,
+  ) => _playbackClockReader.readPlaybackClockIdentity(expectedUrl);
+
+  @override
+  Future<IkPlaybackClockReading?> readPlaybackClock(
+    IkPlaybackClockIdentity identity,
+  ) => _playbackClockReader.readPlaybackClock(identity);
+
+  @override
   Future<void> open(String url) async {
     final path = _localFilePathFromUrl(url);
     if (path != null && !File(path).existsSync()) {
@@ -503,6 +920,10 @@ class RealMediaKitWindowsBackend
 
   @override
   Future<void> setAudioFilter(String filter) async {
+    if (_impulseFilterAttached || filter.contains('@ikimpulse:')) {
+      await setAudioFilterVerified(filter);
+      return;
+    }
     final platform = _player.platform;
     if (platform is media_kit.NativePlayer) {
       await platform.setProperty('af', filter);
@@ -530,16 +951,35 @@ class RealMediaKitWindowsBackend
       throw UnsupportedError('equalizer');
     }
     _spatialFilterEnabled = filter.contains('@ikspatial:');
+    _impulseFilterAttached = filter.contains('@ikimpulse:');
+    _impulseDesiredEnabled = filter.contains('ikimpulse=enabled=1:');
+    _impulseNativePreset =
+        int.tryParse(
+          RegExp(r'ikimpulse=[^\]]*preset=(-?\d+)')
+                  .firstMatch(filter)
+                  ?.group(1) ??
+              '',
+        ) ??
+        0;
     _spatialNativeRequest =
         int.tryParse(
-          RegExp(r'request=(\d+)').firstMatch(filter)?.group(1) ?? '',
+          RegExp(r'ikhrtf=[^\]]*request=(\d+)').firstMatch(filter)?.group(1) ??
+              '',
+        ) ??
+        -1;
+    _impulseNativeRequest =
+        int.tryParse(
+          RegExp(r'ikimpulse=[^\]]*request=(\d+)')
+                  .firstMatch(filter)
+                  ?.group(1) ??
+              '',
         ) ??
         -1;
     _filterFailure = null;
-    if (_spatialFilterEnabled) {
+    if (_spatialFilterEnabled || _impulseFilterAttached) {
       _filterLogSubscription ??= _player.stream.log.listen((log) {
         final text = log.text.toLowerCase();
-        if (_spatialFilterEnabled &&
+        if ((_spatialFilterEnabled || _impulseFilterAttached) &&
             (text.contains('failed to configure the filter') ||
                 text.contains('no such filter') ||
                 text.contains('disabling filter'))) {
@@ -555,10 +995,90 @@ class RealMediaKitWindowsBackend
 
   @override
   Future<void> dispose() async {
+    await _playbackClockReader.dispose();
     await _filterLogSubscription?.cancel();
     await _player.dispose();
   }
 }
+
+bool _nativeImpulsePresetsSupported() {
+  try {
+    return DynamicLibrary.open('libmpv-2.dll')
+            .lookupFunction<Int32 Function(), int Function()>(
+              'ik_impulse_preset_count',
+            )() ==
+        impulsePresets.length;
+  } catch (_) {
+    return false;
+  }
+}
+
+int _importNativeImpulse((int, String) input) {
+  final (presetId, path) = input;
+  final kernel = DynamicLibrary.open('kernel32.dll');
+  final allocate = kernel
+      .lookupFunction<
+        Pointer<Void> Function(Uint32, IntPtr),
+        Pointer<Void> Function(int, int)
+      >('LocalAlloc');
+  final release = kernel
+      .lookupFunction<
+        Pointer<Void> Function(Pointer<Void>),
+        Pointer<Void> Function(Pointer<Void>)
+      >('LocalFree');
+  final bytes = utf8.encode(path);
+  final pointer = allocate(0x40, bytes.length + 1).cast<Uint8>();
+  if (pointer == nullptr) return 6;
+  try {
+    pointer.asTypedList(bytes.length).setAll(0, bytes);
+    return DynamicLibrary.open('libmpv-2.dll').lookupFunction<
+      Int32 Function(Int32, Pointer<Uint8>),
+      int Function(int, Pointer<Uint8>)
+    >('ik_impulse_import_file')(presetId, pointer);
+  } finally {
+    release(pointer.cast<Void>());
+  }
+}
+
+int _importNativeVpf((int, String, String?) input) {
+  final (presetId, path, impulsePath) = input;
+  final kernel = DynamicLibrary.open('kernel32.dll');
+  final allocate = kernel
+      .lookupFunction<
+        Pointer<Void> Function(Uint32, IntPtr),
+        Pointer<Void> Function(int, int)
+      >('LocalAlloc');
+  final release = kernel
+      .lookupFunction<
+        Pointer<Void> Function(Pointer<Void>),
+        Pointer<Void> Function(Pointer<Void>)
+      >('LocalFree');
+  final pathBytes = utf8.encode(path);
+  final impulseBytes = impulsePath == null ? null : utf8.encode(impulsePath);
+  final length = pathBytes.length + 1 + (impulseBytes?.length ?? 0) + 1;
+  final memory = allocate(0x40, length).cast<Uint8>();
+  if (memory == nullptr) return 4;
+  try {
+    memory.asTypedList(length).setAll(0, pathBytes);
+    var impulsePointer = nullptr.cast<Uint8>();
+    if (impulseBytes != null) {
+      impulsePointer = memory + pathBytes.length + 1;
+      impulsePointer.asTypedList(impulseBytes.length).setAll(0, impulseBytes);
+    }
+    return DynamicLibrary.open('libmpv-2.dll').lookupFunction<
+      Int32 Function(Int32, Pointer<Uint8>, Pointer<Uint8>),
+      int Function(int, Pointer<Uint8>, Pointer<Uint8>)
+    >('ik_vpf_import_file')(presetId, memory, impulsePointer);
+  } finally {
+    release(memory.cast<Void>());
+  }
+}
+
+int _importNativeKugouBuiltin((int, int) input) =>
+    DynamicLibrary.open('libmpv-2.dll')
+        .lookupFunction<Int32 Function(Int32, Int32), int Function(int, int)>(
+          'ik_kugou_import_builtin',
+        )(input.$1, input.$2);
 
 String? _localFilePathFromUrl(String url) {
   if (url.startsWith(RegExp(r'^[a-zA-Z]:[\\/]')) || url.startsWith(r'\\')) {

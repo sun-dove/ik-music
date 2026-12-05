@@ -54,6 +54,9 @@ class IkDesktopHost {
 
   void Initialize();
   void ShowInitial();
+  bool ConfigureBackground(bool tray_only);
+  bool ConfigureCloseToTray();
+  bool close_to_tray() const { return close_only_ && tray_available_; }
   void Update(const std::wstring& title, const std::wstring& artist,
               bool enabled, bool playing);
   void DispatchCommand(Command command);
@@ -76,6 +79,7 @@ class IkDesktopHost {
   void RestoreWindowState();
   void SaveWindowState();
   void ShowWindowNow();
+  bool ConfigureTrayMode(bool tray_only, bool close_only);
   void AddTrayIcon();
   void UpdateTrayIcon();
   void ShowTrayMenu();
@@ -83,6 +87,9 @@ class IkDesktopHost {
   void ReleaseMedia();
 
   HWND window_;
+  HWND tray_menu_owner_ = nullptr;
+  bool tray_only_background_ = false;
+  bool close_only_ = false;
   std::function<void(const std::string&)> command_;
   std::function<void()> exit_;
   std::wstring registry_key_;

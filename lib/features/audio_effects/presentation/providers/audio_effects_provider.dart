@@ -7,6 +7,27 @@ const _audioEffectsKey = 'audio_effects_settings';
 
 enum EqualizerPreset { flat, bassBoost, vocal, rock, custom }
 
+enum QuickEqualizerPreset {
+  warmBass('温暖低频', [4, 2, -1, -1, 0]),
+  clearVocal('清晰人声', [-3, -1, 2, 3, -1]),
+  brightStage('明亮现场', [2, -2, -1, 2, 3]),
+
+  // AOSP EffectBundle.h 的五段 SoftPresets，来源及许可随包附于 assets/audio-effects。
+  classicPop('经典流行', [-1, 2, 5, 1, -2]),
+  classicDance('经典舞曲', [6, 0, 2, 4, 1]),
+  classicJazz('经典爵士', [4, 2, -2, 2, 5]);
+
+  const QuickEqualizerPreset(this.label, this.gains);
+  final String label;
+  final List<double> gains;
+}
+
+typedef EqualizerRestorePoint = ({
+  bool enabled,
+  EqualizerPreset preset,
+  List<double> gains,
+});
+
 extension EqualizerPresetLabels on EqualizerPreset {
   String get displayName {
     switch (this) {
@@ -74,6 +95,7 @@ class AudioEffectsSettings {
   final bool equalizerEnabled;
   final EqualizerPreset equalizerPreset;
   final List<double> equalizerBandGains;
+  final EqualizerRestorePoint? beforeQuickPreset;
 
   const AudioEffectsSettings({
     this.fadeEnabled = false,
@@ -84,6 +106,7 @@ class AudioEffectsSettings {
     this.equalizerEnabled = false,
     this.equalizerPreset = EqualizerPreset.flat,
     this.equalizerBandGains = const [0, 0, 0, 0, 0],
+    this.beforeQuickPreset,
   });
 
   AudioEffectsSettings copyWith({
@@ -95,6 +118,7 @@ class AudioEffectsSettings {
     bool? equalizerEnabled,
     EqualizerPreset? equalizerPreset,
     List<double>? equalizerBandGains,
+    EqualizerRestorePoint? beforeQuickPreset,
   }) {
     return AudioEffectsSettings(
       fadeEnabled: fadeEnabled ?? this.fadeEnabled,
@@ -105,8 +129,45 @@ class AudioEffectsSettings {
       equalizerEnabled: equalizerEnabled ?? this.equalizerEnabled,
       equalizerPreset: equalizerPreset ?? this.equalizerPreset,
       equalizerBandGains: equalizerBandGains ?? this.equalizerBandGains,
+      beforeQuickPreset:
+          beforeQuickPreset ??
+          (equalizerPreset == null && equalizerBandGains == null
+              ? this.beforeQuickPreset
+              : null),
     );
   }
+
+  AudioEffectsSettings withQuickPreset(QuickEqualizerPreset? preset) {
+    if (preset == null) {
+      final prior = beforeQuickPreset;
+      if (prior == null) return this;
+      return copyWith(
+        equalizerEnabled: prior.enabled,
+        equalizerPreset: prior.preset,
+        equalizerBandGains: prior.gains,
+      );
+    }
+    return copyWith(
+      equalizerEnabled: true,
+      equalizerPreset: EqualizerPreset.custom,
+      equalizerBandGains: preset.gains,
+      beforeQuickPreset:
+          beforeQuickPreset ??
+          (
+            enabled: equalizerEnabled,
+            preset: equalizerPreset,
+            gains: List<double>.unmodifiable(equalizerBandGains),
+          ),
+    );
+  }
+
+  QuickEqualizerPreset? get selectedQuickPreset => beforeQuickPreset == null
+      ? null
+      : QuickEqualizerPreset.values
+            .where(
+              (preset) => listEquals(effectiveEqualizerBandGains, preset.gains),
+            )
+            .firstOrNull;
 
   List<double> get effectiveEqualizerBandGains {
     return equalizerPreset == EqualizerPreset.custom
@@ -124,6 +185,12 @@ class AudioEffectsSettings {
       'equalizerEnabled': equalizerEnabled,
       'equalizerPreset': equalizerPreset.name,
       'equalizerBandGains': equalizerBandGains,
+      if (beforeQuickPreset case final prior?)
+        'beforeQuickPreset': {
+          'enabled': prior.enabled,
+          'preset': prior.preset.name,
+          'gains': prior.gains,
+        },
     };
   }
 
@@ -159,6 +226,22 @@ class AudioEffectsSettings {
       equalizerBandGains: _equalizerBandGainsFromJson(
         value['equalizerBandGains'],
       ),
+      beforeQuickPreset: _readRestorePoint(value['beforeQuickPreset']),
+    );
+  }
+
+  static EqualizerRestorePoint? _readRestorePoint(dynamic value) {
+    if (value is! Map || value['enabled'] is! bool || value['gains'] is! List) {
+      return null;
+    }
+    final preset = EqualizerPreset.values
+        .where((preset) => preset.name == value['preset'])
+        .firstOrNull;
+    if (preset == null) return null;
+    return (
+      enabled: value['enabled'] as bool,
+      preset: preset,
+      gains: _equalizerBandGainsFromJson(value['gains']),
     );
   }
 
@@ -350,6 +433,9 @@ class AudioEffectsSettingsNotifier extends StateNotifier<AudioEffectsSettings> {
   Future<void> setEqualizerEnabled(bool enabled) {
     return _save(state.copyWith(equalizerEnabled: enabled));
   }
+
+  Future<void> setQuickEqualizerPreset(QuickEqualizerPreset? preset) =>
+      _save(state.withQuickPreset(preset));
 
   Future<void> setEqualizerPreset(EqualizerPreset preset) {
     return _save(

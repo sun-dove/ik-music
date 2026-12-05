@@ -16,27 +16,65 @@ import '../../../../core/widgets/async_state_view.dart';
 import '../../../../l10n/l10n.dart';
 import '../../../../l10n/ik_strings.dart';
 import '../../../../l10n/ik_library_revision_strings.dart';
+import '../../../../l10n/ik_workspace_strings.dart';
 import '../../../../models/platform_type.dart';
 import '../../../../models/playlist.dart';
 import '../../../../models/song.dart';
 import '../../../../platform/base/platform_registry.dart';
 import '../../../../video_app/ik/ik_controls.dart';
+import '../../../../video_app/ik/mobile/ik_mobile_scope.dart';
+import '../../../../video_app/ui/playlist_artwork.dart';
+import '../../../auth/presentation/providers/auth_provider.dart';
 import '../providers/my_playlists_provider.dart';
 import '../providers/platform_playlists_provider.dart';
 
 class PlatformPlaylistsPage extends ConsumerStatefulWidget {
-  const PlatformPlaylistsPage({super.key, this.jsonFormatLabel})
-    : _embedded = false,
-      _compactSources = false;
-  const PlatformPlaylistsPage.embedded({super.key, this.jsonFormatLabel})
-    : _embedded = true,
-      _compactSources = false;
-  const PlatformPlaylistsPage.compactEmbedded({super.key, this.jsonFormatLabel})
-    : _embedded = true,
-      _compactSources = true;
+  const PlatformPlaylistsPage({
+    super.key,
+    this.jsonFormatLabel,
+    this.playlistArtwork = false,
+  }) : _embedded = false,
+       _desktopSources = false,
+       _compactSources = false,
+       _onImport = null;
+  const PlatformPlaylistsPage.embedded({
+    super.key,
+    this.jsonFormatLabel,
+    this.playlistArtwork = false,
+  }) : _embedded = true,
+       _desktopSources = false,
+       _compactSources = false,
+       _onImport = null;
+  const PlatformPlaylistsPage.compactEmbedded({
+    super.key,
+    this.jsonFormatLabel,
+    this.playlistArtwork = false,
+  }) : _embedded = true,
+       _desktopSources = false,
+       _compactSources = true,
+       _onImport = null;
+  const PlatformPlaylistsPage.desktopEmbedded({
+    super.key,
+    this.jsonFormatLabel,
+    this.playlistArtwork = false,
+  }) : _embedded = true,
+       _desktopSources = true,
+       _compactSources = false,
+       _onImport = null;
+  const PlatformPlaylistsPage.mobileEmbedded({
+    super.key,
+    this.jsonFormatLabel,
+    this.playlistArtwork = false,
+    required VoidCallback this._onImport,
+  }) : _embedded = true,
+       _desktopSources = false,
+       _compactSources = true;
   final String? jsonFormatLabel;
+  final bool playlistArtwork;
   final bool _embedded;
   final bool _compactSources;
+  final bool _desktopSources;
+  final VoidCallback? _onImport;
 
   @override
   ConsumerState<PlatformPlaylistsPage> createState() =>
@@ -139,6 +177,8 @@ class _PlatformPlaylistsPageState extends ConsumerState<PlatformPlaylistsPage>
     final query = Uri(
       queryParameters: {
         'name': playlist.name,
+        if (playlist.platform == PlatformType.kugou && playlist.editId != null)
+          'cloudListId': playlist.editId!,
         if (playlist.coverUrl != null && playlist.coverUrl!.isNotEmpty)
           'cover': playlist.coverUrl!,
       },
@@ -543,44 +583,63 @@ class _PlatformPlaylistsPageState extends ConsumerState<PlatformPlaylistsPage>
   Widget build(BuildContext context) {
     final state = ref.watch(platformPlaylistsProvider);
     final myState = ref.watch(myPlaylistsProvider);
+    final accountActions =
+        widget._desktopSources ||
+        IkMobileScope.of(context)?.refinedPages == true;
+    final auth = accountActions ? ref.watch(authProvider) : null;
     final l = context.l10n;
     final activeTab = _tabs[_tabController.index];
+    final accountRequired =
+        accountActions &&
+        activeTab != PlatformType.local &&
+        !auth!.isLoggedIn(activeTab);
     final isCreating = activeTab == PlatformType.local
         ? myState.isSaving
         : state.isCreatingFor(activeTab);
-    final actions = <Widget>[
-      IconButton(
-        icon: const Icon(Icons.refresh),
-        tooltip: l.libraryRefreshCurrentPlaylist,
-        onPressed: () {
-          final platform = _tabs[_tabController.index];
-          if (platform == PlatformType.local) {
-            ref.read(myPlaylistsProvider.notifier).load();
-          } else {
-            ref.read(platformPlaylistsProvider.notifier).loadPlatform(platform);
-          }
-        },
-      ),
-      IconButton(
-        icon: isCreating
-            ? const SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : const Icon(Icons.add),
-        tooltip: l.libraryNewPlaylist,
-        onPressed: isCreating ? null : _createPlaylist,
-      ),
-    ];
+    final refresh = IconButton(
+      icon: const Icon(Icons.refresh),
+      tooltip: l.libraryRefreshCurrentPlaylist,
+      onPressed: () {
+        final platform = _tabs[_tabController.index];
+        if (platform == PlatformType.local) {
+          ref.read(myPlaylistsProvider.notifier).load();
+        } else {
+          ref.read(platformPlaylistsProvider.notifier).loadPlatform(platform);
+        }
+      },
+    );
+    final create = IconButton(
+      icon: isCreating
+          ? const SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.add),
+      tooltip: l.libraryNewPlaylist,
+      onPressed: isCreating || accountRequired ? null : _createPlaylist,
+    );
+    final actions = [refresh, create];
+    final mobileSources =
+        widget._onImport != null &&
+        IkMobileScope.of(context)?.refinedPages == true;
+    final expandedSources = widget._desktopSources || mobileSources;
     final tabs = TabBar(
       controller: _tabController,
       isScrollable: widget._embedded,
+      tabAlignment: expandedSources ? TabAlignment.start : null,
+      dividerHeight: expandedSources ? 0 : null,
+      labelPadding: mobileSources
+          ? const EdgeInsets.symmetric(horizontal: 10)
+          : null,
       tabs: _tabs
           .map(
             (p) => Tab(
+              height: widget._desktopSources ? 36 : null,
               text: p == PlatformType.local
-                  ? l.libraryMyPlaylists
+                  ? expandedSources
+                        ? IkLibraryRevisionStrings.localPlaylists
+                        : l.libraryMyPlaylists
                   : p.displayName,
             ),
           )
@@ -592,11 +651,39 @@ class _PlatformPlaylistsPageState extends ConsumerState<PlatformPlaylistsPage>
         if (platform == PlatformType.local) {
           return _MyPlaylistsTab(
             state: myState,
+            playlistArtwork: widget.playlistArtwork,
             onRetry: () => ref.read(myPlaylistsProvider.notifier).load(),
             playlistRoute: _playlistRoute,
             onOpenPlaylist: _openPlaylist,
             onDeletePlaylist: _deleteMyPlaylist,
             onExportPlaylist: _exportMyPlaylist,
+          );
+        }
+        if (accountActions && !auth!.isLoggedIn(platform)) {
+          if (auth.isLoading) return const AsyncStateView.loading();
+          final expired = auth.expiredPlatform == platform;
+          return Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    expired
+                        ? '${platform.displayName}登录已过期'
+                        : '登录${platform.displayName}后查看歌单',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                  const SizedBox(height: 12),
+                  FilledButton(
+                    key: ValueKey('ik-playlists-login-${platform.name}'),
+                    onPressed: () => context.push('/settings/accounts'),
+                    child: Text(expired ? '重新登录' : '去登录'),
+                  ),
+                ],
+              ),
+            ),
           );
         }
         final playlists = state.playlistsFor(platform);
@@ -641,7 +728,16 @@ class _PlatformPlaylistsPageState extends ConsumerState<PlatformPlaylistsPage>
                   itemBuilder: (context, index) {
                     final playlist = playlists[index];
                     return ListTile(
-                      leading: _PlaylistCover(url: playlist.coverUrl),
+                      leading: widget.playlistArtwork
+                          ? PlaylistArtwork(
+                              key: ValueKey(
+                                'playlist-artwork-${playlist.platform.name}-${playlist.id}',
+                              ),
+                              playlist: playlist,
+                              size: 48,
+                              allowFirstSongRequest: true,
+                            )
+                          : _PlaylistCover(url: playlist.coverUrl),
                       title: Text(
                         playlist.name,
                         maxLines: 1,
@@ -704,37 +800,140 @@ class _PlatformPlaylistsPageState extends ConsumerState<PlatformPlaylistsPage>
         );
       }).toList(),
     );
-    if (widget._compactSources) {
+    final content =
+        accountActions &&
+            activeTab != PlatformType.local &&
+            auth!.isLoggedIn(activeTab)
+        ? Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        auth.userFor(activeTab)!.nickname,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                    TextButton(
+                      key: ValueKey('ik-playlists-account-${activeTab.name}'),
+                      onPressed: () => context.push('/settings/accounts'),
+                      child: const Text('账号管理'),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(child: body),
+            ],
+          )
+        : body;
+    if (expandedSources) {
       return Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: IkSelect<PlatformType>(
-                      alignToDesign: true,
-                      label: IkLibraryRevisionStrings.playlistSource,
-                      value: activeTab,
-                      items: {
-                        for (final platform in _tabs)
-                          platform: platform == PlatformType.local
-                              ? IkLibraryRevisionStrings.localPlaylists
-                              : platform.displayName,
-                      },
-                      onChanged: (platform) =>
-                          _tabController.animateTo(_tabs.indexOf(platform)),
-                    ),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            child: mobileSources
+                ? Row(
+                    children: [
+                      Expanded(child: tabs),
+                      create,
+                      PopupMenuButton<VoidCallback>(
+                        key: const ValueKey('ik-mobile-playlists-more'),
+                        tooltip: IkStrings.more,
+                        onSelected: (action) => action(),
+                        itemBuilder: (context) => [
+                          PopupMenuItem(
+                            key: const ValueKey('ik-mobile-import-playlist'),
+                            value: widget._onImport,
+                            child: const Text(
+                              IkWorkspaceStrings.importPlaylist,
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: refresh.onPressed,
+                            child: Text(l.libraryRefreshCurrentPlaylist),
+                          ),
+                        ],
+                      ),
+                    ],
+                  )
+                : Row(
+                    children: [
+                      Expanded(child: tabs),
+                      ...actions,
+                    ],
                   ),
-                ),
-                ...actions,
-              ],
-            ),
           ),
           const Divider(height: 1),
-          Expanded(child: body),
+          Expanded(child: content),
+        ],
+      );
+    }
+    if (widget._compactSources) {
+      final source = IkSelect<PlatformType>(
+        alignToDesign: true,
+        label: IkLibraryRevisionStrings.playlistSource,
+        value: activeTab,
+        items: {
+          for (final platform in _tabs)
+            platform: platform == PlatformType.local
+                ? IkLibraryRevisionStrings.localPlaylists
+                : platform.displayName,
+        },
+        onChanged: (platform) =>
+            _tabController.animateTo(_tabs.indexOf(platform)),
+      );
+      return Column(
+        children: [
+          Padding(
+            padding: widget._onImport != null
+                ? const EdgeInsets.fromLTRB(16, 6, 16, 4)
+                : const EdgeInsets.fromLTRB(24, 12, 24, 8),
+            child: widget._onImport != null
+                ? SizedBox(
+                    width: double.infinity,
+                    child: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        source,
+                        Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            refresh,
+                            TextButton(
+                              key: const ValueKey('ik-mobile-import-playlist'),
+                              style: TextButton.styleFrom(
+                                minimumSize: const Size(48, 48),
+                              ),
+                              onPressed: widget._onImport,
+                              child: const Text(
+                                IkWorkspaceStrings.importPlaylist,
+                              ),
+                            ),
+                            create,
+                          ],
+                        ),
+                      ],
+                    ),
+                  )
+                : Row(
+                    children: [
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: source,
+                        ),
+                      ),
+                      ...actions,
+                    ],
+                  ),
+          ),
+          const Divider(height: 1),
+          Expanded(child: content),
         ],
       );
     }
@@ -756,7 +955,7 @@ class _PlatformPlaylistsPageState extends ConsumerState<PlatformPlaylistsPage>
             ),
           ),
           tabs,
-          Expanded(child: body),
+          Expanded(child: content),
         ],
       );
     }
@@ -766,7 +965,7 @@ class _PlatformPlaylistsPageState extends ConsumerState<PlatformPlaylistsPage>
         actions: actions,
         bottom: tabs,
       ),
-      body: body,
+      body: content,
     );
   }
 }
@@ -803,6 +1002,7 @@ class _PlaylistCover extends StatelessWidget {
 
 class _MyPlaylistsTab extends StatelessWidget {
   final MyPlaylistsState state;
+  final bool playlistArtwork;
   final VoidCallback onRetry;
   final String Function(Playlist playlist) playlistRoute;
   final void Function(Playlist playlist) onOpenPlaylist;
@@ -811,6 +1011,7 @@ class _MyPlaylistsTab extends StatelessWidget {
 
   const _MyPlaylistsTab({
     required this.state,
+    this.playlistArtwork = false,
     required this.onRetry,
     required this.playlistRoute,
     required this.onOpenPlaylist,
@@ -856,7 +1057,16 @@ class _MyPlaylistsTab extends StatelessWidget {
               itemBuilder: (context, index) {
                 final playlist = state.playlists[index];
                 return ListTile(
-                  leading: const _PlaylistCover(),
+                  leading: playlistArtwork
+                      ? PlaylistArtwork(
+                          key: ValueKey(
+                            'playlist-artwork-local-${playlist.id}',
+                          ),
+                          playlist: playlist,
+                          size: 48,
+                          allowFirstSongRequest: true,
+                        )
+                      : const _PlaylistCover(),
                   title: Text(
                     playlist.name,
                     maxLines: 1,

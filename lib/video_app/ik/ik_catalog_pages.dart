@@ -9,6 +9,7 @@ import '../ui/catalog_pages.dart';
 import '../ui/video_shell.dart';
 import '../windows/windows_platform_icon.dart';
 import 'ik_search.dart';
+import 'mobile/ik_mobile_scope.dart';
 
 class IkSongTile extends StatelessWidget {
   const IkSongTile({
@@ -25,35 +26,45 @@ class IkSongTile extends StatelessWidget {
   final VoidCallback? onMore, onLike;
   final bool liked, playing;
   @override
-  Widget build(BuildContext context) => ListTile(
-    selected: playing,
-    leading: VideoCover(url: song.coverUrl, size: 44, radius: 8),
-    title: Text(song.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-    subtitle: Text(
-      '${song.artistNames} · ${videoPlatformLabel(song.platform)}',
-      maxLines: 2,
-      overflow: TextOverflow.ellipsis,
-      style: const TextStyle(fontSize: 12),
-    ),
-    onTap: onTap,
-    trailing: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (onLike != null)
-          IconButton(
-            tooltip: liked ? VideoStrings.unlike : VideoStrings.like,
-            onPressed: onLike,
-            icon: Icon(liked ? Icons.favorite : Icons.favorite_border),
+  Widget build(BuildContext context) => IkMobileScope.isEnabled(context)
+      ? Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: IkMobileSongRow(
+            song: song,
+            onPlay: onTap,
+            playing: playing,
+            onMore: (_) => onMore?.call(),
           ),
-        if (onMore != null)
-          IconButton(
-            tooltip: IkStrings.more,
-            onPressed: onMore,
-            icon: const Icon(Icons.more_horiz),
+        )
+      : ListTile(
+          selected: playing,
+          leading: VideoCover(url: song.coverUrl, size: 44, radius: 8),
+          title: Text(song.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Text(
+            '${song.artistNames} · ${videoPlatformLabel(song.platform)}',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 12),
           ),
-      ],
-    ),
-  );
+          onTap: onTap,
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (onLike != null)
+                IconButton(
+                  tooltip: liked ? VideoStrings.unlike : VideoStrings.like,
+                  onPressed: onLike,
+                  icon: Icon(liked ? Icons.favorite : Icons.favorite_border),
+                ),
+              if (onMore != null)
+                IconButton(
+                  tooltip: IkStrings.more,
+                  onPressed: onMore,
+                  icon: const Icon(Icons.more_horiz),
+                ),
+            ],
+          ),
+        );
 }
 
 class IkSearchPage extends StatefulWidget {

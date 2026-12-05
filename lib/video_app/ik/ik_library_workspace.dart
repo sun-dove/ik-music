@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../features/library/presentation/pages/platform_playlists_page.dart';
 import '../../features/local_music/presentation/pages/local_music_page.dart';
 import '../../features/smart_playlists/presentation/pages/smart_playlists_page.dart';
+import '../../l10n/ik_contextual_error_strings.dart';
+import '../../l10n/ik_quick_workspace_strings.dart';
 import '../../l10n/ik_strings.dart';
 import '../../l10n/ik_workspace_strings.dart';
 import '../../l10n/video_strings.dart';
@@ -11,8 +13,10 @@ import '../../models/song.dart';
 import '../data/video_catalog.dart';
 import '../ui/catalog_pages.dart';
 import '../ui/video_shell.dart';
+import '../ui/video_theme.dart';
 import 'ik_controls.dart';
 import 'ik_song_table.dart';
+import 'mobile/ik_mobile_scope.dart';
 
 class IkLibraryWorkspace extends StatefulWidget {
   const IkLibraryWorkspace({
@@ -34,6 +38,12 @@ class IkLibraryWorkspace extends StatefulWidget {
     this.currentSong,
     this.alignToDesign = false,
     this.simplifySources = false,
+    this.stableCategoryTabs = false,
+    this.contextualErrors = false,
+    this.compactSyncStatus = false,
+    this.playlistArtwork = false,
+    this.desktopLibraryLayout = false,
+    this.expiredPlatform,
     this.downloadsBuilder,
   });
   final Map<PlatformType, VideoLibrary> libraries;
@@ -50,6 +60,12 @@ class IkLibraryWorkspace extends StatefulWidget {
   final Song? currentSong;
   final bool alignToDesign;
   final bool simplifySources;
+  final bool stableCategoryTabs;
+  final bool contextualErrors;
+  final bool compactSyncStatus;
+  final bool playlistArtwork;
+  final bool desktopLibraryLayout;
+  final PlatformType? expiredPlatform;
   final WidgetBuilder? downloadsBuilder;
   @override
   State<IkLibraryWorkspace> createState() => _IkLibraryWorkspaceState();
@@ -57,6 +73,7 @@ class IkLibraryWorkspace extends StatefulWidget {
 
 class _IkLibraryWorkspaceState extends State<IkLibraryWorkspace> {
   String _source = 'all';
+  String _trackQuery = '';
   String _category = 'likes';
   final _visited = <String>{'likes'};
   static const _categories = {
@@ -67,173 +84,317 @@ class _IkLibraryWorkspaceState extends State<IkLibraryWorkspace> {
     'smart': IkStrings.smart,
   };
 
+  Widget _stableCategory(
+    BuildContext context,
+    MapEntry<String, String> entry, {
+    VoidCallback? onOpen,
+  }) {
+    final selected = entry.key == _category;
+    final colors = Theme.of(context).colorScheme;
+    return Semantics(
+      selected: selected,
+      button: selected ? null : true,
+      child: Material(
+        key: onOpen == null
+            ? ValueKey('ik-library-category-${entry.key}')
+            : const ValueKey('ik-mobile-recent-entry'),
+        color: Colors.transparent,
+        child: InkWell(
+          onTap:
+              onOpen ??
+              (selected
+                  ? null
+                  : () {
+                      if (entry.key == 'downloads' &&
+                          widget.downloadsBuilder == null) {
+                        widget.onDownloads();
+                        return;
+                      }
+                      setState(() {
+                        _category = entry.key;
+                        _visited.add(entry.key);
+                      });
+                    }),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(
+                      color: selected ? colors.primary : Colors.transparent,
+                      width: 2,
+                    ),
+                  ),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    entry.value,
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 13,
+                      height: 1.5,
+                      fontWeight: FontWeight.w500,
+                      color: selected
+                          ? VideoTheme.textAccent(context)
+                          : colors.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => widget.alignToDesign
       ? LayoutBuilder(
           builder: (context, constraints) {
+            final mobile = IkMobileScope.of(context);
+            final compactDetails = mobile?.compactDetails == true;
+            final desktop = mobile == null && widget.desktopLibraryLayout;
             final compact =
                 constraints.maxWidth <
                 MediaQuery.textScalerOf(context).scale(600);
             final categories = [
               for (final entry in _categories.entries)
-                Semantics(
-                  selected: entry.key == _category,
-                  child: entry.key == _category
-                      ? Container(
-                          key: ValueKey('ik-library-category-${entry.key}'),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              border: Border(
-                                bottom: BorderSide(
-                                  color: Theme.of(context).colorScheme.primary,
-                                  width: 2,
-                                ),
-                              ),
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.only(bottom: 8),
-                              child: Text(
-                                entry.value,
-                                maxLines: 1,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: Theme.of(context).colorScheme.primary,
-                                ),
-                              ),
-                            ),
-                          ),
-                        )
-                      : TextButton(
-                          key: ValueKey('ik-library-category-${entry.key}'),
-                          onPressed: () {
-                            if (entry.key == 'downloads' &&
-                                widget.downloadsBuilder == null) {
-                              widget.onDownloads();
-                              return;
-                            }
-                            setState(() {
-                              _category = entry.key;
-                              _visited.add(entry.key);
-                            });
-                          },
-                          style: TextButton.styleFrom(
-                            foregroundColor: entry.key == _category
-                                ? Theme.of(context).colorScheme.primary
-                                : Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant,
-                            shape: const RoundedRectangleBorder(
-                              borderRadius: BorderRadius.zero,
-                            ),
+                if (widget.stableCategoryTabs)
+                  _stableCategory(context, entry)
+                else
+                  Semantics(
+                    selected: entry.key == _category,
+                    child: entry.key == _category
+                        ? Container(
+                            key: ValueKey('ik-library-category-${entry.key}'),
                             padding: const EdgeInsets.symmetric(
                               horizontal: 12,
                               vertical: 10,
                             ),
-                          ),
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              border: Border(
-                                bottom: BorderSide(
-                                  color: entry.key == _category
-                                      ? Theme.of(context).colorScheme.primary
-                                      : Colors.transparent,
-                                  width: 2,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                border: Border(
+                                  bottom: BorderSide(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .primary,
+                                    width: 2,
+                                  ),
+                                ),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: Text(
+                                  entry.value,
+                                  maxLines: 1,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: VideoTheme.textAccent(context),
+                                  ),
                                 ),
                               ),
                             ),
-                            child: Padding(
-                              padding: const EdgeInsets.only(bottom: 8),
-                              child: Text(entry.value, maxLines: 1),
-                            ),
-                          ),
-                        ),
-                ),
-            ];
-            return Column(
-              children: [
-                Padding(
-                  padding: compact
-                      ? const EdgeInsets.fromLTRB(16, 12, 16, 0)
-                      : const EdgeInsets.fromLTRB(24, 28, 24, 0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (compact)
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                IkWorkspaceStrings.library,
-                                style: Theme.of(context).textTheme.titleLarge,
+                          )
+                        : TextButton(
+                            key: ValueKey('ik-library-category-${entry.key}'),
+                            onPressed: () {
+                              if (entry.key == 'downloads' &&
+                                  widget.downloadsBuilder == null) {
+                                widget.onDownloads();
+                                return;
+                              }
+                              setState(() {
+                                _category = entry.key;
+                                _visited.add(entry.key);
+                              });
+                            },
+                            style: TextButton.styleFrom(
+                              foregroundColor: entry.key == _category
+                                  ? VideoTheme.textAccent(context)
+                                  : Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                              shape: const RoundedRectangleBorder(
+                                borderRadius: BorderRadius.zero,
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 10,
                               ),
                             ),
-                            IconButton(
-                              tooltip: IkWorkspaceStrings.importPlaylist,
-                              onPressed: () =>
-                                  widget.onNavigate('/import-playlist'),
-                              icon: const Icon(Icons.playlist_add_rounded),
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                border: Border(
+                                  bottom: BorderSide(
+                                    color: entry.key == _category
+                                        ? Theme.of(context).colorScheme.primary
+                                        : Colors.transparent,
+                                    width: 2,
+                                  ),
+                                ),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: Text(entry.value, maxLines: 1),
+                              ),
                             ),
-                          ],
-                        )
-                      else
-                        _heading(context),
-                      SizedBox(height: compact ? 4 : 20),
-                      if (compact)
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(children: categories),
-                        )
-                      else
-                        Wrap(spacing: 10, runSpacing: 4, children: categories),
-                      const Divider(height: 1),
-                    ],
+                          ),
                   ),
+            ];
+            if (mobile != null && compactDetails && !mobile.refinedPages) {
+              categories.insert(
+                1,
+                _stableCategory(
+                  context,
+                  const MapEntry('recent', IkStrings.history),
+                  onOpen: mobile.onRecent,
                 ),
-                Expanded(
-                  child: IndexedStack(
-                    index: _categories.keys.toList().indexOf(_category),
-                    children: [
-                      for (final category in _categories.keys)
-                        _visited.contains(category)
-                            ? KeyedSubtree(
-                                key: ValueKey('ik-library-content-$category'),
-                                child: switch (category) {
-                                  'playlists' =>
-                                    widget.simplifySources
-                                        ? const PlatformPlaylistsPage.compactEmbedded(
-                                            jsonFormatLabel:
-                                                IkStrings.playlistJson,
-                                          )
-                                        : const PlatformPlaylistsPage.embedded(
-                                            jsonFormatLabel:
-                                                IkStrings.playlistJson,
-                                          ),
-                                  'local' => const LocalMusicPage.embedded(),
-                                  'downloads' => widget.downloadsBuilder!(
-                                    context,
-                                  ),
-                                  'smart' => const SmartPlaylistsPage.embedded(
-                                    safeDelete: true,
-                                  ),
-                                  _ => _likes(context, includeHeading: false),
-                                },
-                              )
-                            : const SizedBox.shrink(),
-                    ],
-                  ),
-                ),
+              );
+            }
+            final header = Padding(
+              padding: compactDetails
+                  ? const EdgeInsets.fromLTRB(16, 4, 16, 0)
+                  : desktop
+                  ? EdgeInsets.fromLTRB(
+                      compact ? 16 : 24,
+                      12,
+                      compact ? 16 : 24,
+                      0,
+                    )
+                  : compact || mobile != null
+                  ? const EdgeInsets.fromLTRB(16, 12, 16, 0)
+                  : const EdgeInsets.fromLTRB(24, 28, 24, 0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (mobile != null && !compactDetails)
+                    Row(
+                      children: [
+                        if (!mobile.refinedPages)
+                          Expanded(
+                            child: ListTile(
+                              key: const ValueKey('ik-mobile-recent-entry'),
+                              contentPadding: EdgeInsets.zero,
+                              leading: const Icon(Icons.history_rounded),
+                              title: const Text(IkStrings.history),
+                              trailing: const Icon(Icons.chevron_right_rounded),
+                              onTap: mobile.onRecent,
+                            ),
+                          ),
+                        IconButton(
+                          key: const ValueKey('ik-mobile-import-playlist'),
+                          constraints: const BoxConstraints.tightFor(
+                            width: 48,
+                            height: 48,
+                          ),
+                          tooltip: IkWorkspaceStrings.importPlaylist,
+                          onPressed: () =>
+                              widget.onNavigate('/import-playlist'),
+                          icon: const Icon(Icons.playlist_add_rounded),
+                        ),
+                      ],
+                    )
+                  else if (mobile == null && compact)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            IkWorkspaceStrings.library,
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: IkWorkspaceStrings.importPlaylist,
+                          onPressed: () =>
+                              widget.onNavigate('/import-playlist'),
+                          icon: const Icon(Icons.playlist_add_rounded),
+                        ),
+                      ],
+                    )
+                  else if (mobile == null)
+                    _heading(context, showHint: !desktop),
+                  if (!compactDetails)
+                    SizedBox(height: desktop || compact ? 4 : 20),
+                  if (compact)
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(children: categories),
+                    )
+                  else
+                    Wrap(spacing: 10, runSpacing: 4, children: categories),
+                  const Divider(height: 1),
+                ],
+              ),
+            );
+            final content = IndexedStack(
+              index: _categories.keys.toList().indexOf(_category),
+              children: [
+                for (final category in _categories.keys)
+                  _visited.contains(category)
+                      ? KeyedSubtree(
+                          key: ValueKey('ik-library-content-$category'),
+                          child: switch (category) {
+                            'playlists' =>
+                              desktop
+                                  ? PlatformPlaylistsPage.desktopEmbedded(
+                                      jsonFormatLabel: IkStrings.playlistJson,
+                                      playlistArtwork: widget.playlistArtwork,
+                                    )
+                                  : compactDetails
+                                  ? PlatformPlaylistsPage.mobileEmbedded(
+                                      jsonFormatLabel: IkStrings.playlistJson,
+                                      playlistArtwork: widget.playlistArtwork,
+                                      onImport: () =>
+                                          widget.onNavigate('/import-playlist'),
+                                    )
+                                  : widget.simplifySources
+                                  ? PlatformPlaylistsPage.compactEmbedded(
+                                      jsonFormatLabel: IkStrings.playlistJson,
+                                      playlistArtwork: widget.playlistArtwork,
+                                    )
+                                  : PlatformPlaylistsPage.embedded(
+                                      jsonFormatLabel: IkStrings.playlistJson,
+                                      playlistArtwork: widget.playlistArtwork,
+                                    ),
+                            'local' =>
+                              desktop || mobile?.refinedPages == true
+                                  ? const LocalMusicPage.desktopEmbedded()
+                                  : const LocalMusicPage.embedded(),
+                            'downloads' => widget.downloadsBuilder!(context),
+                            'smart' => const SmartPlaylistsPage.embedded(
+                              safeDelete: true,
+                            ),
+                            _ => _likes(context, includeHeading: false),
+                          },
+                        )
+                      : const SizedBox.shrink(),
+              ],
+            );
+            if (mobile != null) {
+              return NestedScrollView(
+                key: const ValueKey('ik-mobile-library'),
+                headerSliverBuilder: (context, innerBoxIsScrolled) => [
+                  SliverToBoxAdapter(child: header),
+                ],
+                body: content,
+              );
+            }
+            return Column(
+              children: [
+                header,
+                Expanded(child: content),
               ],
             );
           },
         )
       : _likes(context);
 
-  Widget _heading(BuildContext context) => Column(
+  Widget _heading(BuildContext context, {required bool showHint}) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       Wrap(
@@ -252,15 +413,46 @@ class _IkLibraryWorkspaceState extends State<IkLibraryWorkspace> {
           ),
         ],
       ),
-      const SizedBox(height: 8),
-      Text(
-        IkWorkspaceStrings.libraryHint,
-        style: Theme.of(context).textTheme.bodySmall,
-      ),
+      if (showHint) ...[
+        const SizedBox(height: 8),
+        Text(
+          IkWorkspaceStrings.libraryHint,
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ],
     ],
   );
 
+  Iterable<PlatformType> get _syncPlatforms => PlatformType.musicServices.where(
+    (platform) =>
+        widget.loggedIn.contains(platform) ||
+        widget.expiredPlatform == platform ||
+        widget.libraries[platform]?.error != null,
+  );
+
+  Widget _compactSyncControl(PlatformType platform) {
+    final error = widget.libraries[platform]?.error;
+    final needsAccount =
+        !widget.loggedIn.contains(platform) ||
+        error?.kind == VideoFailureKind.notLoggedIn ||
+        error?.kind == VideoFailureKind.sessionExpired;
+    return _IkCompactSyncControl(
+      key: ValueKey('ik-library-sync-${platform.name}'),
+      platform: platform,
+      error: error,
+      busy: widget.syncing.contains(platform),
+      needsAccount: needsAccount,
+      onSync: () => widget.onSync(platform),
+      onAccounts: widget.onAccounts,
+    );
+  }
+
   Widget _likes(BuildContext context, {bool includeHeading = true}) {
+    final mobile = IkMobileScope.isEnabled(context);
+    final refined =
+        (widget.desktopLibraryLayout && !mobile) ||
+        IkMobileScope.of(context)?.refinedPages == true;
+    final filterTracks = IkSongTableScope.trackFilteringEnabled(context);
     final merged = <String, Song>{
       for (final song in widget.localLikes) videoSongKey(song): song,
     };
@@ -272,11 +464,23 @@ class _IkLibraryWorkspaceState extends State<IkLibraryWorkspace> {
     final songs = merged.values
         .where((song) => _source == 'all' || _source == song.platform.name)
         .toList();
+    final matches = filterTracks
+        ? ikMatchingTrackIndices(songs, _trackQuery)
+        : null;
+    final visibleCount = matches?.length ?? songs.length;
     final loading = widget.localLoading || widget.syncing.isNotEmpty;
+    final kugouError =
+        refined &&
+            widget.loggedIn.contains(PlatformType.kugou) &&
+            (_source == 'all' || _source == PlatformType.kugou.name)
+        ? widget.libraries[PlatformType.kugou]?.error
+        : null;
     return CustomScrollView(
       slivers: [
         SliverPadding(
-          padding: EdgeInsets.fromLTRB(24, includeHeading ? 28 : 16, 24, 0),
+          padding: mobile
+              ? const EdgeInsets.fromLTRB(16, 8, 16, 0)
+              : EdgeInsets.fromLTRB(24, includeHeading ? 28 : 16, 24, 0),
           sliver: SliverToBoxAdapter(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -329,7 +533,7 @@ class _IkLibraryWorkspaceState extends State<IkLibraryWorkspace> {
                               style: TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w600,
-                                color: Theme.of(context).colorScheme.primary,
+                                color: VideoTheme.textAccent(context),
                               ),
                             ),
                           ),
@@ -361,12 +565,14 @@ class _IkLibraryWorkspaceState extends State<IkLibraryWorkspace> {
                   const Divider(height: 24),
                 ],
                 Wrap(
-                  spacing: 20,
-                  runSpacing: 12,
+                  spacing: mobile ? 8 : 20,
+                  runSpacing: mobile ? 4 : 12,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(
-                      IkWorkspaceStrings.tracks(songs.length),
+                      matches == null
+                          ? IkWorkspaceStrings.tracks(songs.length)
+                          : '$visibleCount / ${IkWorkspaceStrings.tracks(songs.length)}',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                     IkSelect<String>(
@@ -380,23 +586,37 @@ class _IkLibraryWorkspaceState extends State<IkLibraryWorkspace> {
                       },
                       onChanged: (value) => setState(() => _source = value),
                     ),
-                    TextButton.icon(
-                      onPressed: widget.onAccounts,
-                      icon: const Icon(Icons.person_outline_rounded, size: 18),
-                      label: const Text(IkWorkspaceStrings.connect),
-                    ),
-                    for (final platform in widget.loggedIn)
-                      TextButton(
-                        onPressed: widget.syncing.contains(platform)
-                            ? null
-                            : () => widget.onSync(platform),
-                        child: Text(
-                          '${IkWorkspaceStrings.sync} · ${videoPlatformLabel(platform)}',
-                        ),
+                    if (filterTracks)
+                      IkTrackFilterField(
+                        query: _trackQuery,
+                        onChanged: (value) =>
+                            setState(() => _trackQuery = value),
                       ),
+                    if (!refined)
+                      TextButton.icon(
+                        onPressed: widget.onAccounts,
+                        icon: const Icon(
+                          Icons.person_outline_rounded,
+                          size: 18,
+                        ),
+                        label: const Text(IkWorkspaceStrings.connect),
+                      ),
+                    if (!refined && widget.compactSyncStatus)
+                      for (final platform in _syncPlatforms)
+                        _compactSyncControl(platform)
+                    else if (!refined)
+                      for (final platform in widget.loggedIn)
+                        TextButton(
+                          onPressed: widget.syncing.contains(platform)
+                              ? null
+                              : () => widget.onSync(platform),
+                          child: Text(
+                            '${IkWorkspaceStrings.sync} · ${videoPlatformLabel(platform)}',
+                          ),
+                        ),
                   ],
                 ),
-                const SizedBox(height: 14),
+                SizedBox(height: mobile ? 8 : 14),
                 if (loading) const LinearProgressIndicator(),
                 if (widget.localError != null)
                   Row(
@@ -415,34 +635,65 @@ class _IkLibraryWorkspaceState extends State<IkLibraryWorkspace> {
                       ),
                     ],
                   ),
-                for (final platform in widget.loggedIn)
-                  if (widget.libraries[platform]?.error case final error?)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: Text(
-                        '${videoPlatformLabel(platform)} · ${error.message}',
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.error,
+                if (!refined && !widget.compactSyncStatus)
+                  for (final platform in widget.loggedIn)
+                    if (widget.libraries[platform]?.error case final error?)
+                      if (widget.contextualErrors)
+                        _syncIssue(context, platform, error)
+                      else
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: Text(
+                            '${videoPlatformLabel(platform)} · ${error.message}',
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                            ),
+                          ),
                         ),
+                if (!refined &&
+                    widget.contextualErrors &&
+                    !widget.compactSyncStatus)
+                  if (widget.expiredPlatform case final platform?
+                      when platform.isMusicService &&
+                          !widget.loggedIn.contains(platform))
+                    _issueNotice(
+                      context,
+                      key: ValueKey('ik-library-expired-${platform.name}'),
+                      title: IkContextualErrorStrings.syncNeedsAccount(
+                        videoPlatformLabel(platform),
+                      ),
+                      action: TextButton(
+                        onPressed: widget.syncing.contains(platform)
+                            ? null
+                            : widget.onAccounts,
+                        child: const Text(IkContextualErrorStrings.reconnect),
                       ),
                     ),
-                if (songs.isEmpty && !loading)
+                if (kugouError != null)
+                  _syncIssue(context, PlatformType.kugou, kugouError),
+                if (songs.isEmpty && !loading && kugouError == null)
+                  Padding(
+                    padding: EdgeInsets.symmetric(vertical: mobile ? 12 : 34),
+                    child: const Text(IkStrings.emptyLikes),
+                  ),
+                if (songs.isNotEmpty && visibleCount == 0)
                   const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 34),
-                    child: Text(IkStrings.emptyLikes),
+                    padding: EdgeInsets.symmetric(vertical: 24),
+                    child: Text(IkTrackFilterField.noMatches),
                   ),
               ],
             ),
           ),
         ),
-        if (widget.alignToDesign && songs.isNotEmpty)
+        if (widget.alignToDesign && visibleCount > 0)
           const SliverPadding(
             padding: EdgeInsets.symmetric(horizontal: 24),
             sliver: SliverToBoxAdapter(child: IkSongTableHeader()),
           ),
         SliverList.builder(
-          itemCount: songs.length,
-          itemBuilder: (context, index) {
+          itemCount: visibleCount,
+          itemBuilder: (context, row) {
+            final index = matches?[row] ?? row;
             final song = songs[index];
             if (widget.alignToDesign) {
               return Padding(
@@ -564,6 +815,257 @@ class _IkLibraryWorkspaceState extends State<IkLibraryWorkspace> {
         ),
         const SliverPadding(padding: EdgeInsets.only(bottom: 24)),
       ],
+    );
+  }
+
+  Widget _syncIssue(
+    BuildContext context,
+    PlatformType platform,
+    VideoFailure error,
+  ) {
+    final needsAccount =
+        error.kind == VideoFailureKind.notLoggedIn ||
+        error.kind == VideoFailureKind.sessionExpired;
+    return _issueNotice(
+      context,
+      key: ValueKey('ik-library-error-${platform.name}'),
+      title: IkContextualErrorStrings.syncFailed(videoPlatformLabel(platform)),
+      reason: error.message,
+      action: needsAccount || error.canRetry
+          ? TextButton(
+              onPressed: widget.syncing.contains(platform)
+                  ? null
+                  : needsAccount
+                  ? widget.onAccounts
+                  : () => widget.onSync(platform),
+              child: Text(
+                needsAccount
+                    ? IkContextualErrorStrings.reconnect
+                    : IkContextualErrorStrings.retrySync,
+              ),
+            )
+          : null,
+    );
+  }
+
+  Widget _issueNotice(
+    BuildContext context, {
+    required Key key,
+    required String title,
+    String? reason,
+    Widget? action,
+  }) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      key: key,
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerLow,
+        border: Border.all(color: colors.outlineVariant),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: colors.error,
+            ),
+          ),
+          if (reason != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              reason,
+              style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
+            ),
+          ],
+          if (action != null) ...[const SizedBox(height: 4), action],
+        ],
+      ),
+    );
+  }
+}
+
+class _IkCompactSyncControl extends StatefulWidget {
+  const _IkCompactSyncControl({
+    super.key,
+    required this.platform,
+    required this.error,
+    required this.busy,
+    required this.needsAccount,
+    required this.onSync,
+    required this.onAccounts,
+  });
+  final PlatformType platform;
+  final VideoFailure? error;
+  final bool busy, needsAccount;
+  final VoidCallback onSync, onAccounts;
+
+  @override
+  State<_IkCompactSyncControl> createState() => _IkCompactSyncControlState();
+}
+
+class _IkCompactSyncControlState extends State<_IkCompactSyncControl> {
+  final _menu = MenuController();
+
+  void _menuChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final platform = videoPlatformLabel(widget.platform);
+    final hasIssue = widget.error != null || widget.needsAccount;
+    final canSync =
+        !widget.needsAccount &&
+        (widget.error == null || widget.error!.canRetry);
+    final sync = TextButton.icon(
+      onPressed: widget.busy || !canSync ? null : widget.onSync,
+      icon: widget.busy
+          ? const SizedBox(
+              width: 13,
+              height: 13,
+              child: CircularProgressIndicator(strokeWidth: 1.5),
+            )
+          : const Icon(Icons.sync_rounded, size: 16),
+      label: Text(
+        '${widget.busy ? IkQuickWorkspaceStrings.syncing : IkWorkspaceStrings.sync} · ${IkQuickWorkspaceStrings.platformTab(widget.platform)}',
+      ),
+    );
+    if (!hasIssue) return sync;
+    return PopScope<Object?>(
+      canPop: !_menu.isOpen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _menu.isOpen) _menu.close();
+      },
+      child: Wrap(
+        spacing: 2,
+        runSpacing: 2,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          sync,
+          MenuAnchor(
+            controller: _menu,
+            onOpen: _menuChanged,
+            onClose: _menuChanged,
+            style: MenuStyle(
+              elevation: const WidgetStatePropertyAll(8),
+              backgroundColor: WidgetStatePropertyAll(colors.surface),
+              surfaceTintColor: const WidgetStatePropertyAll(
+                Colors.transparent,
+              ),
+              padding: const WidgetStatePropertyAll(EdgeInsets.all(16)),
+              shape: WidgetStatePropertyAll(
+                RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: BorderSide(color: colors.outlineVariant),
+                ),
+              ),
+            ),
+            menuChildren: [
+              SizedBox(
+                width: (MediaQuery.sizeOf(context).width - 72)
+                    .clamp(160.0, 320.0)
+                    .toDouble(),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            widget.needsAccount
+                                ? IkContextualErrorStrings.syncNeedsAccount(
+                                    platform,
+                                  )
+                                : IkContextualErrorStrings.syncFailed(platform),
+                            style: Theme.of(context).textTheme.titleSmall,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: IkQuickWorkspaceStrings.closeDetails,
+                          onPressed: _menu.close,
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 220),
+                      child: SingleChildScrollView(
+                        child: Text(
+                          widget.error?.message ??
+                              IkQuickWorkspaceStrings.accountUnavailable,
+                          style: TextStyle(
+                            fontSize: 12,
+                            height: 1.5,
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (widget.needsAccount ||
+                        widget.error?.canRetry == true) ...[
+                      const SizedBox(height: 12),
+                      TextButton.icon(
+                        onPressed: widget.busy
+                            ? null
+                            : () {
+                                _menu.close();
+                                if (widget.needsAccount) {
+                                  widget.onAccounts();
+                                } else {
+                                  widget.onSync();
+                                }
+                              },
+                        icon: Icon(
+                          widget.needsAccount
+                              ? Icons.person_outline_rounded
+                              : Icons.refresh_rounded,
+                          size: 16,
+                        ),
+                        label: Text(
+                          widget.needsAccount
+                              ? IkContextualErrorStrings.reconnect
+                              : IkContextualErrorStrings.retrySync,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+            builder: (context, controller, _) => TextButton.icon(
+              key: ValueKey('ik-library-sync-status-${widget.platform.name}'),
+              onPressed: widget.busy
+                  ? null
+                  : () => controller.isOpen
+                        ? controller.close()
+                        : controller.open(),
+              style: TextButton.styleFrom(
+                foregroundColor: colors.error,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                visualDensity: VisualDensity.compact,
+              ),
+              icon: const Icon(Icons.info_outline_rounded, size: 14),
+              label: Text(
+                widget.needsAccount
+                    ? IkQuickWorkspaceStrings.reconnectNeeded
+                    : IkQuickWorkspaceStrings.syncIssue,
+                style: const TextStyle(fontSize: 12),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

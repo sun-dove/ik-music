@@ -12,6 +12,9 @@ class FloatingLyricsSettings {
   final double width;
   final double height;
   final bool isLocked;
+  final bool singleLine;
+  final String? fontFamily;
+  final String? nativeFontFile;
 
   /// Vertical overlay offset in physical pixels. The Android overlay owns the
   /// live value while it is on screen and only seeds it when the window is
@@ -29,6 +32,9 @@ class FloatingLyricsSettings {
     this.width = 320,
     this.height = 92,
     this.isLocked = false,
+    this.singleLine = true,
+    this.fontFamily,
+    this.nativeFontFile,
     this.positionY = 160,
   });
 
@@ -43,6 +49,10 @@ class FloatingLyricsSettings {
     double? width,
     double? height,
     bool? isLocked,
+    bool? singleLine,
+    String? fontFamily,
+    String? nativeFontFile,
+    bool resetFont = false,
     double? positionY,
   }) {
     return FloatingLyricsSettings(
@@ -56,6 +66,9 @@ class FloatingLyricsSettings {
       width: width ?? this.width,
       height: height ?? this.height,
       isLocked: isLocked ?? this.isLocked,
+      singleLine: singleLine ?? this.singleLine,
+      fontFamily: resetFont ? null : fontFamily ?? this.fontFamily,
+      nativeFontFile: resetFont ? null : nativeFontFile ?? this.nativeFontFile,
       positionY: positionY ?? this.positionY,
     );
   }
@@ -72,6 +85,9 @@ class FloatingLyricsSettings {
       'width': width,
       'height': height,
       'isLocked': isLocked,
+      'singleLine': singleLine,
+      if (fontFamily != null) 'fontFamily': fontFamily,
+      if (nativeFontFile != null) 'nativeFontFile': nativeFontFile,
       'positionY': positionY,
     };
   }
@@ -94,6 +110,9 @@ class FloatingLyricsSettings {
       width: (json['width'] as num?)?.toDouble() ?? 320,
       height: (json['height'] as num?)?.toDouble() ?? 92,
       isLocked: json['isLocked'] as bool? ?? false,
+      singleLine: json['singleLine'] as bool? ?? true,
+      fontFamily: json['fontFamily'] as String?,
+      nativeFontFile: json['nativeFontFile'] as String?,
       positionY: (json['positionY'] as num?)?.toDouble() ?? 160,
     );
   }
@@ -109,6 +128,12 @@ class FloatingLyricsPayload {
   /// lines at once. Empty when [text] is the last visible line.
   final String nextText;
 
+  /// Stable identity for the active lyric line, including its media session.
+  /// Older callers can omit it and retain text-change behavior.
+  final String? lineKey;
+  final String? sessionKey;
+  final bool? motionEnabled;
+
   /// Continuous progress (0..1) of the already-sung part of [text]. The native
   /// overlay paints a left-to-right gradient at this position, so the sweep is
   /// smooth instead of jumping one character at a time.
@@ -117,6 +142,8 @@ class FloatingLyricsPayload {
   /// Smoothed progress-per-millisecond, used by the native overlay to keep
   /// sweeping between two anchors. Zero while paused or during a vocal gap.
   final double highlightRate;
+
+  final List<double>? highlightTimeline;
 
   /// Whether the player is currently playing, used by the overlay's
   /// play/pause button glyph.
@@ -131,8 +158,12 @@ class FloatingLyricsPayload {
     this.translation,
     this.progress = 0,
     this.nextText = '',
+    this.lineKey,
+    this.sessionKey,
+    this.motionEnabled,
     this.highlightProgress = 0,
     this.highlightRate = 0,
+    this.highlightTimeline,
     this.isPlaying = false,
     this.hasSong = false,
   });
@@ -142,8 +173,12 @@ class FloatingLyricsPayload {
     String? translation,
     double? progress,
     String? nextText,
+    String? lineKey,
+    String? sessionKey,
+    bool? motionEnabled,
     double? highlightProgress,
     double? highlightRate,
+    List<double>? highlightTimeline,
     bool? isPlaying,
     bool? hasSong,
   }) {
@@ -152,8 +187,12 @@ class FloatingLyricsPayload {
       translation: translation ?? this.translation,
       progress: progress ?? this.progress,
       nextText: nextText ?? this.nextText,
+      lineKey: lineKey ?? this.lineKey,
+      sessionKey: sessionKey ?? this.sessionKey,
+      motionEnabled: motionEnabled ?? this.motionEnabled,
       highlightProgress: highlightProgress ?? this.highlightProgress,
       highlightRate: highlightRate ?? this.highlightRate,
+      highlightTimeline: highlightTimeline ?? this.highlightTimeline,
       isPlaying: isPlaying ?? this.isPlaying,
       hasSong: hasSong ?? this.hasSong,
     );
@@ -166,8 +205,12 @@ class FloatingLyricsPayload {
       'translation': translation,
       'progress': progress.clamp(0, 1),
       'nextText': nextText,
+      if (lineKey != null) 'lineKey': lineKey,
+      if (sessionKey != null) 'sessionKey': sessionKey,
+      if (motionEnabled != null) 'motionEnabled': motionEnabled,
       'highlightProgress': highlightProgress.clamp(0.0, 1.0),
       'highlightRate': highlightRate < 0 ? 0.0 : highlightRate,
+      if (highlightTimeline != null) 'highlightTimeline': highlightTimeline,
       'isPlaying': isPlaying,
       'hasSong': hasSong,
     };

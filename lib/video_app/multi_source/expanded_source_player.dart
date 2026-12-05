@@ -15,6 +15,13 @@ class ExpandedSourcePlayerNotifier extends MultiSourceVideoPlayerNotifier {
     super.offlineFilePathResolver,
     super.isOfflineModeEnabled,
     super.userGain,
+    super.preservePlaybackOnSettingsChange,
+    super.quickSourceRecovery,
+    super.quickResolveTimeout,
+    super.quickLoadTimeout,
+    super.quickBudget,
+    super.balancedPlanner,
+    super.smartBalancedEnabled,
   });
   @override
   List<SourceCandidate> candidatesFor(Song song, AudioLevel quality) =>

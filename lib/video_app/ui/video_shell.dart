@@ -2,11 +2,15 @@ import '../../l10n/expanded_strings.dart';
 
 import '../../l10n/video_strings.dart';
 
+import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../models/song.dart';
+import '../data/netease_cover_request.dart';
 import 'video_theme.dart';
 import '../../models/platform_type.dart';
 import '../windows/windows_platform_icon.dart';
@@ -332,12 +336,36 @@ class VideoMiniPlayer extends StatelessWidget {
 }
 
 class VideoCover extends StatelessWidget {
-  const VideoCover({super.key, this.url, required this.size, this.radius = 18});
+  const VideoCover({
+    super.key,
+    this.url,
+    required this.size,
+    this.radius = 18,
+    this.neteaseImageCompatibility = false,
+    this.decodeAtDisplaySize = false,
+  });
   final String? url;
   final double size;
   final double radius;
+  final bool neteaseImageCompatibility;
+  final bool decodeAtDisplaySize;
+
   @override
   Widget build(BuildContext context) {
+    final decodeForDisplay =
+        decodeAtDisplaySize ||
+        const bool.fromEnvironment('IK_COVER_THUMBNAIL_PREVIEW');
+    final neteaseUri = neteaseImageCompatibility || decodeForDisplay
+        ? neteaseCoverUri(url)
+        : null;
+    final ImageProvider? provider = url == null || url!.isEmpty
+        ? null
+        : neteaseUri == null
+        ? NetworkImage(url!)
+        : _NeteaseCoverImage(neteaseUri);
+    final pixels = decodeForDisplay
+        ? math.max(1, (size * MediaQuery.devicePixelRatioOf(context)).ceil())
+        : null;
     final fallback = Container(
       decoration: const BoxDecoration(
         gradient: LinearGradient(
@@ -359,14 +387,106 @@ class VideoCover extends StatelessWidget {
       child: SizedBox(
         width: size,
         height: size,
-        child: url == null || url!.isEmpty
+        child: provider == null
             ? fallback
-            : Image.network(
-                url!,
+            : Image(
+                image: pixels == null
+                    ? provider
+                    : _DisplaySizeCoverImage(provider, pixels),
                 fit: BoxFit.cover,
                 errorBuilder: (_, _, _) => fallback,
               ),
       ),
     );
   }
+}
+
+class _DisplaySizeCoverImage
+    extends ImageProvider<({Object sourceKey, int pixels, Type kind})> {
+  const _DisplaySizeCoverImage(this.source, this.pixels);
+
+  final ImageProvider source;
+  final int pixels;
+
+  @override
+  Future<({Object sourceKey, int pixels, Type kind})> obtainKey(
+    ImageConfiguration configuration,
+  ) => source
+      .obtainKey(configuration)
+      .then(
+        (key) => (sourceKey: key, pixels: pixels, kind: _DisplaySizeCoverImage),
+      );
+
+  @override
+  ImageStreamCompleter loadImage(
+    ({Object sourceKey, int pixels, Type kind}) key,
+    ImageDecoderCallback decode,
+  ) {
+    final completer = source.loadImage(
+      key.sourceKey,
+      (buffer, {getTargetSize}) => decode(
+        buffer,
+        getTargetSize: (width, height) {
+          final shorter = width < height ? width : height;
+          if (shorter <= pixels) {
+            return TargetImageSize(width: width, height: height);
+          }
+          final scale = pixels / shorter;
+          return TargetImageSize(
+            width: (width * scale).ceil(),
+            height: (height * scale).ceil(),
+          );
+        },
+      ),
+    );
+    completer.addEphemeralErrorListener((error, stack) {
+      scheduleMicrotask(() => PaintingBinding.instance.imageCache.evict(key));
+    });
+    return completer;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is _DisplaySizeCoverImage &&
+      other.source == source &&
+      other.pixels == pixels;
+
+  @override
+  int get hashCode => Object.hash(source, pixels);
+}
+
+class _NeteaseCoverImage extends ImageProvider<_NeteaseCoverImage> {
+  const _NeteaseCoverImage(this.uri);
+  final Uri uri;
+
+  @override
+  Future<_NeteaseCoverImage> obtainKey(ImageConfiguration configuration) =>
+      SynchronousFuture(this);
+
+  @override
+  ImageStreamCompleter loadImage(
+    _NeteaseCoverImage key,
+    ImageDecoderCallback decode,
+  ) => MultiFrameImageStreamCompleter(
+    codec: _load(decode),
+    scale: 1,
+    debugLabel: uri.toString(),
+  );
+
+  Future<Codec> _load(ImageDecoderCallback decode) async {
+    try {
+      final bytes = await loadNeteaseCoverBytes(uri);
+      return await decode(await ImmutableBuffer.fromUint8List(bytes));
+    } catch (_) {
+      scheduleMicrotask(() => PaintingBinding.instance.imageCache.evict(this));
+      rethrow;
+    }
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is _NeteaseCoverImage && other.uri == uri;
+
+  @override
+  int get hashCode => uri.hashCode;
 }

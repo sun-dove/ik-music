@@ -30,30 +30,57 @@ class WindowsAppearance extends ChangeNotifier {
     required this.preferences,
     required this.directory,
     this.window = const WindowsWindowController(),
+    this.useBundledPingFang = false,
   }) {
     preferences.addListener(_preferencesChanged);
   }
   final WindowsMusicPreferences preferences;
   final Directory directory;
   final WindowsWindowController window;
+  final bool useBundledPingFang;
   List<String> fonts = const [];
   File? backgroundFile;
   String? _fontFamily;
   DesktopFailure? backgroundError, fontError, nativeError;
   bool nativeAvailable = false;
   bool _disposed = false;
-  String get defaultFontFamily => fonts.contains('Microsoft YaHei UI')
+  String get defaultFontFamily => useBundledPingFang
+      ? 'IkPingFangSC'
+      : fonts.contains('Microsoft YaHei UI')
       ? 'Microsoft YaHei UI'
       : fonts.contains(WindowsMusicStrings.yaHeiAlias)
       ? WindowsMusicStrings.yaHeiAlias
       : 'Microsoft YaHei UI';
   String get fontFamily => _fontFamily ?? defaultFontFamily;
-  String get fontLabel =>
-      preferences.value.font?.label ??
-      preferences.value.font?.family ??
-      WindowsMusicStrings.defaultFont;
-  String get currentFontLabel =>
-      fontError == null ? fontLabel : WindowsMusicStrings.defaultFont;
+  String fontDisplayName(String family) {
+    final selected = preferences.value.font;
+    if (selected?.family == family && selected?.label != null) {
+      return selected!.label!;
+    }
+    return useBundledPingFang && family == 'IkPingFangSC' ? '苹方' : family;
+  }
+
+  String get activeFontName {
+    final selected = preferences.value.font;
+    if (selected != null && selected.family == _fontFamily) {
+      return selected.label ?? fontDisplayName(selected.family);
+    }
+    return fontDisplayName(fontFamily);
+  }
+
+  String get fontLabel {
+    final selected = preferences.value.font;
+    if (selected != null) {
+      return selected.label ?? fontDisplayName(selected.family);
+    }
+    return useBundledPingFang ? '苹方' : WindowsMusicStrings.defaultFont;
+  }
+
+  String get currentFontLabel => fontError == null
+      ? fontLabel
+      : useBundledPingFang
+      ? '苹方'
+      : WindowsMusicStrings.defaultFont;
   static Color backgroundOverlay(Brightness brightness) =>
       (brightness == Brightness.dark
               ? const Color(0xFF17171C)
@@ -107,7 +134,13 @@ class WindowsAppearance extends ChangeNotifier {
 
   Future<void> refreshFonts() async {
     try {
-      fonts = await window.listFonts();
+      final systemFonts = await window.listFonts();
+      fonts = [
+        if (useBundledPingFang) 'IkPingFangSC',
+        ...systemFonts.where(
+          (font) => !useBundledPingFang || font != 'IkPingFangSC',
+        ),
+      ];
       final selected = preferences.value.font;
       if (selected?.file == null) {
         _fontFamily = selected != null && fonts.contains(selected.family)
@@ -224,7 +257,11 @@ class WindowsAppearance extends ChangeNotifier {
     await _removeAsset(old);
   }
 
-  Future<void> _loadFont(Uint8List bytes, String family) async {
+  Future<void> _loadFont(Uint8List bytes, String family) =>
+      registerFontBytes(bytes, family);
+
+  /// 两端的自有单字面 TTF / OTF 都先验证字形表，再向 Flutter 注册。
+  static Future<void> registerFontBytes(Uint8List bytes, String family) async {
     try {
       if (bytes.length < 12) throw const FormatException();
       final data = ByteData.sublistView(bytes);

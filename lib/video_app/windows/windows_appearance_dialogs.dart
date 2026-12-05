@@ -305,7 +305,10 @@ Future<void> showWindowsFontPicker(
                         for (final font in appearance.fonts)
                           DropdownMenuItem(
                             value: font,
-                            child: Text(font, overflow: TextOverflow.ellipsis),
+                            child: Text(
+                              appearance.fontDisplayName(font),
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                       ],
                       onChanged: busy

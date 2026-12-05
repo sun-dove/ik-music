@@ -18,6 +18,8 @@ abstract final class IkWorkspaceStrings {
   static const libraryHint = '收藏、歌单与本地音乐，都在这里。';
   static const recentHint = '记录听过的音乐，按最近播放时间排列。';
   static const allSources = '全部来源';
+  static const searchHistory = '搜索历史';
+  static const clearSearchHistory = '清除搜索历史';
   static const source = '来源';
   static const playQualityHint = '优先使用所选音质，资源不可用时显示原因';
   static const downloadQualityHint = '与播放音质分别保存';

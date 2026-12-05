@@ -20,6 +20,9 @@ import 'ik_audio_runtime.dart';
 import 'ik_account_runtime.dart';
 import 'ik_link_runtime.dart';
 import 'ik_floating_lyrics.dart';
+import 'ik_playback_clock.dart';
+import 'ik_precise_floating_lyrics.dart';
+import 'ik_windows_preview.dart';
 
 class IkRuntime extends ConsumerStatefulWidget {
   const IkRuntime({super.key, required this.child, required this.onNavigate});
@@ -38,7 +41,10 @@ class _IkRuntimeState extends ConsumerState<IkRuntime>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     if (PlatformUtils.isWindows) {
-      _desktop = IkDesktopController(
+      final createDesktop = ikWindowsPagePreviewEnabled
+          ? IkDesktopController.closeToTray
+          : IkDesktopController.backgroundTray;
+      _desktop = createDesktop(
         onCommand: (command) async {
           final player = ref.read(playerProvider.notifier);
           switch (command) {
@@ -51,9 +57,9 @@ class _IkRuntimeState extends ConsumerState<IkRuntime>
             case 'pause':
               await player.pause();
             case 'next':
-              await player.skipToNext();
+              await player.nextFromControl();
             case 'previous':
-              await player.skipToPrevious();
+              await player.previousFromControl();
           }
         },
       );
@@ -91,8 +97,8 @@ class _IkRuntimeState extends ConsumerState<IkRuntime>
         final player = container.read(playerProvider.notifier);
         final future = switch (action.kind) {
           WidgetActionKind.togglePlayPause => player.togglePlay(),
-          WidgetActionKind.next => player.skipToNext(),
-          WidgetActionKind.previous => player.skipToPrevious(),
+          WidgetActionKind.next => player.nextFromControl(),
+          WidgetActionKind.previous => player.previousFromControl(),
           _ => Future<void>.value(),
         };
         unawaited(
@@ -132,15 +138,43 @@ class _IkRuntimeState extends ConsumerState<IkRuntime>
   @override
   Widget build(BuildContext context) {
     ref.watch(ikAccountRuntimeProvider);
-    ref.watch(ikFloatingSyncProvider);
+    final preciseLyrics = ref.watch(ikPlaybackClockProvider) != null;
+    if (!preciseLyrics) {
+      ref.watch(ikFloatingSyncProvider);
+    }
     ref.watch(listeningStatsTrackerProvider);
     ref.watch(historyProvider);
     ref.watch(sleepTimerProvider);
     ref.watch(ikAudioRuntimeProvider);
     return ProviderScope(
       overrides: [ikDesktopProvider.overrideWithValue(_desktop)],
-      child: IkLinkRuntime(onNavigate: widget.onNavigate, child: widget.child),
+      child: preciseLyrics
+          ? ProviderScope(
+              overrides: [
+                ikPreciseLyricsReduceMotionProvider.overrideWithValue(
+                  MediaQuery.disableAnimationsOf(context),
+                ),
+              ],
+              child: _PreciseLyricsRuntime(
+                child: IkLinkRuntime(
+                  onNavigate: widget.onNavigate,
+                  child: widget.child,
+                ),
+              ),
+            )
+          : IkLinkRuntime(onNavigate: widget.onNavigate, child: widget.child),
     );
+  }
+}
+
+class _PreciseLyricsRuntime extends ConsumerWidget {
+  const _PreciseLyricsRuntime({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(ikPreciseFloatingSyncProvider);
+    return child;
   }
 }
 

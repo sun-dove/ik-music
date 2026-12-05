@@ -34,7 +34,7 @@ class IkShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 840;
-    final showQueue = queue != null && MediaQuery.sizeOf(context).width >= 1180;
+    final showQueue = queue != null && MediaQuery.sizeOf(context).width >= 1024;
     return Scaffold(
       backgroundColor:
           Theme.of(context).extension<IkThemeColors>()?.hasBackground == true

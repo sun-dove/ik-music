@@ -1,15 +1,53 @@
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mconnect/l10n/video_strings.dart';
 import 'package:mconnect/l10n/expanded_strings.dart';
 import 'package:mconnect/l10n/windows_music_strings.dart';
 
 void main() {
+  test('音符图标：Windows预览与应用内标识采用用户定稿', () {
+    final icon = File('assets/branding/dj-music/source/windows/yangyin.ico')
+        .readAsBytesSync();
+    final image = File(
+      'assets/branding/dj-music/source/windows/yangyin-256.png',
+    ).readAsBytesSync();
+    expect(
+      sha256.convert(icon).toString(),
+      'd2e6aa8ff92d45b08c83abc12ca82a85c81f77c00efde3b8e8047ce675aee4fe',
+    );
+    expect(
+      sha256.convert(image).toString(),
+      'bacdd9945f0c62df5ac1325ddae7cdad961ab863ad0fed91d11d5c39ce53d679',
+    );
+    expect(
+      File('windows/runner/resources/yueyin_icon.ico').readAsBytesSync(),
+      icon,
+    );
+    final directory = ByteData.sublistView(icon);
+    expect(directory.getUint16(2, Endian.little), 1);
+    expect(directory.getUint16(4, Endian.little), 9);
+    final sizes = <int>[];
+    for (var index = 0; index < 9; index++) {
+      final entry = 6 + index * 16;
+      final width = directory.getUint8(entry);
+      final height = directory.getUint8(entry + 1);
+      expect(width, height);
+      sizes.add(width == 0 ? 256 : width);
+      final length = directory.getUint32(entry + 8, Endian.little);
+      final offset = directory.getUint32(entry + 12, Endian.little);
+      expect(offset + length, lessThanOrEqualTo(icon.length));
+      if (width == 0) expect(icon.sublist(offset, offset + length), image);
+    }
+    expect(sizes, [16, 20, 24, 32, 40, 48, 64, 128, 256]);
+  });
+
   test('品牌：IK Music在独立入口文案与Windows预览中统一', () {
     expect(VideoStrings.appName, 'IK Music');
     expect(ExpandedStrings.appName, 'IK Music');
-    expect(VideoStrings.appVersion, 'IK Music · 0.6.1');
+    expect(VideoStrings.appVersion, 'IK Music · 0.6.2');
     expect(WindowsMusicStrings.brandShortName, 'IK Music');
     expect(WindowsMusicStrings.fontSample, contains('IK Music'));
   });
@@ -58,7 +96,7 @@ void main() {
     expect(installer, contains('#include "ik_version.iss"'));
     final version = File('installer/ik_version.iss').readAsStringSync();
     expect(version, contains('MyAppName "IK Music"'));
-    expect(version, contains('MyAppVersion "0.6.1"'));
+    expect(version, contains('MyAppVersion "0.6.2"'));
     expect(installer, contains('MZ Music.lnk'));
     expect(installer, contains('DJ Music.lnk'));
     expect(installer, contains("'{autodesktop}\\ik.lnk'"));
@@ -163,7 +201,7 @@ void main() {
       windowsWorkflow,
       contains(r'ik-$($version.version)-windows-x64.zip'),
     );
-    expect(windowsWorkflow, contains('ik 061 使用与构建.md'));
+    expect(windowsWorkflow, contains('ik 062 使用与构建.md'));
     final releaseWorkflow = File('scripts/build_video_apk.ps1')
         .readAsStringSync();
     expect(
@@ -181,8 +219,8 @@ void main() {
     final resource = File('windows/runner/Yueyin.rc').readAsStringSync();
     expect(resource, contains('VERSION_AS_NUMBER IK_VERSION_NUMBER'));
     final version = File('windows/runner/ik_version.h').readAsStringSync();
-    expect(version, contains('IK_VERSION_NUMBER 0,6,1,12'));
-    expect(version, contains('IK_VERSION_STRING "0.6.1"'));
+    expect(version, contains('IK_VERSION_NUMBER 0,6,2,13'));
+    expect(version, contains('IK_VERSION_STRING "0.6.2"'));
     // path_provider_windows 从 CompanyName/ProductName 推导账号和数据库目录。
     expect(resource, contains('"CompanyName", "sun-dove"'));
     expect(resource, contains('"ProductName", "YueyinMusic"'));
@@ -363,7 +401,7 @@ void main() {
       File('pubspec.yaml').readAsStringSync(),
       contains('assets/branding/dj-music/source/windows/yangyin-256.png'),
     );
-    expect(File('docs/交付文档/ik 061 使用与构建.md').existsSync(), isTrue);
+    expect(File('docs/交付文档/ik 062 使用与构建.md').existsSync(), isTrue);
     expect(
       File('lib/video_app/ui/video_shell.dart').readAsStringSync(),
       contains('assets/branding/dj-music/source/windows/yangyin-256.png'),

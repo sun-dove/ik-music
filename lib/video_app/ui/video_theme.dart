@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 /// 取自用户录屏的基础配色；播放器的封面配色由播放页单独处理。
 class VideoTheme {
-  static const primary = Color(0xFF4C6CF4);
+  static const primary = Color(0xFF16C2B0);
   static const background = Color(0xFFEFECF0);
   static const card = Color(0xFFFCF7F9);
   static const playing = Color(0xFFDEDBEA);
@@ -40,6 +40,14 @@ class VideoTheme {
       ? primary
       : Theme.of(context).colorScheme.primary;
 
+  static Color textAccent(BuildContext context) {
+    final theme = Theme.of(context);
+    return theme.textButtonTheme.style?.foregroundColor?.resolve(
+          const <WidgetState>{},
+        ) ??
+        theme.colorScheme.primary;
+  }
+
   static Color secondaryText(BuildContext context) =>
       Theme.of(context).colorScheme.onSurface.withValues(alpha: .58);
 
@@ -56,6 +64,7 @@ class VideoTheme {
           brightness: brightness,
         ).copyWith(
           primary: primary,
+          onPrimary: const Color(0xff0b2a6b),
           surface: dark ? const Color(0xFF25242C) : card,
           onSurface: dark ? const Color(0xFFF3F0F5) : const Color(0xFF202024),
         );
@@ -82,6 +91,16 @@ class VideoTheme {
         thickness: .6,
       ),
       progressIndicatorTheme: const ProgressIndicatorThemeData(color: primary),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: dark ? primary : const Color(0xff00695f),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: dark ? primary : const Color(0xff00695f),
+        ),
+      ),
       textSelectionTheme: TextSelectionThemeData(
         cursorColor: primary,
         selectionColor: primary.withValues(alpha: .2),

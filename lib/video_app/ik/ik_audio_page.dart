@@ -61,13 +61,7 @@ class IkAudioPage extends ConsumerWidget {
                 notifier.setFadeDuration(Duration(milliseconds: value.round())),
           ),
           ListTile(
-            title: Text(switch (application.status) {
-              IkAudioStatus.idle ||
-              IkAudioStatus.applying => IkRuntimeStrings.audioApplying,
-              IkAudioStatus.applied => IkRuntimeStrings.audioApplied,
-              IkAudioStatus.unsupported => IkRuntimeStrings.audioUnsupported,
-              IkAudioStatus.failed => IkRuntimeStrings.audioApplyFailed,
-            }),
+            title: Text(application.message),
             trailing: application.status == IkAudioStatus.failed
                 ? TextButton(
                     onPressed: ref.read(ikAudioRuntimeProvider.notifier).retry,

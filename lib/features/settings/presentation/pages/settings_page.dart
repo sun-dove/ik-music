@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:mconnect/core/theme/app_colors.dart';
+import 'package:mconnect/core/widgets/music_color_picker.dart';
 // Only for `_RenderIntrinsicOpaqueBox`, the pass-through box that lets the
 // dialog's preview answer the intrinsic query `AlertDialog` makes.
 import 'package:flutter/rendering.dart' show RenderProxyBox;
@@ -14,6 +15,7 @@ import 'package:go_router/go_router.dart';
 import 'package:mconnect/core/constants/app_constants.dart';
 import 'package:mconnect/core/diagnostics/diagnostics_export.dart';
 import 'package:mconnect/core/diagnostics/diagnostics_service.dart';
+import 'package:mconnect/core/platform/platform_utils.dart';
 import 'package:mconnect/core/theme/app_background.dart';
 import 'package:mconnect/core/source_matching/source_match_settings.dart';
 import 'package:mconnect/core/theme/app_background_provider.dart';
@@ -542,6 +544,14 @@ class SettingsFloatingLyricsPage extends ConsumerWidget {
                   }
                   await floatingLyricsNotifier.setEnabled(value);
                 },
+          ),
+          SwitchListTile(
+            key: const Key('floating-lyrics-single-line'),
+            secondary: const Icon(Icons.short_text_rounded),
+            title: const Text('单行歌词'),
+            subtitle: Text(floatingLyrics.singleLine ? '显示当前歌词' : '显示两行歌词'),
+            value: floatingLyrics.singleLine,
+            onChanged: floatingLyricsNotifier.setSingleLine,
           ),
           SwitchListTile(
             secondary: const Icon(Icons.lock_outline),
@@ -1134,15 +1144,6 @@ class _RenderIntrinsicOpaqueBox extends RenderProxyBox {
 }
 
 class _ColorPresetTile extends StatelessWidget {
-  static const _fullPickerQuickColors = [
-    Color(0xFFFFFFFF),
-    Color(0xFFFFF4F8),
-    Color(0xFFFFD44A),
-    Color(0xFF31C27C),
-    Color(0xFF2F80ED),
-    Color(0xFF111827),
-  ];
-
   final String title;
   final String subtitle;
   final IconData icon;
@@ -1163,263 +1164,41 @@ class _ColorPresetTile extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final usesFullPicker = presets.isEmpty;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ListTile(
-            leading: Icon(icon),
-            title: Text(title),
-            subtitle: Text(subtitle),
-            onTap: usesFullPicker ? () => _showFullColorPicker(context) : null,
-            trailing: Container(
-              width: 28,
-              height: 28,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: selectedColor,
-                border: Border.all(color: cs.outlineVariant),
-              ),
-            ),
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 6),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ListTile(
+          leading: Icon(icon),
+          title: Text(title),
+          subtitle: Text(subtitle),
+          onTap: () => _showFullColorPicker(context),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: MusicColorPalette(
+            label: title,
+            value: selectedColor,
+            fallbackColor: fallbackColor,
+            presets: presets,
+            touchTargets: true,
+            compactTouchTargets: PlatformUtils.isAndroid,
+            onChanged: onSelected,
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(72, 0, 16, 4),
-            child: Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: [
-                for (final color
-                    in usesFullPicker ? _fullPickerQuickColors : presets)
-                  _ColorSwatchButton(
-                    color: color,
-                    selected: color.toARGB32() == selectedColor.toARGB32(),
-                    onTap: () => onSelected(color),
-                  ),
-                if (usesFullPicker)
-                  ActionChip(
-                    avatar: const Icon(Icons.color_lens_outlined, size: 18),
-                    label: Text(context.l10n.customColor),
-                    onPressed: () => _showFullColorPicker(context),
-                  ),
-                ActionChip(
-                  avatar: const Icon(Icons.restart_alt, size: 18),
-                  label: Text(context.l10n.defaultLabel),
-                  onPressed: () => onSelected(fallbackColor),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+        ),
+      ],
+    ),
+  );
 
   Future<void> _showFullColorPicker(BuildContext context) async {
-    final picked = await showDialog<Color>(
-      context: context,
-      builder: (context) => _FullColorPickerDialog(
-        initialColor: selectedColor,
-        fallbackColor: fallbackColor,
-      ),
+    final picked = await showMusicColorPicker(
+      context,
+      label: title,
+      initialColor: selectedColor,
+      fallbackColor: fallbackColor,
     );
-    if (picked != null) {
-      onSelected(picked);
-    }
-  }
-}
-
-class _FullColorPickerDialog extends StatefulWidget {
-  final Color initialColor;
-  final Color fallbackColor;
-
-  const _FullColorPickerDialog({
-    required this.initialColor,
-    required this.fallbackColor,
-  });
-
-  @override
-  State<_FullColorPickerDialog> createState() => _FullColorPickerDialogState();
-}
-
-class _FullColorPickerDialogState extends State<_FullColorPickerDialog> {
-  late HSVColor _color = HSVColor.fromColor(widget.initialColor);
-
-  @override
-  Widget build(BuildContext context) {
-    final picked = _color.toColor();
-    return AlertDialog(
-      key: const Key('floating-color-picker-dialog'),
-      title: const Text('Custom color'),
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: double.infinity,
-              height: 52,
-              decoration: BoxDecoration(
-                color: picked,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: Theme.of(context).colorScheme.outlineVariant,
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            _PickerSlider(
-              key: const Key('floating-color-picker-hue'),
-              label: 'Hue',
-              value: _color.hue,
-              min: 0,
-              max: 360,
-              onChanged: (value) {
-                setState(() {
-                  _color = _color.withHue(value);
-                });
-              },
-            ),
-            _PickerSlider(
-              key: const Key('floating-color-picker-saturation'),
-              label: 'Saturation',
-              value: _color.saturation,
-              min: 0,
-              max: 1,
-              onChanged: (value) {
-                setState(() {
-                  _color = _color.withSaturation(value);
-                });
-              },
-            ),
-            _PickerSlider(
-              key: const Key('floating-color-picker-value'),
-              label: 'Brightness',
-              value: _color.value,
-              min: 0,
-              max: 1,
-              onChanged: (value) {
-                setState(() {
-                  _color = _color.withValue(value);
-                });
-              },
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () {
-            setState(() {
-              _color = HSVColor.fromColor(widget.fallbackColor);
-            });
-          },
-          child: const Text('Default'),
-        ),
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(context, picked),
-          child: const Text('OK'),
-        ),
-      ],
-    );
-  }
-}
-
-class _PickerSlider extends StatelessWidget {
-  final String label;
-  final double value;
-  final double min;
-  final double max;
-  final ValueChanged<double> onChanged;
-
-  const _PickerSlider({
-    super.key,
-    required this.label,
-    required this.value,
-    required this.min,
-    required this.max,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        // `minWidth` instead of a hard 88 dp: the row used to clip the label as
-        // soon as the user scaled text up (`textScaleFactor: 2` made 「描边强度」
-        // wider than its box). The minimum keeps the scale-1.0 layout identical
-        // while letting the label grow.
-        ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 88),
-          child: Text(label),
-        ),
-        Expanded(
-          child: Slider(
-            value: value.clamp(min, max),
-            min: min,
-            max: max,
-            onChanged: onChanged,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _ColorSwatchButton extends StatelessWidget {
-  final Color color;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _ColorSwatchButton({
-    required this.color,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    // A bare colour disc announces nothing to a screen reader; `selected` also
-    // stops the check mark from being the only "this one is chosen" signal.
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: context.l10n.customColor,
-      child: InkResponse(
-        onTap: onTap,
-        radius: 24,
-        child: Container(
-          width: 34,
-          height: 34,
-          decoration: BoxDecoration(
-            color: color,
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: selected ? cs.primary : cs.outlineVariant,
-              width: selected ? 3 : 1,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: AppColors.swatchShadow,
-                blurRadius: 6,
-                offset: const Offset(0, 2),
-              ),
-            ],
-          ),
-          child: selected
-              ? const Icon(Icons.check, color: AppColors.swatchCheck)
-              : null,
-        ),
-      ),
-    );
+    if (picked != null && context.mounted) onSelected(picked);
   }
 }
 
@@ -1458,7 +1237,7 @@ class _SliderTile extends StatelessWidget {
         onChanged: onChanged,
       ),
       trailing: ConstrainedBox(
-        // Same reasoning as `_PickerSlider`: a hard 52 dp wrapped the value
+        // A hard 52 dp wrapped the value
         // ("180 天", "500 ms") once the text was scaled up.
         constraints: const BoxConstraints(minWidth: 52),
         child: Text(subtitle, textAlign: TextAlign.end),

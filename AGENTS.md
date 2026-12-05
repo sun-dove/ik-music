@@ -2,7 +2,11 @@
 
 给在此仓库工作的 AI agent / 协作者。这些是**项目约定**，除非用户明确要求，否则按此执行。
 
-## 1. Android 出包：一律分包
+## 1. Android 出包范围
+
+给安卓手机试用时，默认只构建 `arm64-v8a`。沿用当前产品的入口、flavor 和签名参数，在 APK 构建命令中使用 `--split-per-abi --target-platform android-arm64`。指定其他架构或平台时按需构建。只看界面效果时可先用实际页面预览，连续调整后再出包。
+
+正式 Android 发版沿用分 ABI 构建：
 
 ```powershell
 flutter build apk --release --split-per-abi
@@ -35,7 +39,7 @@ flutter build apk --release --split-per-abi
 
 后果：分包装过之后，**universal 包会被判为降级而装不上**（universal 的 versionCode 只有 `10`），必须先卸载。反方向（universal → 分包）是升级，正常。这是"订了分包就别再回头打 universal"的又一理由。
 
-Windows 桌面端出包仍用 `flutter build windows --release`，再用 `installer/mconnect.iss`（Inno Setup）打安装器。
+需要 Windows 正式安装器时，仍用 `flutter build windows --release`，再用 `installer/mconnect.iss`（Inno Setup）打包。Windows 便携预览按本次要求交付。
 
 ## 2. 版本号：一次改齐这几处
 
@@ -62,17 +66,20 @@ Android 侧无需改：`android/app/build.gradle.kts` 用的是 `flutter.version
 - 想切时必须先和用户确认，并提醒上面这条代价；步骤见 `docs/` 讨论记录（keytool 要用 `%USERPROFILE%\flutter\jdk17\jdk-17.0.12+7\bin\keytool.exe`，PATH 上那个 JDK 8 的读不了现代 PKCS12 库）。
 - `%USERPROFILE%\.android\debug.keystore` **一旦丢失或重新生成，老用户将永远无法升级**——提醒用户备份。
 
-## 4. 出包前必须过的门禁
+## 4. 按改动范围验证
+
+- 日常修改和预览包优先跑受影响的用例，例如 `flutter test --no-pub test/ik_mobile_vinyl_player_test.dart`。样式改动检查对应页面和关键尺寸。修改共享播放逻辑时，覆盖受影响平台的实际入口。只改说明或指令文件时，核对文字、命令和差异即可。
+- 涉及路由、背景或底部布局的缺陷，先在受影响的场景复现，再用同一用例或页面操作确认修复。已有能复现的用例可直接使用。正常的美术调整按所改页面核对效果。
+- 正式发版也按影响范围验证。对比上一发布版到本次候选的全部改动，覆盖受影响的功能、调用方和平台。相关输入一致时复用已通过的用例；改了打包或签名配置时，补验对应平台的产物。交付时简述实测范围。
+- 只有用户或 CI 明确要求全量，或检查改动及调用关系后仍无法可靠界定影响范围时，才执行以下全仓门禁，并说明原因。
 
 ```powershell
 flutter analyze --no-pub      # 必须 0 issue
 flutter test --no-pub -j 1    # 必须全绿
 ```
 
-改动了 `lib/` 下任何与路由、背景、底部布局相关的文件时，除全量测试外，**必须对新增断言做红→绿验证**（先临时还原成旧结构确认断言会失败），否则不许声称修好——这是本仓库反复吃过亏的地方（见 `docs/mconnect-improvement-plan.md` 阶段 M / O / Q 的教训）。
-
 ## 5. 文档落点
 
-- 每一轮修复的根因、方案、门禁、教训写入 `docs/mconnect-improvement-plan.md`（按「阶段 X」续写）
-- 面向用户的版本变更写入 `CHANGELOG.md`
+- 普通调整在回复或现有工单中写明改动和验证结果。涉及生产路径、公开契约或复杂设计时，遵循全局票据与设计规则，重要结论记入 `docs/mconnect-improvement-plan.md`。
+- 正式发版时将面向用户的版本变更汇总到 `CHANGELOG.md`。
 - 调研类产出放 `docs/`

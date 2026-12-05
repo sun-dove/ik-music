@@ -25,6 +25,7 @@ import '../../../library/presentation/providers/likes_provider.dart';
 import '../../../download/presentation/providers/download_provider.dart';
 import '../../../offline_cache/presentation/providers/offline_cache_provider.dart';
 import '../../data/media_kit_windows_audio_controller.dart';
+import '../../data/impulse_audio_capability.dart';
 import '../../data/next_track_prefetcher.dart';
 import '../../data/player_audio_controller.dart';
 import '../../data/spatial_audio_capability.dart';
@@ -510,17 +511,7 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
        _isOfflineModeEnabled = isOfflineModeEnabled ?? (() => false),
        _isFloatingLyricsEnabled = isFloatingLyricsEnabled ?? (() => false),
        super(const PlayerState()) {
-    _notificationController.attach(
-      playback_notification.PlaybackNotificationActions(
-        play: _playFromNotification,
-        pause: pause,
-        skipToNext: skipToNext,
-        skipToPrevious: skipToPrevious,
-        seek: seek,
-        toggleLikeCurrentSong: _toggleLikeCurrentSongFromNotification,
-        toggleFloatingLyrics: _toggleFloatingLyricsFromNotification,
-      ),
-    );
+    _attachNotificationActions();
     if (audioController != null) {
       _setupListeners(audioController);
     }
@@ -528,6 +519,23 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
     _syncNotificationState();
     _startPlaybackHealthMonitor();
     _startStuckWatchdog();
+  }
+
+  void enableQueueTransportForNotifications() =>
+      _attachNotificationActions(queueTransport: true);
+
+  void _attachNotificationActions({bool queueTransport = false}) {
+    _notificationController.attach(
+      playback_notification.PlaybackNotificationActions(
+        play: _playFromNotification,
+        pause: pause,
+        skipToNext: queueTransport ? nextQueueEntry : skipToNext,
+        skipToPrevious: queueTransport ? previousQueueEntry : skipToPrevious,
+        seek: seek,
+        toggleLikeCurrentSong: _toggleLikeCurrentSongFromNotification,
+        toggleFloatingLyrics: _toggleFloatingLyricsFromNotification,
+      ),
+    );
   }
 
   PlayerAudioController _ensureAudioController() {
@@ -1873,6 +1881,16 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
       }, label: 'skipToNext.repeatOne');
     }
 
+    await _advanceQueue(wrap: state.repeatMode == RepeatMode.all);
+  }
+
+  /// 手动切歌可以越过单曲循环；自然播完仍按原循环模式处理。
+  Future<void> nextQueueEntry() async {
+    if (state.playlist.isEmpty) return;
+    await _advanceQueue(wrap: state.repeatMode != RepeatMode.off);
+  }
+
+  Future<void> _advanceQueue({required bool wrap}) async {
     int nextIndex;
     if (state.isShuffle) {
       if (state.playlist.length == 1) {
@@ -1884,7 +1902,7 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
     } else {
       nextIndex = state.currentIndex + 1;
       if (nextIndex >= state.playlist.length) {
-        if (state.repeatMode == RepeatMode.all) {
+        if (wrap) {
           nextIndex = 0;
         } else {
           return;
@@ -1903,6 +1921,17 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
       }, label: 'skipToPrevious.seekStart');
     }
 
+    await _previousQueueEntry(wrap: state.repeatMode == RepeatMode.all);
+  }
+
+  Future<void> previousQueueEntry() async {
+    if (state.playlist.isEmpty) return;
+    final wrap = state.repeatMode != RepeatMode.off;
+    if (!state.isShuffle && state.currentIndex <= 0 && !wrap) return;
+    await _previousQueueEntry(wrap: wrap);
+  }
+
+  Future<void> _previousQueueEntry({required bool wrap}) async {
     int prevIndex;
     if (state.isShuffle) {
       if (state.playlist.length == 1) {
@@ -1920,7 +1949,7 @@ class PlayerNotifier extends StateNotifier<PlayerState> {
     } else {
       prevIndex = state.currentIndex - 1;
       if (prevIndex < 0) {
-        if (state.repeatMode == RepeatMode.all) {
+        if (wrap) {
           prevIndex = state.playlist.length - 1;
         } else {
           prevIndex = 0;

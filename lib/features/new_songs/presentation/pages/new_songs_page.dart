@@ -134,6 +134,21 @@ class _NewSongsPageState extends ConsumerState<NewSongsPage> {
     final currentSong = ref.watch(
       playerProvider.select((state) => state.currentSong),
     );
+    final filterToolbar = IkSongTableScope.trackFilteringEnabled(context);
+    final playbackActions = Wrap(
+      spacing: 12,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        FilledButton.icon(
+          onPressed: () =>
+              ref.read(playerProvider.notifier).playPlaylist(songs),
+          icon: const Icon(Icons.play_arrow),
+          label: const Text(IkDiscoveryRevisionStrings.playAll),
+        ),
+        Text(IkDiscoveryRevisionStrings.songsCount(songs.length)),
+      ],
+    );
     return Scaffold(
       appBar: AppBar(
         title: const Text(IkDiscoveryRevisionStrings.newSongs),
@@ -225,62 +240,36 @@ class _NewSongsPageState extends ConsumerState<NewSongsPage> {
                         ),
                       )
                     else ...[
-                      SliverToBoxAdapter(
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-                          child: Wrap(
-                            spacing: 12,
-                            runSpacing: 8,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              FilledButton.icon(
-                                onPressed: () => ref
-                                    .read(playerProvider.notifier)
-                                    .playPlaylist(songs),
-                                icon: const Icon(Icons.play_arrow),
-                                label: const Text(
-                                  IkDiscoveryRevisionStrings.playAll,
-                                ),
-                              ),
-                              Text(
-                                IkDiscoveryRevisionStrings.songsCount(
-                                  songs.length,
-                                ),
-                              ),
-                            ],
+                      if (!filterToolbar)
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+                            child: playbackActions,
                           ),
                         ),
-                      ),
-                      const SliverToBoxAdapter(
-                        child: Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 16),
-                          child: IkSongTableHeader(),
-                        ),
-                      ),
-                      SliverList.builder(
-                        itemCount: songs.length,
-                        itemBuilder: (context, index) {
+                      IkTrackTableSliver(
+                        key: ValueKey((platform, state.region)),
+                        filterLeading: filterToolbar ? playbackActions : null,
+                        songs: songs,
+                        rowBuilder: (context, index) {
                           final song = songs[index];
-                          return Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            child: IkSongTableRow(
-                              song: song,
-                              index: index,
-                              playing:
-                                  currentSong?.id == song.id &&
-                                  currentSong?.platform == song.platform,
-                              onPlay: () => ref
-                                  .read(playerProvider.notifier)
-                                  .playPlaylist(songs, startIndex: index),
-                              onMore: () =>
-                                  showSongActionsMenu(context, ref, song: song),
-                              onMoreWithContext: (buttonContext) =>
-                                  showSongActionsMenu(
-                                    buttonContext,
-                                    ref,
-                                    song: song,
-                                  ),
-                            ),
+                          return IkSongTableRow(
+                            song: song,
+                            index: index,
+                            playing:
+                                currentSong?.id == song.id &&
+                                currentSong?.platform == song.platform,
+                            onPlay: () => ref
+                                .read(playerProvider.notifier)
+                                .playPlaylist(songs, startIndex: index),
+                            onMore: () =>
+                                showSongActionsMenu(context, ref, song: song),
+                            onMoreWithContext: (buttonContext) =>
+                                showSongActionsMenu(
+                                  buttonContext,
+                                  ref,
+                                  song: song,
+                                ),
                           );
                         },
                       ),

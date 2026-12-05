@@ -2,6 +2,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
 import '../../../../video_app/ui/video_theme.dart';
+import '../../../../video_app/ik/ik_song_table.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -79,64 +80,78 @@ class _ArtistPageState extends ConsumerState<ArtistPage> {
               icon: Icons.person_off_outlined,
             );
           }
-          return RefreshIndicator(
-            onRefresh: () async => ref.invalidate(artistPageProvider(_key)),
-            child: AppScrollbar(
-              builder: (controller) => ListView(
-                controller: controller,
-                padding: const EdgeInsets.only(bottom: 24),
-                children: [
-                  _ArtistHeader(
-                    artist: data.artist,
-                    fallbackName: widget.artistName ?? '歌手',
-                    platform: widget.platform,
-                    accent: accent,
-                    error: data.artistError,
-                    onPlayAll: data.topSongs.isEmpty
-                        ? null
-                        : () => ref
-                              .read(playerProvider.notifier)
-                              .playPlaylist(data.topSongs),
-                  ),
-                  const _SectionTitle(title: '专辑'),
-                  if (data.albums.isNotEmpty)
-                    SizedBox(
-                      height: 172,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        itemCount: data.albums.length,
-                        separatorBuilder: (_, _) => const SizedBox(width: 12),
-                        itemBuilder: (context, index) => _AlbumCard(
-                          album: data.albums[index],
-                          platform: widget.platform,
-                          accent: accent,
+          return IkFilterableTrackList(
+            key: ValueKey(_key),
+            songs: data.topSongs,
+            builder: (matches) => RefreshIndicator(
+              onRefresh: () async => ref.invalidate(artistPageProvider(_key)),
+              child: AppScrollbar(
+                builder: (controller) => ListView(
+                  controller: controller,
+                  padding: const EdgeInsets.only(bottom: 24),
+                  children: [
+                    _ArtistHeader(
+                      artist: data.artist,
+                      fallbackName: widget.artistName ?? '歌手',
+                      platform: widget.platform,
+                      accent: accent,
+                      error: data.artistError,
+                      onPlayAll: data.topSongs.isEmpty
+                          ? null
+                          : () => ref
+                                .read(playerProvider.notifier)
+                                .playPlaylist(data.topSongs),
+                    ),
+                    const _SectionTitle(title: '专辑'),
+                    if (data.albums.isNotEmpty)
+                      SizedBox(
+                        height: 172,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          itemCount: data.albums.length,
+                          separatorBuilder: (_, _) => const SizedBox(width: 12),
+                          itemBuilder: (context, index) => _AlbumCard(
+                            album: data.albums[index],
+                            platform: widget.platform,
+                            accent: accent,
+                          ),
                         ),
-                      ),
-                    )
-                  else if (data.albumsError != null)
-                    _InlineError(message: data.albumsError!)
-                  else
-                    const _InlineHint(text: '暂无专辑信息'),
-                  const _SectionTitle(title: '热门歌曲'),
-                  if (data.topSongsError != null)
-                    _InlineError(message: data.topSongsError!)
-                  else if (data.topSongs.isEmpty)
-                    const _InlineHint(text: '暂无热门歌曲')
-                  else
-                    for (var i = 0; i < data.topSongs.length; i++)
-                      if (ContextualActionTheme.isEnabled(context))
-                        Builder(
-                          builder: (rowContext) => _buildSongTile(
+                      )
+                    else if (data.albumsError != null)
+                      _InlineError(message: data.albumsError!)
+                    else
+                      const _InlineHint(text: '暂无专辑信息'),
+                    const _SectionTitle(title: '热门歌曲'),
+                    if (data.topSongsError != null)
+                      _InlineError(message: data.topSongsError!)
+                    else if (data.topSongs.isEmpty)
+                      const _InlineHint(text: '暂无热门歌曲')
+                    else
+                      for (
+                        var i = 0;
+                        i < (matches?.length ?? data.topSongs.length);
+                        i++
+                      )
+                        if (ContextualActionTheme.isEnabled(context))
+                          Builder(
+                            builder: (rowContext) => _buildSongTile(
+                              context,
+                              data.topSongs,
+                              matches?[i] ?? i,
+                              showHeader: i == 0,
+                              menuContext: rowContext,
+                            ),
+                          )
+                        else
+                          _buildSongTile(
                             context,
                             data.topSongs,
-                            i,
-                            menuContext: rowContext,
+                            matches?[i] ?? i,
+                            showHeader: i == 0,
                           ),
-                        )
-                      else
-                        _buildSongTile(context, data.topSongs, i),
-                ],
+                  ],
+                ),
               ),
             ),
           );
@@ -149,40 +164,71 @@ class _ArtistPageState extends ConsumerState<ArtistPage> {
     BuildContext context,
     List<Song> songs,
     int index, {
+    required bool showHeader,
     BuildContext? menuContext,
-  }) => ListTile(
-    onTap: () => ref
-        .read(playerProvider.notifier)
-        .playPlaylist(songs, startIndex: index),
-    onLongPress: () =>
-        showSongActionsMenu(menuContext ?? context, ref, song: songs[index]),
-    leading: SizedBox(
-      width: 28,
-      child: Text(
-        '${index + 1}',
-        textAlign: TextAlign.center,
-        style: TextStyle(
-          fontSize: 13,
-          color: Theme.of(context).colorScheme.outline,
-        ),
-      ),
-    ),
-    title: Text(
-      songs[index].name,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-    ),
-    subtitle: Text(
-      songs[index].album?.name ?? '',
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        fontSize: 12,
-        color: Theme.of(context).colorScheme.outline,
-      ),
-    ),
-    trailing: DownloadButton(song: songs[index], size: 22),
-  );
+  }) => IkSongTableScope.isEnabled(context)
+      ? Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Column(
+            children: [
+              if (showHeader) const IkSongTableHeader(),
+              IkSongTableRow(
+                song: songs[index],
+                index: index,
+                primaryAction: SizedBox(
+                  width: 40,
+                  child: Center(
+                    child: DownloadButton(song: songs[index], size: 22),
+                  ),
+                ),
+                onPlay: () => ref
+                    .read(playerProvider.notifier)
+                    .playPlaylist(songs, startIndex: index),
+                onMore: () => showSongActionsMenu(
+                  menuContext ?? context,
+                  ref,
+                  song: songs[index],
+                ),
+              ),
+            ],
+          ),
+        )
+      : ListTile(
+          onTap: () => ref
+              .read(playerProvider.notifier)
+              .playPlaylist(songs, startIndex: index),
+          onLongPress: () => showSongActionsMenu(
+            menuContext ?? context,
+            ref,
+            song: songs[index],
+          ),
+          leading: SizedBox(
+            width: 28,
+            child: Text(
+              '${index + 1}',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 13,
+                color: Theme.of(context).colorScheme.outline,
+              ),
+            ),
+          ),
+          title: Text(
+            songs[index].name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          subtitle: Text(
+            songs[index].album?.name ?? '',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12,
+              color: Theme.of(context).colorScheme.outline,
+            ),
+          ),
+          trailing: DownloadButton(song: songs[index], size: 22),
+        );
 }
 
 class _ArtistHeader extends StatelessWidget {

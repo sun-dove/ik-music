@@ -11,7 +11,12 @@ import 'package:go_router/go_router.dart';
 
 import '../l10n/app_localizations.dart';
 import '../l10n/ik_strings.dart';
+import '../l10n/ik_mobile_strings.dart';
+import '../l10n/ik_workspace_strings.dart';
+import '../l10n/ik_local_lx_strings.dart';
 import '../l10n/ik_alignment_strings.dart';
+import '../core/platform/platform_utils.dart';
+import '../core/share/song_actions.dart';
 import '../core/widgets/song_actions_sheet.dart';
 import '../features/discovery/presentation/providers/recommendations_provider.dart';
 import '../features/library/presentation/providers/likes_provider.dart';
@@ -20,21 +25,46 @@ import 'ik/ik_catalog_pages.dart';
 import 'ik/ik_home_page.dart';
 import 'ik/ik_shell.dart';
 import 'ik/ik_router.dart';
+import 'ik/ik_workspace_navigation.dart';
 import 'ik/ik_runtime.dart';
 import 'ik/ik_theme.dart';
+import 'ik/ik_windows_preview.dart';
+import 'ik/ik_single_font_preview.dart';
 import 'ik/ik_workspace.dart';
 import 'ik/ik_settings_workspace.dart';
 import 'ik/ik_playback_bar.dart';
+import 'ik/ik_playback_shortcuts.dart';
 import 'ik/ik_recent_page.dart';
 import 'ik/ik_library_workspace.dart';
 import 'ik/ik_search_workspace.dart';
+import 'ik/ik_song_table.dart';
+import 'ik/ik_song_comments.dart';
+import 'ik/mobile/ik_mobile_scope.dart';
+import 'ik/mobile/ik_mobile_lyric_fonts.dart';
+import 'ik/mobile/ik_mobile_preview.dart';
+import 'ik/ik_lyric_browse_list.dart';
+import 'ik/mobile/ik_mobile_shell.dart';
+import 'ik/mobile/ik_mobile_song_menu.dart';
+import 'ik/mobile/ik_mobile_playback.dart';
+import 'ik/ik_discovery_catalog_page.dart';
 import 'ik/ik_download_submission.dart';
 import 'ik/ik_download_folder.dart';
 import 'ik/ik_downloads_workspace.dart';
 import 'ik/ik_workspace_theme.dart';
 import 'ik/ik_lyrics_action.dart';
+import 'ik/ik_floating_lyrics.dart';
+import 'ik/ik_player_lyrics_style.dart';
+import 'ik/ik_estimated_word_preview.dart';
+import 'ik/ik_lyrics_render_mode.dart';
+import 'ik/ik_lyrics_frame.dart';
+import 'ik/ik_lyrics_style_panel.dart';
+import 'ik/ik_playback_clock.dart';
 import '../features/floating_lyrics/presentation/providers/floating_lyrics_provider.dart';
 import 'built_in/catalog_panel.dart';
+import 'built_in/source_updater.dart';
+import 'built_in/managed_settings.dart';
+import 'built_in/source_update_panel.dart';
+import 'built_in/local_lx_source_bridge.dart';
 
 import '../features/auth/presentation/pages/login_page.dart';
 import '../features/auth/presentation/providers/auth_provider.dart';
@@ -45,6 +75,7 @@ import '../features/download/presentation/providers/download_provider.dart';
 import '../features/local_music/presentation/providers/local_music_provider.dart';
 import '../features/offline_cache/presentation/providers/offline_cache_provider.dart';
 import '../features/player/presentation/providers/lyrics_provider.dart';
+import '../features/player/presentation/providers/lyrics_offset_provider.dart';
 import '../features/player/presentation/providers/player_provider.dart';
 import '../models/audio_quality.dart';
 import '../models/platform_type.dart';
@@ -86,9 +117,37 @@ IkPlaybackBar _workspacePlaybackBar({
   required bool alignToDesign,
   required VoidCallback? onOpen,
   required VoidCallback onAudio,
-}) => alignToDesign
-    ? IkPlaybackBar.aligned(onOpen: onOpen, onAudio: onAudio)
-    : IkPlaybackBar(onOpen: onOpen, onAudio: onAudio);
+  ValueChanged<Song>? onComments,
+  bool contextualErrors = false,
+  bool inlineLyrics = false,
+  bool balancedLayout = false,
+  bool noticeVisible = true,
+}) {
+  if (!alignToDesign) {
+    return IkPlaybackBar(
+      onOpen: onOpen,
+      onAudio: onAudio,
+      onComments: onComments,
+    );
+  }
+  if (balancedLayout) {
+    return IkPlaybackBar.seekPreview(
+      onOpen: onOpen,
+      onAudio: onAudio,
+      onComments: onComments,
+      contextualErrors: contextualErrors,
+      inlineLyrics: inlineLyrics,
+      noticeVisible: noticeVisible,
+    );
+  }
+  return IkPlaybackBar.aligned(
+    onOpen: onOpen,
+    onAudio: onAudio,
+    onComments: onComments,
+    contextualErrors: contextualErrors,
+    inlineLyrics: inlineLyrics,
+  );
+}
 
 class VideoMusicApp extends StatefulWidget {
   const VideoMusicApp({
@@ -108,7 +167,32 @@ class VideoMusicApp extends StatefulWidget {
     this.alignToDesign = false,
     this.mobileKeyboardLayout = false,
     this.dismissSourceMenuOnBack = false,
-  });
+    this.pageInteractionRefinements = false,
+    this.workspacePageRefinements = false,
+    this.quickExperienceRefinements = false,
+  }) : mobileExperience = false;
+
+  const VideoMusicApp.mobile({
+    super.key,
+    required this.preferences,
+    this.customSourceCredentials,
+    this.customSourceDio,
+    this.onCustomSourceChanged,
+    this.sourceSettings,
+    this.sourceEngine,
+    this.catalog,
+    this.expandedPlatforms = true,
+    this.windowsAppearance,
+    this.unifiedPreferences,
+    this.redesign = true,
+    this.workspace = true,
+    this.alignToDesign = true,
+    this.mobileKeyboardLayout = true,
+    this.dismissSourceMenuOnBack = true,
+    this.pageInteractionRefinements = true,
+    this.workspacePageRefinements = true,
+    this.quickExperienceRefinements = true,
+  }) : mobileExperience = true;
   final VideoPreferences preferences;
   final CustomSourceCredentialStore? customSourceCredentials;
   final Dio? customSourceDio;
@@ -124,65 +208,145 @@ class VideoMusicApp extends StatefulWidget {
   final bool alignToDesign;
   final bool mobileKeyboardLayout;
   final bool dismissSourceMenuOnBack;
+  final bool pageInteractionRefinements;
+  final bool workspacePageRefinements;
+  final bool quickExperienceRefinements;
+  final bool mobileExperience;
   @override
   State<VideoMusicApp> createState() => _VideoMusicAppState();
 }
 
 class _VideoMusicAppState extends State<VideoMusicApp> {
   final _homeKey = GlobalKey<_VideoHomeState>();
-  late final _router = createIkRouter(
-    alignToDesign: widget.workspace && widget.alignToDesign,
-    home: (_) => _routeContent(_home()),
-    player: (_) => _routeContent(
-      _homeKey.currentState?._playerPage() ?? const IkRouteError(),
-    ),
-    downloads: widget.alignToDesign && widget.workspace
-        ? (_) =>
+  final _workspaceNavigator = GlobalKey<NavigatorState>();
+  StreamSubscription<dynamic>? _mobileFontSubscription;
+  bool get _newPages =>
+      widget.workspace &&
+      widget.alignToDesign &&
+      widget.workspacePageRefinements;
+
+  @override
+  void initState() {
+    super.initState();
+    _listenForMobileAppFont();
+    unawaited(_restoreMobileAppFont());
+  }
+
+  void _listenForMobileAppFont() {
+    if (!widget.mobileExperience || !PlatformUtils.isAndroid) return;
+    _mobileFontSubscription = widget.preferences.box
+        .watch(key: ikMobileAppFontPreference)
+        .listen((_) {
+          if (mounted) setState(() {});
+        });
+  }
+
+  Future<void> _restoreMobileAppFont() async {
+    if (!widget.mobileExperience || !PlatformUtils.isAndroid) return;
+    final family = ikSingleFontPreview
+        ? ikSingleFontFamily
+        : widget.preferences.box.get(
+            ikMobileAppFontPreference,
+            defaultValue: ikAndroidPagePreviewEnabled
+                ? IkMobileLyricFonts.pingFangFamily
+                : null,
+          );
+    if (family is! String || family.isEmpty) return;
+    final fonts = IkMobileLyricFonts(widget.preferences.box);
+    if (!fonts.manages(family)) return;
+    try {
+      await fonts.ensure(family);
+    } catch (_) {
+      return;
+    }
+    if (mounted) setState(() {});
+  }
+
+  late final _router = _newPages
+      ? (widget.quickExperienceRefinements
+            ? createIkRefinedWorkspaceRouter
+            : createIkWorkspaceRouter)(
+          navigatorKey: _workspaceNavigator,
+          workspace: (_, child, path) =>
+              _routeContent(_home(routeBody: child, routePath: path)),
+          player: (_) => _routeContent(
+            _homeKey.currentState?._playerPage() ?? const IkRouteError(),
+          ),
+          downloads: (_) =>
               _homeKey.currentState?._alignedDownloadsPage() ??
-              const IkRouteError()
-        : null,
-    settings: widget.workspace
-        ? (_, section) => Scaffold(
-            appBar: AppBar(leading: const BackButton()),
-            body:
-                _homeKey.currentState?._workspaceSettings(section) ??
-                const IkRouteError(),
-          )
-        : null,
-    detailShell: (context, page) => _routeContent(
-      Scaffold(
-        body: Column(
-          children: [
-            Expanded(child: page),
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: Consumer(
-                builder: (context, ref, _) {
-                  if (widget.workspace) {
-                    return _workspacePlaybackBar(
-                      alignToDesign: widget.alignToDesign,
-                      onOpen: () => context.push('/player'),
-                      onAudio: () => context.push('/settings/audio'),
-                    );
-                  }
-                  final player = ref.watch(playerProvider);
-                  return VideoMiniPlayer(
-                    song: player.currentSong,
-                    isPlaying: player.isPlaying,
-                    isLoading: player.isTransitioning,
-                    error: player.error,
-                    onOpen: () => context.push('/player'),
-                    onToggle: ref.read(playerProvider.notifier).togglePlay,
-                    onQueue: () => context.push('/queue'),
-                  );
-                },
+              const IkRouteError(),
+          settings: (_, section) => widget.mobileExperience
+              ? _homeKey.currentState?._mobileSettingsPage(section) ??
+                    const IkRouteError()
+              : Scaffold(
+                  appBar: AppBar(leading: const BackButton()),
+                  body:
+                      _homeKey.currentState?._workspaceSettings(section) ??
+                      const IkRouteError(),
+                ),
+        )
+      : createIkRouter(
+          alignToDesign: widget.workspace && widget.alignToDesign,
+          home: (_) => _routeContent(_home()),
+          player: (_) => _routeContent(
+            _homeKey.currentState?._playerPage() ?? const IkRouteError(),
+          ),
+          downloads: widget.alignToDesign && widget.workspace
+              ? (_) =>
+                    _homeKey.currentState?._alignedDownloadsPage() ??
+                    const IkRouteError()
+              : null,
+          settings: widget.workspace
+              ? (_, section) => Scaffold(
+                  appBar: AppBar(leading: const BackButton()),
+                  body:
+                      _homeKey.currentState?._workspaceSettings(section) ??
+                      const IkRouteError(),
+                )
+              : null,
+          detailShell: (context, page) => _routeContent(
+            Scaffold(
+              body: Column(
+                children: [
+                  Expanded(child: page),
+                  Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: Consumer(
+                      builder: (context, ref, _) {
+                        if (widget.workspace) {
+                          return _workspacePlaybackBar(
+                            alignToDesign: widget.alignToDesign,
+                            contextualErrors: _newPages,
+                            inlineLyrics:
+                                widget.quickExperienceRefinements &&
+                                PlatformUtils.isWindows,
+                            balancedLayout:
+                                widget.quickExperienceRefinements &&
+                                PlatformUtils.isWindows,
+                            onOpen: () => context.push('/player'),
+                            onAudio: () => context.push('/settings/audio'),
+                          );
+                        }
+                        final player = ref.watch(playerProvider);
+                        return VideoMiniPlayer(
+                          song: player.currentSong,
+                          isPlaying: player.isPlaying,
+                          isLoading: player.isTransitioning,
+                          error: player.error,
+                          onOpen: () => context.push('/player'),
+                          onToggle: ref
+                              .read(playerProvider.notifier)
+                              .togglePlay,
+                          onQueue: () => context.push('/queue'),
+                        );
+                      },
+                    ),
+                  ),
+                ],
               ),
             ),
-          ],
-        ),
-      ),
-    ),
-  );
+          ),
+        );
 
   Widget _routeContent(Widget page) => widget.workspace && widget.alignToDesign
       ? Overlay.wrap(clipBehavior: Clip.none, child: page)
@@ -190,6 +354,7 @@ class _VideoMusicAppState extends State<VideoMusicApp> {
 
   @override
   void dispose() {
+    unawaited(_mobileFontSubscription?.cancel());
     if (widget.redesign) _router.dispose();
     super.dispose();
   }
@@ -220,15 +385,94 @@ class _VideoMusicAppState extends State<VideoMusicApp> {
           _ => ThemeMode.light,
         },
         routerConfig: _router,
-        builder: (context, child) => IkRuntime(
-          onNavigate: (path) => _router.push(path),
-          child: widget.windowsAppearance == null
-              ? child!
-              : WindowsBackground(
-                  appearance: widget.windowsAppearance!,
-                  child: child!,
-                ),
-        ),
+        builder: (context, child) {
+          final metadataLinks =
+              _newPages &&
+              widget.quickExperienceRefinements &&
+              PlatformUtils.isWindows &&
+              !widget.mobileExperience;
+          final runtime = IkSongTableScope(
+            desktopTrackInteraction:
+                ikWindowsPagePreviewEnabled && metadataLinks,
+            enabled:
+                widget.workspace &&
+                widget.alignToDesign &&
+                widget.quickExperienceRefinements &&
+                (PlatformUtils.isWindows || widget.mobileExperience),
+            onMenu: (menuContext, song, position) =>
+                _homeKey.currentState?._unifiedSongMore(
+                  song,
+                  menuContext: menuContext,
+                  position: position,
+                ) ??
+                Future<void>.value(),
+            onMenuWithExtras: (menuContext, song, position, extraActions) =>
+                _homeKey.currentState?._unifiedSongMore(
+                  song,
+                  menuContext: menuContext,
+                  position: position,
+                  extraActions: extraActions,
+                ) ??
+                Future<void>.value(),
+            onArtist: metadataLinks
+                ? (linkContext, song, artistId) => linkContext.push(
+                    Uri(
+                      pathSegments: [
+                        '',
+                        'artist',
+                        song.platform.name,
+                        artistId,
+                      ],
+                    ).toString(),
+                  )
+                : null,
+            onAlbum: metadataLinks
+                ? (linkContext, song, albumId) => linkContext.push(
+                    Uri(
+                      pathSegments: ['', 'album', song.platform.name, albumId],
+                      queryParameters: {'name': song.album?.name ?? ''},
+                    ).toString(),
+                  )
+                : null,
+            child: IkRuntime(
+              onNavigate: (path) => _router.push(path),
+              child: widget.mobileExperience
+                  ? Consumer(
+                      builder: (context, ref, content) =>
+                          IkMobileScope.configured(
+                            refinedPages: ikAndroidPagePreviewEnabled,
+                            compactDetails: ref.watch(
+                              ikCompactMobileDetailsProvider,
+                            ),
+                            onRecent: () => unawaited(
+                              _homeKey.currentState?._selectWorkspace(3) ??
+                                  Future<void>.value(),
+                            ),
+                            child: content!,
+                          ),
+                      child: child!,
+                    )
+                  : widget.windowsAppearance == null
+                  ? child!
+                  : WindowsBackground(
+                      appearance: widget.windowsAppearance!,
+                      child: child!,
+                    ),
+            ),
+          );
+          final shortcuts = IkPlaybackShortcuts(
+            enabled: PlatformUtils.isDesktop && !widget.mobileExperience,
+            child: runtime,
+          );
+          if (!widget.quickExperienceRefinements) return shortcuts;
+          return IkFloatingLyricsSettingsBridge(
+            onOpenSettings: () => unawaited(
+              _homeKey.currentState?._openDesktopLyricsSettings() ??
+                  Future<void>.value(),
+            ),
+            child: shortcuts,
+          );
+        },
       );
     }
     return MaterialApp(
@@ -253,19 +497,96 @@ class _VideoMusicAppState extends State<VideoMusicApp> {
     );
   }
 
-  ThemeData _workspaceTheme(ThemeData base) => widget.workspace
-      ? widget.alignToDesign
-            ? IkWorkspaceTheme.aligned(base)
-            : IkWorkspaceTheme.from(base)
-      : IkTheme.from(base);
+  ThemeData _workspaceTheme(ThemeData base) {
+    if (widget.mobileExperience && PlatformUtils.isAndroid) {
+      final family = ikSingleFontPreview
+          ? ikSingleFontFamily
+          : widget.preferences.box.get(
+              ikMobileAppFontPreference,
+              defaultValue: ikAndroidPagePreviewEnabled
+                  ? IkMobileLyricFonts.pingFangFamily
+                  : null,
+            );
+      if (family is String &&
+          family.isNotEmpty &&
+          IkMobileLyricFonts(widget.preferences.box).manages(family)) {
+        base = base.copyWith(
+          textTheme: base.textTheme.apply(fontFamily: family),
+          primaryTextTheme: base.primaryTextTheme.apply(fontFamily: family),
+          appBarTheme: base.appBarTheme.copyWith(
+            titleTextStyle: base.appBarTheme.titleTextStyle?.copyWith(
+              fontFamily: family,
+            ),
+          ),
+        );
+      }
+    }
+    return widget.mobileExperience
+        ? IkTheme.from(base).copyWith(
+            visualDensity: VisualDensity.standard,
+            materialTapTargetSize: MaterialTapTargetSize.padded,
+            iconButtonTheme: IconButtonThemeData(
+              style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
+            ),
+            dialogTheme: ikAndroidPagePreviewEnabled
+                ? DialogThemeData(
+                    backgroundColor: IkTheme.from(base).colorScheme.surface,
+                    surfaceTintColor: Colors.transparent,
+                    elevation: 3,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(24),
+                    ),
+                    insetPadding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 24,
+                    ),
+                    titleTextStyle: base.textTheme.titleLarge?.copyWith(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w600,
+                      color: IkTheme.from(base).colorScheme.onSurface,
+                    ),
+                    contentTextStyle: base.textTheme.bodyMedium?.copyWith(
+                      fontSize: 14,
+                      height: 1.5,
+                      color: IkTheme.from(base).colorScheme.onSurfaceVariant,
+                    ),
+                    actionsPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                  )
+                : null,
+            bottomSheetTheme: ikAndroidPagePreviewEnabled
+                ? BottomSheetThemeData(
+                    backgroundColor: IkTheme.from(base).colorScheme.surface,
+                    surfaceTintColor: Colors.transparent,
+                    elevation: 2,
+                    shape: const RoundedRectangleBorder(
+                      borderRadius: BorderRadius.vertical(
+                        top: Radius.circular(24),
+                      ),
+                    ),
+                  )
+                : null,
+          )
+        : widget.workspace
+        ? widget.alignToDesign
+              ? IkWorkspaceTheme.aligned(base)
+              : IkWorkspaceTheme.from(base)
+        : IkTheme.from(base);
+  }
 
-  Widget _home() => _VideoHome(
+  Widget _home({Widget? routeBody, String routePath = '/'}) => _VideoHome(
     key: _homeKey,
     redesign: widget.redesign,
     workspace: widget.workspace,
     alignToDesign: widget.alignToDesign,
     mobileKeyboardLayout: widget.mobileKeyboardLayout,
     dismissSourceMenuOnBack: widget.dismissSourceMenuOnBack,
+    pageInteractionRefinements: widget.pageInteractionRefinements,
+    workspacePageRefinements: _newPages,
+    quickExperienceRefinements: _newPages && widget.quickExperienceRefinements,
+    mobileExperience: widget.mobileExperience,
+    routeBody: routeBody,
+    routePath: routePath,
+    workspaceNavigator: _newPages ? _workspaceNavigator : null,
     preferences: widget.preferences,
     customSourceCredentials:
         widget.customSourceCredentials ??
@@ -301,6 +622,13 @@ class _VideoHome extends ConsumerStatefulWidget {
     this.alignToDesign = false,
     this.mobileKeyboardLayout = false,
     this.dismissSourceMenuOnBack = false,
+    this.pageInteractionRefinements = false,
+    this.workspacePageRefinements = false,
+    this.quickExperienceRefinements = false,
+    this.mobileExperience = false,
+    this.routeBody,
+    this.routePath = '/',
+    this.workspaceNavigator,
   });
   final VideoPreferences preferences;
   final CustomSourceCredentialStore customSourceCredentials;
@@ -318,12 +646,133 @@ class _VideoHome extends ConsumerStatefulWidget {
   final bool alignToDesign;
   final bool mobileKeyboardLayout;
   final bool dismissSourceMenuOnBack;
+  final bool pageInteractionRefinements;
+  final bool workspacePageRefinements;
+  final bool quickExperienceRefinements;
+  final bool mobileExperience;
+  final Widget? routeBody;
+  final String routePath;
+  final GlobalKey<NavigatorState>? workspaceNavigator;
   @override
   ConsumerState<_VideoHome> createState() => _VideoHomeState();
 }
 
 class _VideoHomeState extends ConsumerState<_VideoHome>
     with WidgetsBindingObserver {
+  IkPlayerLyricsPreferences? _playerLyricsPreferences;
+  IkPlayerLyricsPreferences get _playerLyricsStyle =>
+      _playerLyricsPreferences ??= IkPlayerLyricsPreferences(
+        widget.preferences.box,
+      );
+  final _leaveChecks = <Object, Future<bool> Function()>{};
+  bool _leavingWorkspacePage = false;
+  bool _desktopLyricsSettingsOpen = false;
+  int _imperativePages = 0;
+  int _mobileReturnIndex = 0;
+
+  Future<void> _openDesktopLyricsSettings() async {
+    if (_windowsPagePreview) {
+      await _selectWorkspace(4, section: 'lyrics');
+      return;
+    }
+    if (!widget.quickExperienceRefinements ||
+        _leavingWorkspacePage ||
+        _desktopLyricsSettingsOpen) {
+      return;
+    }
+    final router = GoRouter.of(context);
+    final origin = router.routerDelegate.currentConfiguration;
+    if (router.routerDelegate.state.uri.path == '/settings/lyrics') return;
+    _desktopLyricsSettingsOpen = true;
+    try {
+      _leavingWorkspacePage = true;
+      try {
+        for (final check in List.of(_leaveChecks.values).reversed) {
+          if (!await check() || !mounted) return;
+          if (!identical(router.routerDelegate.currentConfiguration, origin)) {
+            return;
+          }
+        }
+      } finally {
+        _leavingWorkspacePage = false;
+      }
+      if (mounted) await router.push<void>('/settings/lyrics');
+    } finally {
+      _desktopLyricsSettingsOpen = false;
+    }
+  }
+
+  Future<bool> _returnToWorkspace() async {
+    if (!widget.workspacePageRefinements) return true;
+    if (_leavingWorkspacePage) return false;
+    final router = GoRouter.of(context);
+    final origin = router.routerDelegate.currentConfiguration;
+    _leavingWorkspacePage = true;
+    try {
+      for (final check in List.of(_leaveChecks.values).reversed) {
+        if (!await check() || !mounted) return false;
+        if (!identical(router.routerDelegate.currentConfiguration, origin)) {
+          return false;
+        }
+      }
+      final navigator = widget.workspaceNavigator?.currentState;
+      if (navigator == null) return false;
+      navigator.popUntil((route) => route.isFirst);
+      if (widget.routePath != '/') router.go('/');
+      return mounted;
+    } finally {
+      _leavingWorkspacePage = false;
+    }
+  }
+
+  Future<void> _selectWorkspace(int index, {String? section}) async {
+    if (!await _returnToWorkspace() || !mounted) return;
+    setState(() {
+      if (widget.mobileExperience && _index < 3 && index >= 3) {
+        _mobileReturnIndex = _index;
+      }
+      if (section != null) {
+        _settingsSection = section;
+        _settingsSectionRequest++;
+      }
+      _index = index;
+    });
+  }
+
+  Future<void> _searchWorkspace(String query) async {
+    if (!await _returnToWorkspace() || !mounted) return;
+    unawaited(_ikSearch.submit(query));
+    setState(() => _index = 1);
+  }
+
+  NavigatorState get _contentNavigator =>
+      widget.workspaceNavigator?.currentState ?? Navigator.of(context);
+
+  Future<T?> _pushContent<T>(WidgetBuilder builder) async {
+    if (!widget.workspacePageRefinements) {
+      return Navigator.of(context)
+          .push<T>(MaterialPageRoute<T>(builder: builder));
+    }
+    setState(() => _imperativePages++);
+    try {
+      return await _contentNavigator.push<T>(
+        MaterialPageRoute<T>(builder: builder),
+      );
+    } finally {
+      if (mounted) setState(() => _imperativePages--);
+    }
+  }
+
+  bool get _windowsPagePreview =>
+      ikWindowsPagePreviewEnabled &&
+      widget.quickExperienceRefinements &&
+      !widget.mobileExperience;
+
+  bool get _refinePageInteractions =>
+      widget.workspace &&
+      widget.alignToDesign &&
+      widget.pageInteractionRefinements;
+
   WindowsMusicPreferences? get _unifiedPreferences =>
       widget.unifiedPreferences ?? widget.windowsAppearance?.preferences;
   AudioLevel _effectiveQuality(
@@ -485,6 +934,7 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
     _query.invalidate();
     WidgetsBinding.instance.removeObserver(this);
     _search.dispose();
+    _playerLyricsPreferences?.dispose();
     super.dispose();
   }
 
@@ -586,7 +1036,7 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
     }
   }
 
-  Future<void> _sync(PlatformType platform) async {
+  Future<void> _sync(PlatformType platform, {bool showResult = false}) async {
     final user = ref.read(authProvider).userFor(platform);
     if (user == null || _syncing.contains(platform)) return;
     final authEpoch = _authEpoch(platform);
@@ -597,15 +1047,29 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
         _libraryEpoch[platform] == epoch &&
         _authEpoch(platform) == authEpoch &&
         ref.read(authProvider).userFor(platform)?.id == user.id;
+    final previous = _libraries[platform];
     setState(() => _syncing.add(platform));
     void update(VideoLibrary value) {
       if (!isCurrent()) return;
-      setState(() => _libraries[platform] = value);
-      ref
-          .read(playerProvider.notifier)
-          .updateLikedSongs(
-            _libraries.values.expand((lib) => lib.songs).toList(),
-          );
+      var visible = value;
+      if (platform == PlatformType.kugou &&
+          !value.complete &&
+          previous != null &&
+          previous.songs.isNotEmpty) {
+        // 只有完整结果才能确认一首歌已从云收藏移除。
+        final known = {
+          for (final song in previous.songs) videoSongKey(song): song,
+          for (final song in value.songs) videoSongKey(song): song,
+        };
+        final total = value.total ?? previous.total;
+        visible = VideoLibrary(
+          songs: List.unmodifiable(known.values),
+          total: total != null && total >= known.length ? total : null,
+          error: value.error,
+        );
+      }
+      setState(() => _libraries[platform] = visible);
+      _pushLikes();
     }
 
     try {
@@ -618,6 +1082,12 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
       if (isCurrent() &&
           library.error?.kind == VideoFailureKind.sessionExpired) {
         await ref.read(authProvider.notifier).handleSessionExpired(platform);
+      } else if (isCurrent() && showResult) {
+        if (library.error case final error?) {
+          _notice(error.message);
+        } else if (library.complete) {
+          _notice('${videoPlatformLabel(platform)}收藏已同步，共 ${library.loaded} 首');
+        }
       }
     } finally {
       if (isCurrent()) setState(() => _syncing.remove(platform));
@@ -627,9 +1097,7 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
   Future<void> _account(PlatformType platform) async {
     final user = ref.read(authProvider).userFor(platform);
     if (user == null) {
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(builder: (_) => LoginPage(platform: platform)),
-      );
+      await _pushContent<void>((_) => LoginPage(platform: platform));
       if (mounted && ref.read(authProvider).isLoggedIn(platform)) {
         await _sync(platform);
       }
@@ -818,7 +1286,9 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
   );
 
   Future<void> _play(Song song, List<Song> songs) async {
-    _openPlayer();
+    if (!ikWindowsPagePreviewEnabled && !ikAndroidPagePreviewEnabled) {
+      _openPlayer();
+    }
     await ref
         .read(playerProvider.notifier)
         .playPlaylist(
@@ -829,6 +1299,12 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
 
   void _openPlayer() {
     if (widget.redesign) {
+      if (widget.quickExperienceRefinements &&
+          PlatformUtils.isWindows &&
+          _leaveChecks.isNotEmpty) {
+        unawaited(_openPlayerAfterSourceDraft());
+        return;
+      }
       context.push('/player');
       return;
     }
@@ -836,9 +1312,38 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
         .push(MaterialPageRoute<void>(builder: (_) => _playerPage()));
   }
 
+  Future<void> _openPlayerAfterSourceDraft() async {
+    if (_leavingWorkspacePage) return;
+    final router = GoRouter.of(context);
+    final origin = router.routerDelegate.currentConfiguration;
+    _leavingWorkspacePage = true;
+    try {
+      for (final check in List.of(_leaveChecks.values).reversed) {
+        if (!await check() ||
+            !mounted ||
+            !identical(router.routerDelegate.currentConfiguration, origin)) {
+          return;
+        }
+      }
+      if (mounted) unawaited(router.push<void>('/player'));
+    } finally {
+      _leavingWorkspacePage = false;
+    }
+  }
+
   Widget _playerPage() => Consumer(
     builder: (context, ref, _) {
       final player = ref.watch(playerProvider);
+      if (widget.mobileExperience) {
+        return IkMobilePlayerPage(
+          lyricsPreferences: _playerLyricsStyle,
+          systemFonts: widget.windowsAppearance?.fonts ?? const [],
+          onAudio: () => context.push('/settings/audio'),
+          onLyricsSettings: () => context.push('/settings/lyrics'),
+          onSleepTimer: () => context.push('/settings/audio'),
+          onSongMore: (song) => unawaited(_ikSongMore(song)),
+        );
+      }
       final song = player.currentSong;
       if (song == null) {
         return Scaffold(
@@ -850,7 +1355,10 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
       final info = ref.watch(videoStreamInfoProvider)[videoSongKey(song)];
       final notifier = ref.read(playerProvider.notifier);
       final source = ref.watch(sourcePlaybackViewProvider);
+      final showActualSource =
+          !source.automatic || (!source.busy && player.error == null);
       final multiSource =
+          source.automatic ||
           source.message.isNotEmpty ||
           (notifier is MultiSourceVideoPlayerNotifier &&
               notifier.router.guarded);
@@ -860,6 +1368,27 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
           '${(source.bitrate! / 1000).round()} kbps',
       ];
       if (widget.windowsAppearance != null || widget.redesign) {
+        final preciseLyrics =
+            widget.quickExperienceRefinements &&
+            PlatformUtils.isWindows &&
+            ref.watch(ikPlaybackClockProvider) != null;
+        final visibleLyrics =
+            TickerMode.valuesOf(context).enabled &&
+            (ModalRoute.isCurrentOf(context) ?? true);
+        final timing = preciseLyrics && visibleLyrics
+            ? ref.watch(
+                ikLyricsFrameProvider.select(
+                  (frame) => (
+                    index: frame.index,
+                    ready: frame.ready,
+                    pendingSeek: frame.pendingSeek,
+                    offset: frame.offset,
+                    lineKey: frame.lineKey,
+                    sessionKey: frame.sessionKey,
+                  ),
+                ),
+              )
+            : null;
         final document = lyrics.asData?.value;
         final albumId = [
           song.albumId,
@@ -869,8 +1398,36 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
           song.artistId,
           ...song.artists.map((artist) => artist.id),
         ].whereType<String>().where((id) => id.trim().isNotEmpty).firstOrNull;
-        return WindowsPlayerPage(
+        final renderMode = ikWordLyricsPreview
+            ? ref.watch(ikLyricsRenderModeProvider)
+            : null;
+        final page = WindowsPlayerPage(
+          applicationFontLabel: widget.windowsAppearance?.activeFontName,
+          playbackSpeed: player.playbackSpeed,
+          stableLyrics: preciseLyrics,
+          activeLyricsIndex: timing?.ready == true ? timing!.index : null,
+          lyricsOffset: timing?.offset ?? Duration.zero,
+          lyricsClock: preciseLyrics
+              ? ref.watch(ikPlaybackClockProvider)
+              : null,
+          lyricsClockSongKey: lyricsOffsetSongKey(song),
+          lyricsClockSessionKey: (timing?.sessionKey, timing?.pendingSeek),
+          timingControl: preciseLyrics ? const IkLyricsTimingControl() : null,
+          estimatedWordPreview: renderMode == IkLyricsRenderMode.estimated,
+          renderMode: renderMode,
+          wordPreviewControl: ikWordLyricsPreview
+              ? const IkLyricsRenderModeControl()
+              : null,
+          refinedLayout: widget.quickExperienceRefinements,
+          lyricsPreferences: widget.quickExperienceRefinements
+              ? _playerLyricsStyle
+              : null,
+          systemFonts: widget.windowsAppearance?.fonts ?? const [],
           alignToDesign: widget.alignToDesign,
+          compactLayout: widget.workspacePageRefinements,
+          lyricsAutoResumeDelay: _refinePageInteractions
+              ? const Duration(seconds: 3)
+              : null,
           onAlbum:
               widget.alignToDesign &&
                   song.platform != PlatformType.local &&
@@ -895,12 +1452,21 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
           playbackBar: widget.workspace
               ? _workspacePlaybackBar(
                   alignToDesign: widget.alignToDesign,
+                  contextualErrors: widget.workspacePageRefinements,
+                  inlineLyrics: false,
+                  balancedLayout:
+                      widget.quickExperienceRefinements &&
+                      PlatformUtils.isWindows,
                   onOpen: null,
                   onAudio: () => context.push('/settings/audio'),
+                  onComments: _windowsPagePreview
+                      ? (song) => unawaited(showIkSongComments(context, song))
+                      : null,
                 )
               : null,
           onDesktopLyrics:
-              widget.workspace &&
+              !_windowsPagePreview &&
+                  widget.workspace &&
                   ref.watch(ikLyricsCapabilityProvider).supported &&
                   !ref.watch(ikLyricsActionProvider)
               ? () => ref
@@ -909,13 +1475,20 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
               : null,
           desktopLyricsEnabled:
               widget.workspace && ref.watch(floatingLyricsProvider).enabled,
+          onFloatingLyricsSettings:
+              !_windowsPagePreview &&
+                  widget.quickExperienceRefinements &&
+                  widget.workspace &&
+                  ref.watch(ikLyricsCapabilityProvider).supported
+              ? () => unawaited(_openDesktopLyricsSettings())
+              : null,
           song: song,
           position: player.position,
           duration: player.duration,
           isPlaying: player.isPlaying,
           isLoading: player.isTransitioning,
-          error: player.error,
-          sourceStatus: source.message.isEmpty
+          error: source.automatic ? null : player.error,
+          sourceStatus: source.automatic || source.message.isEmpty
               ? null
               : widget.alignToDesign
               ? _inlineSourceStatus(context, source, notifier)
@@ -938,7 +1511,7 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
           isPreview:
               (widget.redesign ? !multiSource : source.message.isEmpty) &&
               info?.isPreview == true,
-          sourceDetails: widget.redesign
+          sourceDetails: widget.redesign && showActualSource
               ? WindowsSourceDetails(
                   sourceName: multiSource
                       ? source.sourceName
@@ -946,7 +1519,7 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
                             videoPlatformLabel(song.platform),
                   format: multiSource ? source.format : info?.actualFormat,
                   bitrate: multiSource ? source.bitrate : info?.actualBitrate,
-                  note: source.message.isNotEmpty
+                  note: !source.automatic && source.message.isNotEmpty
                       ? source.message
                       : !multiSource && info?.isPreview == true
                       ? VideoStrings.previewSuffix
@@ -960,8 +1533,8 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
           onLyricsRetry: () => ref.invalidate(lyricsProvider),
           modeLabel: _modeLabel(player),
           onToggle: notifier.togglePlay,
-          onPrevious: notifier.skipToPrevious,
-          onNext: notifier.skipToNext,
+          onPrevious: notifier.previousFromControl,
+          onNext: notifier.nextFromControl,
           onSeek: notifier.seek,
           onQueue: _queue,
           onMode: _mode,
@@ -969,9 +1542,13 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
               ? () => context.push('/settings/audio')
               : () => _quality(song.platform, false),
         );
+        return ref.watch(ikPlayerLyricBrowseTimeProvider)
+            ? IkLyricBrowseScope(child: page)
+            : page;
       }
       return VideoPlayerPage(
         song: song,
+        enableArtworkBackdrop: true,
         position: player.position,
         duration: player.duration,
         isPlaying: player.isPlaying,
@@ -1258,7 +1835,14 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
 
   Future<bool> _alignedWindowsQuality(bool download) async {
     final preferences = _unifiedPreferences!;
-    final highest = preferences.sources?.value.highestQuality == true;
+    final managed =
+        preferences is IkManagedMusicPreferences &&
+            preferences.supportsSmartBalanced
+        ? preferences
+        : null;
+    final highest =
+        preferences.sources?.value.highestQuality == true &&
+        managed?.smartBalanced != true;
     final selected = await showContextualDialog<(AudioLevel?, bool)>(
       context,
       builder: (dialogContext) => SingleChildScrollView(
@@ -1280,6 +1864,15 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
                   icon: const Icon(Icons.close_rounded),
                 ),
               ),
+              if (!download && managed != null)
+                ListTile(
+                  title: const Text(WindowsMusicStrings.balanced),
+                  subtitle: const Text(WindowsMusicStrings.balancedHint),
+                  trailing: managed.smartBalanced
+                      ? const Icon(Icons.check)
+                      : null,
+                  onTap: () => Navigator.of(dialogContext).pop((null, false)),
+                ),
               if (!download && preferences.sources != null)
                 ListTile(
                   title: const Text(WindowsMusicStrings.highest),
@@ -1311,6 +1904,11 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
     );
     if (selected == null) return false;
     try {
+      if (!download && selected == (null, false) && managed != null) {
+        if (!managed.smartBalanced) await managed.setSmartBalanced(true);
+        if (mounted) setState(() {});
+        return true;
+      }
       await preferences.setQuality(
         selected.$1,
         download: download,
@@ -1472,7 +2070,34 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
   }
 
   Widget _workspaceSettings([String? section]) => IkSettingsWorkspace(
+    syncStatus: _windowsPagePreview
+        ? (p) => _libraries[p]?.error?.message
+        : null,
+    syncingPlatforms: _windowsPagePreview ? _syncing : const {},
     alignToDesign: widget.alignToDesign,
+    fixedNavigation:
+        widget.quickExperienceRefinements && PlatformUtils.isWindows,
+    active:
+        section != null ||
+        (_index == 4 && widget.routePath == '/' && _imperativePages == 0),
+    sourceBuilder:
+        widget.quickExperienceRefinements &&
+            PlatformUtils.isWindows &&
+            widget.sourceSettings != null &&
+            widget.sourceEngine != null
+        ? (_) => _embeddedSourceManager()
+        : null,
+    sourceWithQualityBuilder:
+        widget.quickExperienceRefinements &&
+            PlatformUtils.isWindows &&
+            widget.sourceSettings != null &&
+            widget.sourceEngine != null &&
+            widget.sourceSettings is IkManagedSourceSettings &&
+            (widget.sourceSettings! as IkManagedSourceSettings)
+                .enableSmartBalanced
+        ? (_, quality) => _embeddedSourceManager(qualityControl: quality)
+        : null,
+    refinedLyrics: widget.quickExperienceRefinements,
     preferences: widget.preferences,
     unified: _unifiedPreferences,
     appearance: widget.windowsAppearance,
@@ -1480,7 +2105,8 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
     sectionRequest: section == null ? _settingsSectionRequest : 0,
     onThemeChanged: widget.onThemeChanged,
     onAccount: _account,
-    onSync: _sync,
+    onSync: (platform) =>
+        _sync(platform, showResult: platform == PlatformType.kugou),
     onSources: _customSource,
     onDirectory: widget.windowsAppearance == null
         ? _directory
@@ -1488,6 +2114,35 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
     onDownloads: _downloads,
     onCache: () => context.push('/offline-cache'),
   );
+
+  Widget _mobileSettingsPage(String section) {
+    return Scaffold(
+      key: ValueKey('ik-mobile-settings-section-$section'),
+      appBar: AppBar(
+        title: Text(
+          IkMobileStrings.sections[section] ?? IkWorkspaceStrings.settings,
+        ),
+      ),
+      body: SafeArea(
+        top: false,
+        child: IkSettingsWorkspace.mobile(
+          preferences: widget.preferences,
+          unified: _unifiedPreferences,
+          appearance: widget.windowsAppearance,
+          initialSection: section,
+          refinedLyrics: widget.quickExperienceRefinements,
+          onThemeChanged: widget.onThemeChanged,
+          onAccount: _account,
+          onSync: (platform) =>
+              _sync(platform, showResult: platform == PlatformType.kugou),
+          onSources: _customSource,
+          onDirectory: _directory,
+          onDownloads: _downloads,
+          onCache: () => context.push('/offline-cache'),
+        ),
+      ),
+    );
+  }
 
   Future<void> _quality(PlatformType platform, bool download) async {
     if (platform == PlatformType.local) return;
@@ -1722,6 +2377,10 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
   );
 
   Future<void> _ikSongMore(Song song, {BuildContext? menuContext}) async {
+    if (IkSongTableScope.isEnabled(context)) {
+      await _unifiedSongMore(song, menuContext: menuContext ?? context);
+      return;
+    }
     final local = ref.read(likesProvider).songs.contains(song);
     final action = widget.workspace
         ? await _workspaceSongMenu(song, local, anchorContext: menuContext)
@@ -1803,6 +2462,103 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
         ).toString(),
       );
     }
+  }
+
+  Future<void> _unifiedSongMore(
+    Song song, {
+    required BuildContext menuContext,
+    Offset? position,
+    List<SongMenuExtraAction> extraActions = const [],
+  }) async {
+    final liked = ref
+        .read(likesProvider)
+        .songs
+        .any((value) => value.id == song.id && value.platform == song.platform);
+    final downloaded = ref
+        .read(downloadProvider)
+        .tasks
+        .any(
+          (task) =>
+              task.song.id == song.id &&
+              task.song.platform == song.platform &&
+              task.status == DownloadStatus.completed,
+        );
+    final albumId = song.albumId ?? song.album?.id ?? '';
+    final showMenu = widget.mobileExperience
+        ? showIkMobileSongMenu
+        : showSongActionsMenuAtWithDownload;
+    await showMenu(
+      menuContext,
+      ref,
+      song: song,
+      onDownload: () => _download([song]),
+      position: position,
+      isLiked: liked,
+      isDownloaded: downloaded,
+      isLocal: song.platform == PlatformType.local,
+      extraActions: [
+        if (song.platform != PlatformType.local &&
+            (_windowsPagePreview ||
+                (widget.mobileExperience && ikAndroidPagePreviewEnabled)))
+          SongMenuExtraAction(
+            label: '歌曲评论',
+            icon: Icons.chat_bubble_outline_rounded,
+            onSelected: () async {
+              await showIkSongComments(
+                menuContext,
+                song,
+                mobile: widget.mobileExperience,
+              );
+              return const SongActionResult();
+            },
+          ),
+        if (song.platform == PlatformType.local)
+          SongMenuExtraAction(
+            label: liked ? IkStrings.removeLocal : IkStrings.saveLocal,
+            icon: Icons.favorite_outline,
+            onSelected: () async {
+              await ref.read(likesProvider.notifier).toggleLike(song);
+              return const SongActionResult();
+            },
+          ),
+        if (song.platform != PlatformType.local)
+          SongMenuExtraAction(
+            label: VideoStrings.toggleLike,
+            icon: Icons.cloud_outlined,
+            onSelected: () async {
+              await _toggleLike(song);
+              return const SongActionResult();
+            },
+          ),
+        SongMenuExtraAction(
+          label: IkStrings.album,
+          icon: Icons.album_outlined,
+          enabled: albumId.isNotEmpty,
+          onSelected: () async {
+            await context.push<void>(
+              Uri(
+                pathSegments: ['', 'album', song.platform.name, albumId],
+                queryParameters: {'name': song.album?.name ?? ''},
+              ).toString(),
+            );
+            return const SongActionResult();
+          },
+        ),
+        for (final artist in song.artists.where((value) => value.id.isNotEmpty))
+          SongMenuExtraAction(
+            label: '${IkStrings.artist} · ${artist.name}',
+            icon: Icons.person_outline,
+            onSelected: () async {
+              await context.push<void>(
+                Uri(pathSegments: ['', 'artist', song.platform.name, artist.id])
+                    .toString(),
+              );
+              return const SongActionResult();
+            },
+          ),
+        ...extraActions,
+      ],
+    );
   }
 
   Future<String?> _workspaceSongMenu(
@@ -2050,34 +2806,36 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
   Widget _alignedDownloadsPage() =>
       Scaffold(appBar: AppBar(), body: _alignedDownloadsContent());
 
-  Widget _alignedDownloadsContent() => Consumer(
-    builder: (context, ref, _) {
-      final state = ref.watch(downloadProvider);
-      final notifier = ref.read(downloadProvider.notifier);
-      return IkDownloadsWorkspace(
-        tasks: state.tasks,
-        queueBlockedReason: state.queueBlockedReason,
-        onDirectory: widget.windowsAppearance == null
-            ? _directory
-            : _windowsDirectory,
-        onPause: (task) async {
-          notifier.pauseDownload(task.id);
+  Widget _alignedDownloadsContent({bool compactLibraryLayout = false}) =>
+      Consumer(
+        builder: (context, ref, _) {
+          final state = ref.watch(downloadProvider);
+          final notifier = ref.read(downloadProvider.notifier);
+          return IkDownloadsWorkspace(
+            compactLibraryLayout: compactLibraryLayout,
+            tasks: state.tasks,
+            queueBlockedReason: state.queueBlockedReason,
+            onDirectory: widget.windowsAppearance == null
+                ? _directory
+                : _windowsDirectory,
+            onPause: (task) async {
+              notifier.pauseDownload(task.id);
+            },
+            onResume: (task) => notifier.resumeDownload(task.id),
+            onResolve: _resolveDownload,
+            onCancel: (task) async {
+              notifier.cancelDownload(task.id);
+            },
+            onPlay: _playDownload,
+            onOpenFolder: (task) => openIkDownloadFolder(
+              notifier.manager.directoryService,
+              task.filePath,
+            ),
+            canResolve: _canActOnDownload,
+            actionLabel: _downloadActionLabel,
+          );
         },
-        onResume: (task) => notifier.resumeDownload(task.id),
-        onResolve: _resolveDownload,
-        onCancel: (task) async {
-          notifier.cancelDownload(task.id);
-        },
-        onPlay: _playDownload,
-        onOpenFolder: (task) => openIkDownloadFolder(
-          notifier.manager.directoryService,
-          task.filePath,
-        ),
-        canResolve: _canActOnDownload,
-        actionLabel: _downloadActionLabel,
       );
-    },
-  );
 
   bool _canActOnDownload(DownloadTask task) => ![
     DownloadFailureKind.notFound,
@@ -2377,6 +3135,12 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
   }
 
   Future<void> _customSource() async {
+    if (widget.quickExperienceRefinements &&
+        PlatformUtils.isWindows &&
+        widget.workspacePageRefinements) {
+      await _selectWorkspace(4, section: 'sources');
+      return;
+    }
     if (widget.sourceSettings != null && widget.sourceEngine != null) {
       await _sourceCollection();
       return;
@@ -2384,46 +3148,44 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
     final engine = LxSourceRuntime();
     final importerDio = createLxDio();
     try {
-      await Navigator.of(context).push<void>(
-        MaterialPageRoute<void>(
-          builder: (_) => VideoLxSourcePage(
-            initial: widget.preferences.lxSource,
-            onImport: (link, token) => LxSourceImporter(
-              dio: importerDio,
-              engine: engine,
-            ).importLink(link, cancelToken: token),
-            onTest: (source) async {
-              await engine.inspect(source.script);
-            },
-            onSave: (source) async {
-              widget.onCustomSourceChanged?.call();
-              if (source.enabled &&
-                  widget.preferences.customSource?.enabled == true) {
-                await widget.preferences.setCustomSource(
-                  widget.preferences.customSource!.copyWith(enabled: false),
-                );
-              }
-              await widget.preferences.setLxSource(source);
-              if (mounted) {
-                setState(() {});
-                Navigator.pop(context);
-              }
-            },
-            onDelete: widget.preferences.lxSource == null
-                ? null
-                : () async {
-                    widget.onCustomSourceChanged?.call();
-                    await widget.preferences.deleteLxSource();
-                    if (mounted) {
-                      setState(() {});
-                      Navigator.pop(context);
-                    }
-                  },
-            onHttp: () async {
-              Navigator.pop(context);
-              await _httpCustomSource();
-            },
-          ),
+      await _pushContent<void>(
+        (_) => VideoLxSourcePage(
+          initial: widget.preferences.lxSource,
+          onImport: (link, token) => LxSourceImporter(
+            dio: importerDio,
+            engine: engine,
+          ).importLink(link, cancelToken: token),
+          onTest: (source) async {
+            await engine.inspect(source.script);
+          },
+          onSave: (source) async {
+            widget.onCustomSourceChanged?.call();
+            if (source.enabled &&
+                widget.preferences.customSource?.enabled == true) {
+              await widget.preferences.setCustomSource(
+                widget.preferences.customSource!.copyWith(enabled: false),
+              );
+            }
+            await widget.preferences.setLxSource(source);
+            if (mounted) {
+              setState(() {});
+              _contentNavigator.pop();
+            }
+          },
+          onDelete: widget.preferences.lxSource == null
+              ? null
+              : () async {
+                  widget.onCustomSourceChanged?.call();
+                  await widget.preferences.deleteLxSource();
+                  if (mounted) {
+                    setState(() {});
+                    _contentNavigator.pop();
+                  }
+                },
+          onHttp: () async {
+            _contentNavigator.pop();
+            await _httpCustomSource();
+          },
         ),
       );
     } finally {
@@ -2435,71 +3197,347 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
   Future<void> _sourceCollection() async {
     final settings = widget.sourceSettings!;
     final engine = widget.sourceEngine!;
+    final localBridge = ikAndroidPagePreviewEnabled
+        ? ref.read(ikLocalLxSourceBridgeProvider)
+        : null;
     final dio = createLxDio();
     try {
-      await Navigator.of(context).push<void>(
-        MaterialPageRoute(
-          builder: (_) => widget.expandedPlatforms
-              ? IkSourceEditingScope(
-                  child: SourceManagerPage(
-                    initial: settings.value,
-                    warning: settings.loadError,
-                    runtimeId: '${Theme.of(context).platform.name}-lx3',
-                    initialChecks: SourceCheckStore(widget.preferences.box)
-                        .load(),
-                    onChecksChanged: SourceCheckStore(widget.preferences.box)
-                        .save,
-                    onImport: (link, token) => LxSourceImporterV3(
-                      dio: dio,
-                      engine: engine,
-                    ).importLink(link, cancelToken: token),
-                    onInspect: (config, token) async {
-                      await engine.inspect(config.script, cancelToken: token);
-                    },
-                    onSave: (value) async {
-                      await settings.save(value);
-                      widget.onCustomSourceChanged?.call();
-                      if (mounted) {
-                        setState(() {});
-                      }
-                    },
-                    onHttp: () {
-                      Navigator.pop(context);
-                      unawaited(_httpCustomSource());
-                    },
-                  ),
-                )
-              : SourceCollectionPage(
-                  initial: settings.value,
-                  warning: settings.loadError,
-                  onImport: (link, token) => LxSourceImporter(
-                    dio: dio,
-                    engine: engine,
-                  ).importLink(link, cancelToken: token),
-                  onInspect: (config, token) async {
-                    await engine.inspect(config.script, cancelToken: token);
-                  },
-                  onSave: (value) async {
-                    await settings.save(value);
-                    widget.onCustomSourceChanged?.call();
-                    if (mounted) {
-                      setState(() {});
-                      Navigator.pop(context);
-                    }
-                  },
-                  onHttp: () {
-                    Navigator.pop(context);
-                    unawaited(_httpCustomSource());
-                  },
-                ),
-        ),
+      await _pushContent<void>(
+        (_) => widget.expandedPlatforms
+            ? IkSourceEditingScope(
+                child:
+                    (widget.mobileExperience
+                    ? SourceManagerPage.mobile
+                    : SourceManagerPage.new)(
+                      modernPolicyMenu: widget.workspacePageRefinements,
+                      initial: settings.value,
+                      warning: settings.loadError,
+                      localImportPanel: localBridge == null
+                          ? null
+                          : AnimatedBuilder(
+                              animation: localBridge,
+                              builder: (_, _) =>
+                                  _localSourceMigrationPanel(localBridge),
+                            ),
+                      builtInSourceLabels:
+                          _windowsPagePreview || ikAndroidPagePreviewEnabled,
+                      showReorderHandles:
+                          _windowsPagePreview || ikAndroidPagePreviewEnabled,
+                      runtimeId: '${Theme.of(context).platform.name}-lx3',
+                      initialChecks: SourceCheckStore(widget.preferences.box)
+                          .load(),
+                      onChecksChanged: SourceCheckStore(widget.preferences.box)
+                          .save,
+                      onImport: (link, token) => LxSourceImporterV3(
+                        dio: dio,
+                        engine: engine,
+                      ).importLink(link, cancelToken: token),
+                      onInspect: (config, token) async {
+                        await engine.inspect(config.script, cancelToken: token);
+                      },
+                      onSave: (value) async {
+                        await settings.save(value);
+                        widget.onCustomSourceChanged?.call();
+                        if (mounted) {
+                          setState(() {});
+                        }
+                      },
+                      onHttp: () {
+                        _contentNavigator.pop();
+                        unawaited(_httpCustomSource());
+                      },
+                    ),
+              )
+            : SourceCollectionPage(
+                initial: settings.value,
+                warning: settings.loadError,
+                onImport: (link, token) => LxSourceImporter(
+                  dio: dio,
+                  engine: engine,
+                ).importLink(link, cancelToken: token),
+                onInspect: (config, token) async {
+                  await engine.inspect(config.script, cancelToken: token);
+                },
+                onSave: (value) async {
+                  await settings.save(value);
+                  widget.onCustomSourceChanged?.call();
+                  if (mounted) {
+                    setState(() {});
+                    _contentNavigator.pop();
+                  }
+                },
+                onHttp: () {
+                  _contentNavigator.pop();
+                  unawaited(_httpCustomSource());
+                },
+              ),
       );
     } finally {
       dio.close(force: true);
     }
   }
 
-  Future<void> _httpCustomSource() async {
+  Widget _embeddedSourceManager({Widget? qualityControl}) {
+    final updater = ref.read(ikSourceUpdaterProvider);
+    final localBridge = ref.read(ikLocalLxSourceBridgeProvider);
+    final settings = widget.sourceSettings!;
+    final engine = widget.sourceEngine!;
+    bool showImportNotice() =>
+        localBridge != null &&
+        (localBridge.busy ||
+            localBridge.results.any((entry) => entry.retryable));
+    Widget manager() => SourceManagerPage(
+      key: const ValueKey('ik-embedded-source-manager'),
+      embedded: true,
+      refinedLayout: true,
+      organizedLayout: qualityControl != null,
+      modernWorkspace: qualityControl != null && PlatformUtils.isWindows,
+      playbackQualityControl: qualityControl,
+      updatePanel: updater == null
+          ? null
+          : IkSourceUpdatePanel(updater: updater),
+      localImportPanel: localBridge == null
+          ? null
+          : _localSourceMigrationPanel(
+              localBridge,
+              organized: qualityControl != null,
+            ),
+      builtInSourceLabels: _windowsPagePreview || ikAndroidPagePreviewEnabled,
+      showReorderHandles: _windowsPagePreview || ikAndroidPagePreviewEnabled,
+      maintenanceNoticeIsImport: showImportNotice(),
+      maintenanceNotice: showImportNotice()
+          ? (qualityControl != null &&
+                    !localBridge!.busy &&
+                    !localBridge.retryQueued
+                ? (_windowsPagePreview || ikAndroidPagePreviewEnabled
+                      ? IkLocalLxStrings.builtInNeedsAttention
+                      : IkLocalLxStrings.needsAttention)(
+                    localBridge.results
+                        .where((entry) => entry.retryable)
+                        .length,
+                  )
+                : _localSourceDisplayMessage(localBridge!))
+          : updater?.workspaceNotice,
+      modernPolicyMenu: true,
+      initial: updater?.workspaceDraft ?? settings.value,
+      keepBackgroundDraft: updater != null,
+      backgroundBusy: updater?.busy == true || localBridge?.busy == true,
+      backgroundDirty: updater?.workspaceDirty ?? false,
+      onDraftChanged: updater?.editWorkspace,
+      onBackgroundCheck: updater?.checkWorkspaceUpdates,
+      onBackgroundUpdateAll: updater?.updateWorkspaceSources,
+      onBackgroundUpdateEntry: updater?.updateWorkspaceEntry,
+      onCancelBackground: updater?.cancelWorkspaceOperation,
+      warning: settings.loadError,
+      runtimeId: '${Theme.of(context).platform.name}-lx3',
+      initialChecks: SourceCheckStore(widget.preferences.box).load(),
+      onChecksChanged: SourceCheckStore(widget.preferences.box).save,
+      catalogPanel: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (qualityControl == null && updater != null)
+            IkSourceUpdatePanel(updater: updater),
+          if (qualityControl == null && localBridge != null)
+            _localSourceMigrationPanel(localBridge),
+          IgnorePointer(
+            ignoring: updater?.busy == true || localBridge?.busy == true,
+            child: qualityControl != null
+                ? const IkSourceCatalogPanel.inSourceWorkspace()
+                : const IkSourceCatalogPanel(
+                    refinedLayout: true,
+                    showCheckAction: false,
+                  ),
+          ),
+        ],
+      ),
+      onCheckUpdates: updater?.checkDraftUpdates,
+      onUpdateAll: updater?.updateAll,
+      onUpdateEntry: updater?.updateEntry,
+      updateStatus: updater?.statusFor,
+      onImport: (link, token) async {
+        final dio = createLxDio();
+        try {
+          return await LxSourceImporterV3(
+            dio: dio,
+            engine: engine,
+          ).importLink(link, cancelToken: token);
+        } finally {
+          dio.close(force: true);
+        }
+      },
+      onInspect: (config, token) async {
+        await engine.inspect(config.script, cancelToken: token);
+      },
+      onSave: (value) async {
+        final draft = qualityControl == null
+            ? value
+            : value.copyWith(highestQuality: settings.value.highestQuality);
+        if (updater != null) {
+          await updater.saveWorkspaceDraft(draft);
+        } else {
+          await settings.save(draft);
+        }
+        widget.onCustomSourceChanged?.call();
+        if (mounted) setState(() {});
+      },
+      onHttp: () async {
+        if (_leavingWorkspacePage) return;
+        final router = GoRouter.of(context);
+        final origin = router.routerDelegate.currentConfiguration;
+        await _httpCustomSource(
+          beforeOpen: () async {
+            if (!mounted ||
+                _leavingWorkspacePage ||
+                !identical(
+                  router.routerDelegate.currentConfiguration,
+                  origin,
+                )) {
+              return false;
+            }
+            _leavingWorkspacePage = true;
+            try {
+              for (final check in List.of(_leaveChecks.values).reversed) {
+                if (!await check() ||
+                    !mounted ||
+                    !identical(
+                      router.routerDelegate.currentConfiguration,
+                      origin,
+                    )) {
+                  return false;
+                }
+              }
+              return mounted;
+            } finally {
+              _leavingWorkspacePage = false;
+            }
+          },
+        );
+      },
+    );
+    return updater == null
+        ? IkSourceEditingScope(child: manager())
+        : IkSourceWorkspaceScope(
+            updater: updater,
+            child: AnimatedBuilder(
+              animation: Listenable.merge([updater, ?localBridge]),
+              builder: (_, _) => manager(),
+            ),
+          );
+  }
+
+  String _localSourceDisplayMessage(IkLocalLxSourceBridge bridge) {
+    if (!_windowsPagePreview && !ikAndroidPagePreviewEnabled) {
+      return bridge.message ?? IkLocalLxStrings.loading;
+    }
+    final results = bridge.results;
+    final imported = results.where((item) => item.state == 'imported').length;
+    final existing = results.where((item) => item.state == 'existing').length;
+    final failed = results.where((item) => item.state == 'failed').length;
+    final deferred = results.where((item) => item.state == 'deferred').length;
+    final removed = results.where((item) => item.state == 'removed').length;
+    if (!bridge.busy &&
+        !bridge.retryQueued &&
+        bridge.message ==
+            IkLocalLxStrings.summary(
+              imported,
+              existing,
+              failed,
+              deferred,
+              removed,
+            )) {
+      return IkLocalLxStrings.builtInSummary(
+        imported,
+        existing,
+        failed,
+        deferred,
+        removed,
+      );
+    }
+    return IkLocalLxStrings.builtInMessage(bridge.message);
+  }
+
+  Widget _localSourceMigrationPanel(
+    IkLocalLxSourceBridge bridge, {
+    bool organized = false,
+  }) {
+    if (bridge.results.isEmpty &&
+        !bridge.busy &&
+        (bridge.message == null ||
+            bridge.message == IkLocalLxStrings.noManifest)) {
+      return const SizedBox.shrink();
+    }
+    final builtInLabels = _windowsPagePreview || ikAndroidPagePreviewEnabled;
+    final failures = bridge.results.where((item) => item.retryable);
+    final others = bridge.results.where((item) => !item.retryable);
+    Widget row(IkLocalLxSourceResult item) => ListTile(
+      dense: true,
+      title: Text(
+        builtInLabels
+            ? IkLocalLxStrings.builtInSourceTitle(item.name, item.version)
+            : IkLocalLxStrings.sourceTitle(
+                item.name,
+                item.version,
+                item.selected,
+              ),
+      ),
+      subtitle: Text(
+        builtInLabels
+            ? IkLocalLxStrings.builtInMessage(item.status)
+            : item.status,
+      ),
+    );
+    final retry = Align(
+      alignment: Alignment.centerLeft,
+      child: TextButton.icon(
+        onPressed: bridge.busy ? null : () => unawaited(bridge.retryFailures()),
+        icon: const Icon(Icons.refresh_rounded, size: 18),
+        label: Text(
+          builtInLabels
+              ? IkLocalLxStrings.builtInRetryFailed
+              : IkLocalLxStrings.retryFailed,
+        ),
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: ExpansionTile(
+        key: organized ? const PageStorageKey('manager-local-import') : null,
+        initiallyExpanded: organized && failures.isNotEmpty,
+        tilePadding: EdgeInsets.zero,
+        title: Text(
+          builtInLabels
+              ? IkLocalLxStrings.builtInTitle
+              : IkLocalLxStrings.title,
+        ),
+        subtitle: Text(
+          _localSourceDisplayMessage(bridge),
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        children: [
+          if (bridge.busy) const LinearProgressIndicator(minHeight: 2),
+          if (organized && failures.isNotEmpty) ...[
+            retry,
+            ...failures.map(row),
+            if (others.isNotEmpty)
+              ExpansionTile(
+                key: const PageStorageKey('manager-local-other-results'),
+                title: Text(
+                  builtInLabels
+                      ? IkLocalLxStrings.builtInOtherResults(others.length)
+                      : IkLocalLxStrings.otherResults(others.length),
+                ),
+                children: others.map(row).toList(),
+              ),
+          ] else ...[
+            ...bridge.results.map(row),
+            if (failures.isNotEmpty) retry,
+          ],
+        ],
+      ),
+    );
+  }
+
+  Future<void> _httpCustomSource({Future<bool> Function()? beforeOpen}) async {
     final current = widget.preferences.customSource;
     final token = current == null
         ? ''
@@ -2508,80 +3546,131 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
               ) ??
               '';
     if (!mounted) return;
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => VideoCustomSourcePage(
-          initialDraft: current == null
-              ? const VideoCustomSourceDraft()
-              : VideoCustomSourceDraft(
-                  name: current.name,
-                  endpoint: current.endpoint.toString(),
-                  platforms: current.platforms,
-                  timeoutSeconds: current.timeoutSeconds,
-                  token: token,
-                  allowForDownloads: current.allowForDownloads,
-                  enabled: current.enabled,
+    if (beforeOpen != null && !await beforeOpen()) return;
+    if (!mounted) return;
+    await _pushContent<void>(
+      (_) => VideoCustomSourcePage(
+        protectWorkspaceDraft: widget.workspacePageRefinements,
+        onCommit: widget.workspacePageRefinements ? _commitHttpSource : null,
+        onRemove: widget.workspacePageRefinements && current != null
+            ? () => _removeHttpSource(current)
+            : null,
+        initialDraft: current == null
+            ? const VideoCustomSourceDraft()
+            : VideoCustomSourceDraft(
+                name: current.name,
+                endpoint: current.endpoint.toString(),
+                platforms: current.platforms,
+                timeoutSeconds: current.timeoutSeconds,
+                token: token,
+                allowForDownloads: current.allowForDownloads,
+                enabled: current.enabled,
+              ),
+        onTest: _testCustomSource,
+        onSave: (draft) async {
+          try {
+            final config = _configFromDraft(draft);
+            config.validate();
+            final sources = widget.sourceSettings;
+            if (config.enabled && sources != null) {
+              await sources.save(
+                sources.value.copyWith(
+                  autoSwitch: false,
+                  highestQuality: false,
+                  sourceFirst: false,
+                  entries: [
+                    for (final e in sources.value.entries)
+                      SourceEntry(e.id, e.config.copyWith(enabled: false)),
+                  ],
                 ),
-          onTest: _testCustomSource,
-          onSave: (draft) async {
-            try {
-              final config = _configFromDraft(draft);
-              config.validate();
-              final sources = widget.sourceSettings;
-              if (config.enabled && sources != null) {
-                await sources.save(
-                  sources.value.copyWith(
-                    autoSwitch: false,
-                    highestQuality: false,
-                    sourceFirst: false,
-                    entries: [
-                      for (final e in sources.value.entries)
-                        SourceEntry(e.id, e.config.copyWith(enabled: false)),
-                    ],
-                  ),
-                );
-              }
-              if (config.enabled &&
-                  widget.preferences.lxSource?.enabled == true) {
-                await widget.preferences.setLxSource(
-                  widget.preferences.lxSource!.copyWith(enabled: false),
-                );
-              }
-              await widget.preferences.setCustomSource(config);
-              widget.onCustomSourceChanged?.call();
-              if (draft.token.trim().isEmpty) {
-                await widget.customSourceCredentials.deleteToken(config.id);
-              } else {
-                await widget.customSourceCredentials.writeToken(
-                  config.id,
-                  draft.token,
-                );
-              }
-              if (mounted) {
-                setState(() {});
-                Navigator.pop(context);
-              }
-            } on CustomSourceConfigurationException catch (error) {
-              _notice(error.message);
+              );
             }
-          },
-          onDelete: current == null
-              ? null
-              : () async {
-                  await widget.customSourceCredentials.deleteToken(
-                    current.credentialRef ?? current.id,
-                  );
-                  await widget.preferences.deleteCustomSource();
-                  widget.onCustomSourceChanged?.call();
-                  if (mounted) {
-                    setState(() {});
-                    Navigator.pop(context);
-                  }
-                },
-        ),
+            if (config.enabled &&
+                widget.preferences.lxSource?.enabled == true) {
+              await widget.preferences.setLxSource(
+                widget.preferences.lxSource!.copyWith(enabled: false),
+              );
+            }
+            await widget.preferences.setCustomSource(config);
+            widget.onCustomSourceChanged?.call();
+            if (draft.token.trim().isEmpty) {
+              await widget.customSourceCredentials.deleteToken(config.id);
+            } else {
+              await widget.customSourceCredentials.writeToken(
+                config.id,
+                draft.token,
+              );
+            }
+            if (mounted) {
+              setState(() {});
+              _contentNavigator.pop();
+            }
+          } on CustomSourceConfigurationException catch (error) {
+            _notice(error.message);
+          }
+        },
+        onDelete: current == null
+            ? null
+            : () async {
+                await widget.customSourceCredentials.deleteToken(
+                  current.credentialRef ?? current.id,
+                );
+                await widget.preferences.deleteCustomSource();
+                widget.onCustomSourceChanged?.call();
+                if (mounted) {
+                  setState(() {});
+                  _contentNavigator.pop();
+                }
+              },
       ),
     );
     if (mounted) setState(() {});
+  }
+
+  Future<bool> _commitHttpSource(VideoCustomSourceDraft draft) async {
+    final config = _configFromDraft(draft);
+    config.validate();
+    final sources = widget.sourceSettings;
+    if (config.enabled && sources != null) {
+      await sources.save(
+        sources.value.copyWith(
+          autoSwitch: false,
+          highestQuality: false,
+          sourceFirst: false,
+          entries: [
+            for (final entry in sources.value.entries)
+              SourceEntry(entry.id, entry.config.copyWith(enabled: false)),
+          ],
+        ),
+      );
+    }
+    if (config.enabled && widget.preferences.lxSource?.enabled == true) {
+      await widget.preferences.setLxSource(
+        widget.preferences.lxSource!.copyWith(enabled: false),
+      );
+    }
+    await widget.preferences.setCustomSource(config);
+    widget.onCustomSourceChanged?.call();
+    if (widget.quickExperienceRefinements && PlatformUtils.isWindows) {
+      ref.read(ikSourceUpdaterProvider)?.acceptHttpPolicy();
+    }
+    if (draft.token.trim().isEmpty) {
+      await widget.customSourceCredentials.deleteToken(config.id);
+    } else {
+      await widget.customSourceCredentials.writeToken(config.id, draft.token);
+    }
+    if (mounted) setState(() {});
+    return true;
+  }
+
+  Future<bool> _removeHttpSource(CustomSourceConfig current) async {
+    await widget.customSourceCredentials.deleteToken(
+      current.credentialRef ?? current.id,
+    );
+    await widget.preferences.deleteCustomSource();
+    widget.onCustomSourceChanged?.call();
+    if (mounted) setState(() {});
+    return true;
   }
 
   Future<void> _local() async {
@@ -2647,23 +3736,94 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
     if (widget.redesign) {
       final localLikes = ref.watch(likesProvider);
       final pages = <Widget>[
-        IkHomePage(
-          workspace: widget.workspace,
-          alignToDesign: widget.alignToDesign,
-          onNavigate: (path) => context.push(path),
-          onPlayer: _openPlayer,
-          onPlay: _play,
-          onMore: _ikSongMore,
-          onMoreWithContext: widget.workspace && widget.alignToDesign
-              ? (buttonContext, song) =>
-                    _ikSongMore(song, menuContext: buttonContext)
-              : null,
-        ),
+        if (widget.mobileExperience)
+          IkDiscoveryCatalogPage(
+            key: const ValueKey('ik-mobile-discovery'),
+            compactPlatformSelector: true,
+            onNavigate: (path) => context.push(path),
+            header: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Card(
+                  elevation: 0,
+                  color: Theme.of(context).colorScheme.primaryContainer,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: () => context.push('/daily'),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 12,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(IkMobileStrings.daily),
+                          const SizedBox(height: 4),
+                          Text(
+                            IkMobileStrings.dailyHint,
+                            style: Theme.of(context).textTheme.headlineSmall,
+                          ),
+                          const SizedBox(height: 8),
+                          const Row(
+                            children: [
+                              Text(IkMobileStrings.listen),
+                              SizedBox(width: 8),
+                              Icon(Icons.arrow_forward_rounded),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                Wrap(
+                  spacing: 12,
+                  children: [
+                    TextButton.icon(
+                      onPressed: () => context.push('/new-songs'),
+                      icon: const Icon(Icons.album_outlined),
+                      label: const Text(IkMobileStrings.newSongs),
+                    ),
+                    TextButton.icon(
+                      onPressed: () => context.push('/toplists'),
+                      icon: const Icon(Icons.leaderboard_outlined),
+                      label: const Text(IkMobileStrings.toplists),
+                    ),
+                  ],
+                ),
+                if (ikAndroidPagePreviewEnabled) ...[
+                  const SizedBox(height: 12),
+                  IkDiscoveryRadios(onPlay: _play, onMore: _ikSongMore),
+                ],
+              ],
+            ),
+          )
+        else
+          IkHomePage(
+            radioDiscovery: _windowsPagePreview,
+            refinedRecommendations: widget.quickExperienceRefinements,
+            workspace: widget.workspace,
+            alignToDesign: widget.alignToDesign,
+            recommendationsInDiscovery: widget.workspacePageRefinements,
+            onNavigate: (path) => context.push(path),
+            onPlayer: _openPlayer,
+            onPlay: _play,
+            onMore: _ikSongMore,
+            onMoreWithContext: widget.workspace && widget.alignToDesign
+                ? (buttonContext, song) =>
+                      _ikSongMore(song, menuContext: buttonContext)
+                : null,
+          ),
         if (widget.workspace)
           IkSearchWorkspace(
+            platformResultTabs: widget.quickExperienceRefinements,
+            searchBelowTitle: _windowsPagePreview,
             alignToDesign: widget.alignToDesign,
+            recommendationsInDiscovery: widget.workspacePageRefinements,
+            fullRecommendations: _refinePageInteractions,
             compactDiscovery: widget.alignToDesign,
-            useSharedSearch: widget.alignToDesign,
+            useSharedSearch: widget.alignToDesign && !widget.mobileExperience,
             dismissSourceMenuOnBack: widget.dismissSourceMenuOnBack,
             search: _ikSearch,
             onPlay: _play,
@@ -2679,7 +3839,8 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
             onRetryHot: widget.alignToDesign
                 ? () => unawaited(_loadAlignedHotTerms())
                 : null,
-            recommendations: widget.alignToDesign
+            recommendations:
+                widget.alignToDesign && !widget.workspacePageRefinements
                 ? ref.watch(recommendationsProvider)
                 : null,
             loggedIn: widget.alignToDesign
@@ -2688,10 +3849,12 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
                       if (auth.isLoggedIn(platform)) platform,
                   }
                 : const {},
-            onBrowseRecommendations: widget.alignToDesign
+            onBrowseRecommendations:
+                widget.alignToDesign && !widget.workspacePageRefinements
                 ? () => context.push('/recommendations')
                 : null,
-            onRetryRecommendation: widget.alignToDesign
+            onRetryRecommendation:
+                widget.alignToDesign && !widget.workspacePageRefinements
                 ? (platform) => unawaited(
                     ref
                         .read(recommendationsProvider.notifier)
@@ -2714,7 +3877,17 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
           ),
         if (widget.workspace)
           IkLibraryWorkspace(
+            desktopLibraryLayout: _windowsPagePreview,
+            playlistArtwork:
+                widget.quickExperienceRefinements &&
+                (PlatformUtils.isWindows || ikAndroidPagePreviewEnabled),
+            compactSyncStatus: widget.quickExperienceRefinements,
             alignToDesign: widget.alignToDesign,
+            stableCategoryTabs: _refinePageInteractions,
+            contextualErrors: widget.workspacePageRefinements,
+            expiredPlatform: widget.workspacePageRefinements
+                ? auth.expiredPlatform
+                : null,
             simplifySources: widget.alignToDesign,
             libraries: _libraries,
             syncing: _syncing,
@@ -2730,14 +3903,20 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
                       _ikSongMore(song, menuContext: buttonContext)
                 : null,
             downloadsBuilder: widget.alignToDesign
-                ? (_) => _alignedDownloadsContent()
+                ? (_) => _alignedDownloadsContent(
+                    compactLibraryLayout: _windowsPagePreview,
+                  )
                 : null,
             onNavigate: (path) => context.push(path),
             onDownloads: _downloads,
-            onAccounts: () => setState(() {
-              _settingsSection = 'accounts';
-              _index = 4;
-            }),
+            onAccounts: widget.mobileExperience
+                ? () => context.push('/settings/accounts')
+                : widget.workspacePageRefinements
+                ? () => unawaited(_selectWorkspace(4, section: 'accounts'))
+                : () => setState(() {
+                    _settingsSection = 'accounts';
+                    _index = 4;
+                  }),
             localLikes: localLikes.songs,
             localLoading: localLikes.isLoading,
             localError: localLikes.error,
@@ -2769,7 +3948,13 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
           ),
         if (widget.workspace)
           IkRecentPage(
+            key: widget.mobileExperience
+                ? const ValueKey('ik-mobile-recent')
+                : null,
             alignToDesign: widget.alignToDesign,
+            contextActions:
+                widget.quickExperienceRefinements &&
+                (PlatformUtils.isWindows || widget.mobileExperience),
             onNavigate: (path) => context.push(path),
             onMore: _ikSongMore,
             onMoreWithContext: widget.alignToDesign
@@ -2777,35 +3962,100 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
                       _ikSongMore(song, menuContext: buttonContext)
                 : null,
           ),
-        widget.workspace ? _workspaceSettings() : _settingsPage(),
-      ];
-      if (widget.workspace) {
-        return Listener(
-          onPointerDown: (event) => _workspacePointer = event.position,
-          child: IkDesktopWorkspace(
-            alignToDesign: widget.alignToDesign,
-            mobileKeyboardLayout: widget.mobileKeyboardLayout,
-            onSearch: widget.alignToDesign
-                ? (query) {
-                    unawaited(_ikSearch.submit(query));
-                    setState(() => _index = 1);
+        widget.mobileExperience
+            ? IkMobileSettingsMenu(
+                onSection: (section) {
+                  if (section == 'sources' &&
+                      widget.sourceSettings != null &&
+                      widget.sourceEngine != null) {
+                    unawaited(_sourceCollection());
+                  } else {
+                    context.push('/settings/$section');
                   }
-                : null,
+                },
+                onSourceCatalog: () => context.push('/settings/sources'),
+              )
+            : widget.workspace
+            ? _workspaceSettings()
+            : _settingsPage(),
+      ];
+      if (widget.mobileExperience) {
+        return IkWorkspaceNavigation(
+          register: (owner, check) => _leaveChecks[owner] = check,
+          unregister: (owner) => _leaveChecks.remove(owner),
+          child: IkMobileShell(
             index: _index,
-            onSelect: (index) => setState(() => _index = index),
-            onAccount: () => setState(() {
-              _settingsSection = 'accounts';
-              _index = 4;
-            }),
+            onSelect: (index) => unawaited(_selectWorkspace(index)),
+            onBack: () => unawaited(_selectWorkspace(_mobileReturnIndex)),
+            onSettings: () => unawaited(_selectWorkspace(4)),
+            onAccount: () => context.push('/settings/accounts'),
+            onRecent: ikAndroidPagePreviewEnabled
+                ? () => unawaited(_selectWorkspace(3))
+                : null,
             pages: pages,
-            playbackBar: _workspacePlaybackBar(
-              alignToDesign: widget.alignToDesign,
+            miniPlayer: IkMobileMiniPlayer(
               onOpen: _openPlayer,
-              onAudio: () => setState(() {
-                _settingsSection = 'audio';
-                if (widget.alignToDesign) _settingsSectionRequest++;
-                _index = 4;
-              }),
+              onSongMore: (song) => unawaited(_ikSongMore(song)),
+            ),
+            routeBody: widget.routeBody,
+            showRouteBody: widget.routePath != '/' || _imperativePages > 0,
+          ),
+        );
+      }
+      if (widget.workspace) {
+        return IkWorkspaceNavigation(
+          register: (owner, check) => _leaveChecks[owner] = check,
+          unregister: (owner) => _leaveChecks.remove(owner),
+          child: Listener(
+            onPointerDown: (event) => _workspacePointer = event.position,
+            child: IkDesktopWorkspace(
+              searchPageOnly: _windowsPagePreview,
+              searchBelowTitle: _windowsPagePreview,
+              alignToDesign: widget.alignToDesign,
+              routeBody: widget.routeBody,
+              showRouteBody: widget.routePath != '/' || _imperativePages > 0,
+              fullPage: widget.routePath == '/player',
+              suspendHiddenPlaybackBar:
+                  widget.quickExperienceRefinements && PlatformUtils.isWindows,
+              mobileKeyboardLayout: widget.mobileKeyboardLayout,
+              onSearch: widget.alignToDesign
+                  ? widget.workspacePageRefinements
+                        ? (query) => unawaited(_searchWorkspace(query))
+                        : (query) {
+                            unawaited(_ikSearch.submit(query));
+                            setState(() => _index = 1);
+                          }
+                  : null,
+              index: _index,
+              onSelect: widget.workspacePageRefinements
+                  ? (index) => unawaited(_selectWorkspace(index))
+                  : (index) => setState(() => _index = index),
+              onAccount: widget.workspacePageRefinements
+                  ? () => unawaited(_selectWorkspace(4, section: 'accounts'))
+                  : () => setState(() {
+                      _settingsSection = 'accounts';
+                      _index = 4;
+                    }),
+              pages: pages,
+              playbackBar: _workspacePlaybackBar(
+                alignToDesign: widget.alignToDesign,
+                contextualErrors: widget.workspacePageRefinements,
+                noticeVisible: widget.routePath != '/player',
+                inlineLyrics:
+                    widget.quickExperienceRefinements &&
+                    PlatformUtils.isWindows,
+                balancedLayout:
+                    widget.quickExperienceRefinements &&
+                    PlatformUtils.isWindows,
+                onOpen: _openPlayer,
+                onAudio: widget.workspacePageRefinements
+                    ? () => unawaited(_selectWorkspace(4, section: 'audio'))
+                    : () => setState(() {
+                        _settingsSection = 'audio';
+                        if (widget.alignToDesign) _settingsSectionRequest++;
+                        _index = 4;
+                      }),
+              ),
             ),
           ),
         );

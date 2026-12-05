@@ -52,6 +52,7 @@ dependencies:
 
   # UI
   cached_network_image: ^3.4.1
+  palette_generator: 0.3.3+7
   shimmer: ^3.0.0
   flutter_svg: ^2.0.10+1
   # 液态玻璃（iOS 26）底栏与控件。1.0.0 起有破坏性重命名，
@@ -135,6 +136,14 @@ flutter:
     - assets/lx-runtime/pako-2.1.0.min.js
     - assets/lx-runtime/forge-LICENSE
     - assets/lx-runtime/pako-LICENSE
+    - assets/audio-effects/AOSP-LICENSE
+    - assets/audio-effects/Clear-impulse-NOTICE
+    - assets/audio-effects/FFTConvolver-LICENSE
+    - path: assets/audio-effects/android-presets/
+      platforms: [android]
+    - assets/fonts/PingFangSC-Regular.otf
+    - path: assets/lyrics-fonts/
+      platforms: [android]
 
   # Required by `flutter gen-l10n`: without it the tool refuses to emit
   # AppLocalizations ("Attempted to generate localizations code without having

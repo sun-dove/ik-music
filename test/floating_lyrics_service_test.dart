@@ -176,9 +176,10 @@ void main() {
     expect(source, contains('TextView.BufferType.SPANNABLE'));
     expect(source, contains('highlightProgress'));
     expect(source, contains('highlightRate'));
-    // Frames fill the gaps between the ~200ms Dart anchors.
+    // 原生绘帧跟随屏幕刷新，并沿有效时间线填补 Dart 采样间隔。
     expect(source, contains('runFrame'));
-    expect(source, contains('FRAME_INTERVAL_MS'));
+    expect(source, contains('Choreographer.getInstance().postFrameCallback'));
+    expect(source, contains('highlightTimeline'));
   });
 
   test('Android overlay does not stack a second highlighted lyric view', () {

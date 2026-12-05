@@ -72,6 +72,18 @@ class FloatingLyricsNotifier extends StateNotifier<FloatingLyricsSettings> {
     await _save(state.copyWith(fontSize: fontSize.clamp(14, 48)));
   }
 
+  Future<void> setSingleLine(bool singleLine) async {
+    await _save(state.copyWith(singleLine: singleLine));
+  }
+
+  Future<void> setFont({String? family, String? nativeFontFile}) async {
+    await _save(
+      state
+          .copyWith(resetFont: true)
+          .copyWith(fontFamily: family, nativeFontFile: nativeFontFile),
+    );
+  }
+
   Future<void> setStrokeWidth(double strokeWidth) async {
     await _save(state.copyWith(strokeWidth: strokeWidth.clamp(0, 2)));
   }
@@ -143,6 +155,7 @@ class FloatingLyricsSyncController {
   final bool strictDelivery;
   final String emptyText;
   final void Function(bool)? onDelivery;
+  final FloatingLyricsPayload Function()? sampledPayload;
   bool _disposed = false;
   final List<ProviderSubscription> _subscriptions = [];
   final List<StreamSubscription> _nativeSubscriptions = [];
@@ -158,8 +171,10 @@ class FloatingLyricsSyncController {
     FloatingLyricsService? service,
     DateTime Function()? now,
     this.strictDelivery = false,
+    bool queueTransport = false,
     this.emptyText = '',
     this.onDelivery,
+    this.sampledPayload,
   }) : _service = service ?? FloatingLyricsService.instance,
        _now = now ?? DateTime.now {
     _positionEstimator = LyricsProgressEstimator(now: _now);
@@ -244,10 +259,14 @@ class FloatingLyricsSyncController {
             await player.togglePlay();
             break;
           case FloatingLyricsControl.previous:
-            await player.skipToPrevious();
+            await (queueTransport
+                ? player.previousQueueEntry()
+                : player.skipToPrevious());
             break;
           case FloatingLyricsControl.next:
-            await player.skipToNext();
+            await (queueTransport
+                ? player.nextQueueEntry()
+                : player.skipToNext());
             break;
         }
       }),
@@ -407,6 +426,27 @@ class FloatingLyricsSyncController {
       return;
     }
 
+    final readSample = sampledPayload;
+    if (readSample != null) {
+      final allowed = await _service.canDrawOverlays();
+      if (_disposed || syncGeneration != _syncGeneration) return;
+      if (!allowed) {
+        onDelivery?.call(false);
+        return;
+      }
+      final latestSettings = _ref.read(floatingLyricsProvider);
+      if (!latestSettings.enabled) return;
+      final payload = readSample();
+      final signature = _nativeSignature(payload, latestSettings);
+      if (signature == _lastNativeSignature) return;
+      final delivered = await _service.update(payload, latestSettings);
+      if (_disposed || syncGeneration != _syncGeneration) return;
+      _lastPayload = payload;
+      if (delivered) _lastNativeSignature = signature;
+      onDelivery?.call(delivered);
+      return;
+    }
+
     final lyrics = _ref.read(lyricsProvider).valueOrNull;
     if (lyrics == null || lyrics.lines.isEmpty) {
       _updateSweepTimer(running: false);
@@ -522,11 +562,15 @@ class FloatingLyricsSyncController {
   ) {
     return [
       payload.text,
+      payload.lineKey ?? '',
+      payload.sessionKey ?? '',
+      payload.motionEnabled,
       payload.translation ?? '',
       payload.progress.clamp(0, 1),
       payload.nextText,
       payload.highlightProgress,
       payload.highlightRate,
+      if (payload.highlightTimeline != null) ...payload.highlightTimeline!,
       payload.isPlaying,
       payload.hasSong,
       settings.textColor.toARGB32(),
@@ -538,6 +582,9 @@ class FloatingLyricsSyncController {
       settings.width,
       settings.height,
       settings.isLocked,
+      settings.singleLine,
+      settings.fontFamily,
+      settings.nativeFontFile,
       // `positionY` is deliberately excluded: the native window owns the live
       // vertical offset and only reads the persisted value when it (re)creates
       // the overlay, so persisting a drag must not trigger another update.

@@ -13,6 +13,7 @@ class IkDesktopChannel {
                    std::function<void()> exit);
   ~IkDesktopChannel();
   void ShowInitial() { host_.ShowInitial(); }
+  bool close_to_tray() const { return host_.close_to_tray(); }
   std::optional<LRESULT> HandleMessage(UINT message, WPARAM wparam,
                                        LPARAM lparam) {
     return host_.HandleMessage(message, wparam, lparam);

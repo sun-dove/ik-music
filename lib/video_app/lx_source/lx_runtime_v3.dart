@@ -45,7 +45,16 @@ class LxSourceRuntimeV3 implements LxSourceEngine {
   final Future<Map<String, dynamic>> Function(String, CancelToken)? kugouInfo;
   static Future<String>? _assets;
   static int _serial = 0;
+  static int _timingSerial = 0;
   static final _random = Random.secure();
+  bool _classifyPlaybackHttp = false;
+  void Function(String, Map<String, Object?>)? _playbackTiming;
+
+  void enablePlaybackHttpClassification() => _classifyPlaybackHttp = true;
+
+  void enablePlaybackTiming(
+    void Function(String stage, Map<String, Object?> fields) callback,
+  ) => _playbackTiming = callback;
 
   Future<String> _vendors() => vendors != null
       ? Future.value(vendors!)
@@ -88,7 +97,28 @@ class LxSourceRuntimeV3 implements LxSourceEngine {
   }) async {
     final platform = lxPlatformV3(request.platform);
     final quality = lxQuality(request.quality);
+    final callback = request.purpose == CustomSourcePurpose.play
+        ? _playbackTiming
+        : null;
+    final clock = callback == null ? null : (Stopwatch()..start());
+    final timingId = callback == null ? null : 'lx-play-${++_timingSerial}';
+    void timing(String stage, [String? errorCode]) {
+      if (callback == null) return;
+      try {
+        callback(stage, {
+          'requestId': timingId,
+          'platform': platform,
+          'quality': quality,
+          'elapsedMs': clock!.elapsedMilliseconds,
+          'errorCode': ?errorCode,
+        });
+      } catch (_) {
+        // 诊断记录失败不影响取源。
+      }
+    }
+
     if (!(config.sources[platform]?.contains(quality) ?? false)) {
+      timing('error', 'quality');
       throw const LxSourceException(
         'quality',
         VideoStrings.customSourceQualityUnsupported,
@@ -107,6 +137,7 @@ class LxSourceRuntimeV3 implements LxSourceEngine {
         'albumId': request.song.albumId ?? request.song.album?.id ?? '',
       },
     };
+    timing('metadata.begin');
     if (request.platform == PlatformType.qq) {
       try {
         music.addAll(
@@ -115,27 +146,37 @@ class LxSourceRuntimeV3 implements LxSourceEngine {
               : await qqInfo?.call(request.song.id) ?? {},
         );
       } catch (_) {
+        timing('metadata.error', 'unavailable');
         // 缺详情时仍允许只需songmid的源；不伪造数字songId。
       }
     } else if (request.platform == PlatformType.kugou && kugouInfo != null) {
       try {
         music.addAll(await kugouInfo!(request.song.id, token));
       } catch (_) {
+        timing('metadata.error', 'unavailable');
         // 详情临时不可用时保留真实hash，不补造audio_id或高音质hash。
       }
     }
-    if (token.isCancelled) throw _cancelled;
+    timing('metadata.end');
+    if (token.isCancelled) {
+      timing('error', 'cancelled');
+      throw _cancelled;
+    }
     final state = await _run(
       config.script,
+      classifyPlaybackHttp:
+          _classifyPlaybackHttp && request.purpose == CustomSourcePurpose.play,
       request: {
         'action': 'musicUrl',
         'source': platform,
         'info': {'type': quality, 'musicInfo': music},
       },
       cancelToken: token,
+      timing: callback == null ? null : timing,
     );
     final value = state['result'];
     if (value is! String || value.length > 8192) {
+      timing('error', 'url');
       throw const LxSourceException('url', SourceStrings.invalidUrl);
     }
     return value;
@@ -150,6 +191,8 @@ class LxSourceRuntimeV3 implements LxSourceEngine {
     String script, {
     Map<String, dynamic>? request,
     CancelToken? cancelToken,
+    bool classifyPlaybackHttp = false,
+    void Function(String stage, [String? errorCode])? timing,
   }) async {
     final id = 'lx3-${DateTime.now().microsecondsSinceEpoch}-${++_serial}';
     var finished = false;
@@ -176,12 +219,17 @@ class LxSourceRuntimeV3 implements LxSourceEngine {
       }
     }
     Future<Map<String, dynamic>> execute() async {
+      timing?.call('sandbox.create.begin');
       await sandbox.create(id);
+      timing?.call('sandbox.create.end');
       if (finished) return {};
+      timing?.call('vendor.begin');
       await sandbox.evaluate(
         id,
         '${lxV2Prelude(await _vendors(), List.generate(65536, (_) => _random.nextInt(256)))}\n;"prepared";',
       );
+      timing?.call('vendor.end');
+      timing?.call('scriptInit.begin');
       await sandbox.evaluate(
         id,
         'globalThis.__lxScriptInfo=${jsonEncode(info)};"info";',
@@ -197,6 +245,7 @@ class LxSourceRuntimeV3 implements LxSourceEngine {
         id,
         '${lxV3Bootstrap(environment: environment)}\n;try {\n$script\n} catch (e) { __lxHost.loadError(e); }\n;"loaded";',
       );
+      timing?.call('scriptInit.loaded');
       while (!finished) {
         final state = jsonDecode(
           await sandbox.evaluate(id, '__lxHost.drain()'),
@@ -214,6 +263,16 @@ class LxSourceRuntimeV3 implements LxSourceEngine {
               VideoStrings.lxUnsupportedApi(missing[1]!),
             );
           }
+          if (classifyPlaybackHttp &&
+              networkFailure?.code == 'httpsRequired' &&
+              !resolving &&
+              state['ready'] != true) {
+            // 初始化明确失败且尚未声明任何能力，下一音质也会走同一启动路径。
+            throw const LxSourceException(
+              'httpsRequiredAtInit',
+              ExpandedStrings.sourceHttpUnsupported,
+            );
+          }
           throw networkFailure ??
               LxSourceException(
                 resolving ? 'resolve' : 'script',
@@ -224,9 +283,16 @@ class LxSourceRuntimeV3 implements LxSourceEngine {
         }
         if (state['ready'] == true) {
           if (request == null || (resolving && state['done'] == true)) {
+            if (resolving) timing?.call('musicUrl.result');
             return state;
           }
           if (!resolving) {
+            timing?.call('scriptInit.end');
+            if (classifyPlaybackHttp &&
+                networkFailure?.code == 'httpsRequired') {
+              // 脚本可自行回退，启动成功后不可把早先的 HTTP 错报给当前档位。
+              networkFailure = null;
+            }
             final qualities = _sources(state)[request['source']];
             if (!(qualities?.contains((request['info'] as Map)['type']) ??
                 false)) {
@@ -235,6 +301,7 @@ class LxSourceRuntimeV3 implements LxSourceEngine {
                 VideoStrings.customSourceQualityUnsupported,
               );
             }
+            timing?.call('musicUrl.begin');
             await sandbox.evaluate(
               id,
               '__lxHost.resolve(${jsonEncode(request)});"requested";',
@@ -274,8 +341,8 @@ class LxSourceRuntimeV3 implements LxSourceEngine {
                   ExpandedStrings.sourceRateLimited,
                 );
               } else if (response['error'] == 'https_required') {
-                networkFailure = const LxSourceException(
-                  'network',
+                networkFailure = LxSourceException(
+                  classifyPlaybackHttp ? 'httpsRequired' : 'network',
                   ExpandedStrings.sourceHttpUnsupported,
                 );
               } else if (response['error'] != null) {
@@ -313,17 +380,24 @@ class LxSourceRuntimeV3 implements LxSourceEngine {
         if (cancelToken != null)
           cancelToken.whenCancel.then((_) => throw _cancelled),
       ]).timeout(timeout);
-    } on LxSourceException {
+    } on LxSourceException catch (error) {
+      timing?.call('error', error.code);
       rethrow;
     } on TimeoutException {
+      timing?.call('error', networkFailure?.code ?? 'timeout');
       throw networkFailure ??
           const LxSourceException('timeout', VideoStrings.lxTimedOut);
     } on MissingPluginException {
+      timing?.call('error', 'unsupported');
       throw const LxSourceException(
         'unsupported',
         VideoStrings.lxDeviceUnsupported,
       );
     } on PlatformException catch (error) {
+      timing?.call(
+        'error',
+        error.code == 'unsupported' ? 'unsupported' : 'script',
+      );
       throw LxSourceException(
         error.code == 'unsupported' ? 'unsupported' : 'script',
         error.code == 'unsupported'
@@ -331,15 +405,18 @@ class LxSourceRuntimeV3 implements LxSourceEngine {
             : VideoStrings.lxScriptFailed,
       );
     } catch (_) {
+      timing?.call('error', 'script');
       throw const LxSourceException('script', VideoStrings.lxScriptFailed);
     } finally {
       finished = true;
       for (final token in requests.values) {
         token.cancel();
       }
+      timing?.call('close.begin');
       try {
         await sandbox.close(id);
       } catch (_) {}
+      timing?.call('close.end');
     }
   }
 

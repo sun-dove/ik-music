@@ -4,13 +4,30 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../features/audio_effects/presentation/providers/audio_effects_provider.dart';
+import '../../features/player/data/playback_notification_service.dart';
 import '../../features/player/presentation/providers/player_provider.dart';
+import '../../l10n/ik_runtime_strings.dart';
+import 'mobile/ik_mobile_preview.dart';
 
 enum IkAudioStatus { idle, applying, applied, unsupported, failed }
 
 class IkAudioState {
-  const IkAudioState(this.status);
+  const IkAudioState(this.status) : waitingForPlayback = false;
+  const IkAudioState.waiting()
+    : status = IkAudioStatus.idle,
+      waitingForPlayback = true;
   final IkAudioStatus status;
+  final bool waitingForPlayback;
+
+  String get message => waitingForPlayback
+      ? IkRuntimeStrings.audioWaiting
+      : switch (status) {
+          IkAudioStatus.idle ||
+          IkAudioStatus.applying => IkRuntimeStrings.audioApplying,
+          IkAudioStatus.applied => IkRuntimeStrings.audioApplied,
+          IkAudioStatus.unsupported => IkRuntimeStrings.audioUnsupported,
+          IkAudioStatus.failed => IkRuntimeStrings.audioApplyFailed,
+        };
 }
 
 final ikAudioRuntimeProvider =
@@ -21,6 +38,29 @@ final ikAudioRuntimeProvider =
             player.setFadeOptions(enabled: enabled, duration: duration),
         applyEqualizer: player.applyEqualizerSettingsVerified,
       );
+      if (ikAndroidPagePreviewEnabled) {
+        final audio = AudioServicePlayerController.instance;
+        coordinator.waitForPlaybackWhen(
+          () =>
+              (audio.activeAndroidAudioSessionId ?? 0) <= 0 &&
+              !ref.read(playerProvider).isPlaying,
+        );
+        final sessions = audio.activeAndroidAudioSessionIds.listen(
+          (id) {
+            if ((id ?? 0) > 0) unawaited(coordinator.applyWaitingEqualizer());
+          },
+          onError: (Object _) {
+            // 播放错误由播放器报告。下一次开始播放仍可唤起待用曲线。
+          },
+        );
+        ref.onDispose(sessions.cancel);
+        ref.listen(playerProvider.select((state) => state.isPlaying), (
+          _,
+          playing,
+        ) {
+          if (playing) unawaited(coordinator.applyWaitingEqualizer());
+        });
+      }
       ref.listen(
         audioEffectsSettingsProvider,
         (_, next) => unawaited(coordinator.apply(next)),
@@ -38,7 +78,15 @@ class IkAudioCoordinator extends StateNotifier<IkAudioState> {
   final void Function(bool, Duration) setFade;
   final Future<void> Function(AudioEffectsSettings) applyEqualizer;
   AudioEffectsSettings? _last;
+  bool Function()? _shouldWaitForPlayback;
   int _generation = 0;
+
+  void waitForPlaybackWhen(bool Function() shouldWait) =>
+      _shouldWaitForPlayback = shouldWait;
+
+  Future<void> applyWaitingEqualizer() async {
+    if (mounted && state.waitingForPlayback) await apply(_last!, force: true);
+  }
 
   Future<void> apply(AudioEffectsSettings next, {bool force = false}) async {
     if (!mounted) return;
@@ -57,6 +105,13 @@ class IkAudioCoordinator extends StateNotifier<IkAudioState> {
       return;
     }
     final generation = ++_generation;
+    // 平直及关闭走后端的旁路，只有需要实际增益的曲线依赖会话参数。
+    if (_shouldWaitForPlayback?.call() == true &&
+        next.equalizerEnabled &&
+        next.effectiveEqualizerBandGains.any((gain) => gain.abs() >= 0.01)) {
+      state = const IkAudioState.waiting();
+      return;
+    }
     state = const IkAudioState(IkAudioStatus.applying);
     try {
       await applyEqualizer(next);

@@ -205,6 +205,7 @@ GoRouter createIkRouter({
           (p, id) => PlaylistDetailPage(
             platform: p,
             playlistId: id,
+            cloudListId: state.uri.queryParameters['cloudListId'],
             playlistName:
                 state.uri.queryParameters['name'] ?? IkStrings.playlists,
             coverUrl: state.uri.queryParameters['cover'],

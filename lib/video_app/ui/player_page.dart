@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../../lyrics/models/lyrics_line.dart';
 import '../../models/song.dart';
+import '../ik/ik_artwork_backdrop.dart';
 import 'video_shell.dart';
 import 'video_theme.dart';
 
@@ -36,6 +37,7 @@ class VideoPlayerPage extends StatefulWidget {
     required this.onMode,
     this.onQuality,
     this.sourceStatus,
+    this.enableArtworkBackdrop = false,
   });
   final Song song;
   final Duration position;
@@ -57,6 +59,7 @@ class VideoPlayerPage extends StatefulWidget {
   final VoidCallback onMode;
   final VoidCallback? onQuality;
   final Widget? sourceStatus;
+  final bool enableArtworkBackdrop;
   @override
   State<VideoPlayerPage> createState() => _VideoPlayerPageState();
 }
@@ -118,6 +121,17 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
                     errorBuilder: (_, _, _) => const SizedBox.shrink(),
                   ),
                 ),
+              ),
+            ),
+          if (widget.enableArtworkBackdrop)
+            Positioned.fill(
+              child: IkArtworkBackdrop.palette(
+                cover: widget.song.coverUrl?.isNotEmpty == true
+                    ? NetworkImage(widget.song.coverUrl!)
+                    : null,
+                identity:
+                    '${widget.song.platform.name}:${widget.song.id}:${widget.song.coverUrl ?? ''}',
+                child: const SizedBox.expand(),
               ),
             ),
           SafeArea(
@@ -355,16 +369,18 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
                               backgroundColor: VideoTheme.primary,
                               disabledBackgroundColor: VideoTheme.primary
                                   .withValues(alpha: .55),
-                              foregroundColor: Colors.white,
+                              foregroundColor: Theme.of(context)
+                                  .colorScheme
+                                  .onPrimary,
                               fixedSize: const Size(62, 62),
                             ),
                             icon: widget.isLoading
-                                ? const SizedBox(
+                                ? SizedBox(
                                     width: 22,
                                     height: 22,
                                     child: CircularProgressIndicator(
                                       strokeWidth: 2,
-                                      color: Colors.white,
+                                      color: textColor,
                                     ),
                                   )
                                 : Icon(

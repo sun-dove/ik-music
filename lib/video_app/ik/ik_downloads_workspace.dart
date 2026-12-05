@@ -5,12 +5,15 @@ import '../../l10n/ik_downloads_alignment_strings.dart';
 import '../../l10n/video_strings.dart';
 import '../ui/catalog_pages.dart';
 import '../ui/video_shell.dart';
+import '../ui/video_theme.dart';
+import 'mobile/ik_mobile_scope.dart';
 
 class IkDownloadsWorkspace extends StatefulWidget {
   const IkDownloadsWorkspace({
     super.key,
     required this.tasks,
     this.queueBlockedReason,
+    this.compactLibraryLayout = false,
     required this.onDirectory,
     required this.onPause,
     required this.onResume,
@@ -23,6 +26,7 @@ class IkDownloadsWorkspace extends StatefulWidget {
   });
   final List<DownloadTask> tasks;
   final String? queueBlockedReason;
+  final bool compactLibraryLayout;
   final VoidCallback onDirectory;
   final Future<void> Function(DownloadTask) onPause,
       onResume,
@@ -48,6 +52,9 @@ class _IkDownloadsWorkspaceState extends State<IkDownloadsWorkspace> {
   final _busy = <String>{};
   final _errors = <String, String>{};
   bool _batchBusy = false;
+  bool get _compactLayout =>
+      widget.compactLibraryLayout ||
+      IkMobileScope.of(context)?.refinedPages == true;
 
   String _groupFor(DownloadTask task) => switch (task.status) {
     DownloadStatus.completed => 'completed',
@@ -129,87 +136,104 @@ class _IkDownloadsWorkspaceState extends State<IkDownloadsWorkspace> {
       (task) =>
           task.status == DownloadStatus.paused && !_busy.contains(task.id),
     );
+    final compact = _compactLayout;
+    final groups = Wrap(
+      spacing: 8,
+      runSpacing: compact ? 4 : 8,
+      children: [
+        for (final group in _groups.entries)
+          ChoiceChip(
+            key: ValueKey('ik-downloads-group-${group.key}'),
+            selected: _group == group.key,
+            label: Text(
+              IkDownloadsAlignmentStrings.group(
+                group.value,
+                counts[group.key]!,
+              ),
+            ),
+            onSelected: (_) => setState(() {
+              _group = group.key;
+              _expanded = null;
+            }),
+          ),
+      ],
+    );
+    final actions = Wrap(
+      spacing: 8,
+      runSpacing: compact ? 4 : 8,
+      crossAxisAlignment: compact
+          ? WrapCrossAlignment.center
+          : WrapCrossAlignment.start,
+      children: [
+        OutlinedButton.icon(
+          key: const ValueKey('ik-downloads-directory'),
+          onPressed: widget.onDirectory,
+          icon: const Icon(Icons.folder_outlined, size: 18),
+          label: const Text(VideoStrings.storageLocation),
+        ),
+        if (_group == 'current' && (!compact || canPause || canResume)) ...[
+          OutlinedButton(
+            key: const ValueKey('ik-downloads-pause-all'),
+            onPressed: !_batchBusy && canPause
+                ? () => _batch(DownloadStatus.downloading, widget.onPause)
+                : null,
+            child: const Text(IkDownloadsAlignmentStrings.pauseAll),
+          ),
+          OutlinedButton(
+            key: const ValueKey('ik-downloads-resume-all'),
+            onPressed: !_batchBusy && canResume
+                ? () => _batch(DownloadStatus.paused, widget.onResume)
+                : null,
+            child: const Text(IkDownloadsAlignmentStrings.resumeAll),
+          ),
+        ],
+      ],
+    );
     return LayoutBuilder(
       builder: (context, size) {
-        final inset = size.maxWidth < 580 ? 16.0 : 28.0;
+        final inset = size.maxWidth < 580
+            ? 16.0
+            : compact
+            ? 24.0
+            : 28.0;
         return CustomScrollView(
           slivers: [
             SliverPadding(
-              padding: EdgeInsets.fromLTRB(inset, 24, inset, 18),
+              padding: EdgeInsets.fromLTRB(
+                inset,
+                compact ? 8 : 24,
+                inset,
+                compact ? 8 : 18,
+              ),
               sliver: SliverToBoxAdapter(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      VideoStrings.downloadManagement,
-                      style: Theme.of(context).textTheme.headlineMedium,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      IkDownloadsAlignmentStrings.hint,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 20),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final group in _groups.entries)
-                          ChoiceChip(
-                            key: ValueKey('ik-downloads-group-${group.key}'),
-                            selected: _group == group.key,
-                            label: Text(
-                              IkDownloadsAlignmentStrings.group(
-                                group.value,
-                                counts[group.key]!,
-                              ),
-                            ),
-                            onSelected: (_) => setState(() {
-                              _group = group.key;
-                              _expanded = null;
-                            }),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        OutlinedButton.icon(
-                          key: const ValueKey('ik-downloads-directory'),
-                          onPressed: widget.onDirectory,
-                          icon: const Icon(Icons.folder_outlined, size: 18),
-                          label: const Text(VideoStrings.storageLocation),
+                    if (!compact) ...[
+                      Text(
+                        VideoStrings.downloadManagement,
+                        style: Theme.of(context).textTheme.headlineMedium,
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        IkDownloadsAlignmentStrings.hint,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      const SizedBox(height: 20),
+                      groups,
+                      const SizedBox(height: 14),
+                      actions,
+                    ] else
+                      SizedBox(
+                        width: double.infinity,
+                        child: Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 12,
+                          runSpacing: 4,
+                          children: [groups, actions],
                         ),
-                        if (_group == 'current') ...[
-                          OutlinedButton(
-                            key: const ValueKey('ik-downloads-pause-all'),
-                            onPressed: !_batchBusy && canPause
-                                ? () => _batch(
-                                    DownloadStatus.downloading,
-                                    widget.onPause,
-                                  )
-                                : null,
-                            child: const Text(
-                              IkDownloadsAlignmentStrings.pauseAll,
-                            ),
-                          ),
-                          OutlinedButton(
-                            key: const ValueKey('ik-downloads-resume-all'),
-                            onPressed: !_batchBusy && canResume
-                                ? () => _batch(
-                                    DownloadStatus.paused,
-                                    widget.onResume,
-                                  )
-                                : null,
-                            child: const Text(
-                              IkDownloadsAlignmentStrings.resumeAll,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
+                      ),
                     if (widget.queueBlockedReason != null)
                       Container(
                         width: double.infinity,
@@ -349,8 +373,8 @@ class _IkDownloadsWorkspaceState extends State<IkDownloadsWorkspace> {
     );
     return Container(
       key: ValueKey('ik-download-row-${task.id}'),
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(16),
+      margin: EdgeInsets.only(bottom: _compactLayout ? 6 : 10),
+      padding: EdgeInsets.all(_compactLayout ? 10 : 16),
       decoration: BoxDecoration(
         color: scheme.surface,
         borderRadius: BorderRadius.circular(11),
@@ -408,7 +432,10 @@ class _IkDownloadsWorkspaceState extends State<IkDownloadsWorkspace> {
               padding: const EdgeInsets.only(top: 8),
               child: Text(
                 IkDownloadsAlignmentStrings.processing,
-                style: TextStyle(fontSize: 12, color: scheme.primary),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: VideoTheme.textAccent(context),
+                ),
               ),
             ),
           if (_errors[task.id] != null)

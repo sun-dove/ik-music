@@ -187,6 +187,7 @@ final appRouter = GoRouter(
                 platform: platform,
                 playlistId: state.pathParameters['id']!,
                 playlistName: state.uri.queryParameters['name'] ?? '歌单',
+                cloudListId: state.uri.queryParameters['cloudListId'],
                 coverUrl: state.uri.queryParameters['cover'],
               ),
             );

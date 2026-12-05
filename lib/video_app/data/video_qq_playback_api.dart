@@ -214,3 +214,221 @@ class VideoQqPlaybackApi extends VideoQqApi {
     return response;
   }
 }
+
+class _PublicStandardAttempt {
+  _PublicStandardAttempt(this.songId, this.token);
+  final String songId;
+  final CancelToken token;
+  String? publicMid;
+}
+
+class IkPublicStandardQqApi extends VideoQqPlaybackApi {
+  IkPublicStandardQqApi({required Dio dio}) : super(dio: dio);
+
+  static final _scope = Object();
+  static final _attempt = Object();
+  static final _cdn = RegExp(
+    r'^(https?)://((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+qqmusic\.qq\.com)(/[a-z0-9_./-]*)?$',
+    caseSensitive: false,
+  );
+  static final _relativeMedia = RegExp(
+    r'^/?(?:[a-zA-Z0-9_-]+/)*M500[a-zA-Z0-9_-]+\.mp3$',
+  );
+
+  Future<T> withPublicStandardPlayback<T>(
+    CancelToken token,
+    Future<T> Function() request,
+  ) => runZoned(
+    () => withCancellation(token, request),
+    zoneValues: {_scope: token},
+  );
+
+  bool get _anonymous =>
+      (cookie?.isEmpty ?? true) &&
+      !_requestDio!.options.headers.entries.any(
+        (entry) =>
+            (entry.key.toLowerCase() == 'cookie' ||
+                entry.key.toLowerCase() == 'authorization') &&
+            entry.value != null &&
+            entry.value != '',
+      );
+
+  @override
+  Future<Map<String, dynamic>> getSongUrl(
+    String songMid, {
+    AudioLevel quality = AudioLevel.low,
+  }) {
+    final token = Zone.current[_scope];
+    if (token is! CancelToken || quality != AudioLevel.low || !_anonymous) {
+      return super.getSongUrl(songMid, quality: quality);
+    }
+    return runZoned(
+      () => super.getSongUrl(songMid, quality: quality),
+      zoneValues: {_attempt: _PublicStandardAttempt(songMid, token)},
+    );
+  }
+
+  @override
+  Future<QqSongMetadata?> ensureMetadata(String id) async {
+    final attempt = Zone.current[_attempt];
+    if (attempt is! _PublicStandardAttempt ||
+        attempt.songId != id ||
+        !_anonymous) {
+      return super.ensureMetadata(id);
+    }
+    if (attempt.token.isCancelled) throw attempt.token.cancelError!;
+    final number = int.tryParse(id);
+    final details = await super.musicu({
+      'comm': {'ct': 19, 'cv': 1845},
+      'req_0': {
+        'module': 'music.pf_song_detail_svr',
+        'method': 'get_song_detail_yqq',
+        'param': {if (number == null) 'song_mid': id else 'song_id': number},
+      },
+    });
+    final module = details['req_0'];
+    final payload = module is Map ? module['data'] : null;
+    final track = payload is Map ? payload['track_info'] : null;
+    final pay = track is Map ? track['pay'] : null;
+    final mid = track is Map ? track['mid'] : null;
+    if (_ok(details['code']) &&
+        module is Map &&
+        _ok(module['code']) &&
+        track is Map &&
+        track['file'] is Map &&
+        mid is String &&
+        mid.isNotEmpty &&
+        (number == null ? mid == id : '${track['id']}' == '$number') &&
+        pay is Map &&
+        _ok(pay['pay_play']) &&
+        _anonymous &&
+        !attempt.token.isCancelled) {
+      attempt.publicMid = mid;
+    }
+    return metadata.lookup(id);
+  }
+
+  @override
+  Future<Map<String, dynamic>> musicu(Map<String, dynamic> data) async {
+    final attempt = Zone.current[_attempt];
+    final request = data['req_1'];
+    final param = request is Map ? request['param'] : null;
+    final mids = param is Map ? param['songmid'] : null;
+    final files = param is Map ? param['filename'] : null;
+    if (attempt is! _PublicStandardAttempt ||
+        attempt.publicMid == null ||
+        !_anonymous ||
+        request is! Map ||
+        request['module'] != 'music.vkey.GetVkey' ||
+        request['method'] != 'UrlGetVkey' ||
+        param is! Map ||
+        param['uin'] != '0' ||
+        data['comm']?['authst'] != null ||
+        data.containsKey('req_0') ||
+        mids is! List ||
+        mids.length != 1 ||
+        attempt.publicMid != mids.single ||
+        files is! List ||
+        files.length != 1 ||
+        !(files.single is String &&
+            (files.single as String).startsWith('M500'))) {
+      return super.musicu(data);
+    }
+    final token = attempt.token;
+    if (token.isCancelled) throw token.cancelError!;
+    final response = await super.musicu({
+      ...data,
+      'req_0': {
+        'module': 'CDN.SrfCdnDispatchServer',
+        'method': 'GetCdnDispatch',
+        'param': {'guid': param['guid'], 'calltype': 0, 'userip': ''},
+      },
+    });
+    if (token.isCancelled) throw token.cancelError!;
+    if (!_anonymous) throw SongNotAvailableException(platform: 'QQ');
+    final module = response['req_1'];
+    final outer = int.tryParse('${response['code']}');
+    final inner = module is Map ? int.tryParse('${module['code']}') : null;
+    if (outer != null && outer != 0 || inner != null && inner != 0) {
+      return response;
+    }
+    if (outer == null || inner == null || module is! Map) {
+      throw SongNotAvailableException(platform: 'QQ');
+    }
+    final payload = module['data'];
+    final entries = payload is Map ? payload['midurlinfo'] : null;
+    if (entries is! List || entries.length != 1 || entries.single is! Map) {
+      throw SongNotAvailableException(platform: 'QQ');
+    }
+    final entry = entries.single as Map;
+    if (entry['freeTrialInfo'] != null) return response;
+    final raw = entry['purl'];
+    if (!_ok(entry['result']) ||
+        (entry['songmid'] != null && entry['songmid'] != attempt.publicMid) ||
+        raw is! String ||
+        raw.isEmpty) {
+      throw SongNotAvailableException(platform: 'QQ');
+    }
+    final address = Uri.tryParse(raw);
+    if (address == null || raw.contains(RegExp(r'[\x00-\x20\x7f\\#]'))) {
+      throw SongNotAvailableException(platform: 'QQ');
+    }
+    if (address.hasScheme) {
+      if (!address.isScheme('https') ||
+          !raw.toLowerCase().startsWith('https://')) {
+        throw SongNotAvailableException(platform: 'QQ');
+      }
+      final slash = raw.indexOf('/', 'https://'.length);
+      if (slash >= 0 &&
+          _cdn.hasMatch(raw.substring(0, slash)) &&
+          _relativeMedia.hasMatch(raw.substring(slash).split('?').first)) {
+        return response;
+      }
+      throw SongNotAvailableException(platform: 'QQ');
+    }
+    if (address.hasAuthority ||
+        !_relativeMedia.hasMatch(raw.split('?').first)) {
+      throw SongNotAvailableException(platform: 'QQ');
+    }
+    final dispatch = response['req_0'];
+    final routed =
+        dispatch is Map && _ok(dispatch['code']) && dispatch['data'] is Map
+        ? dispatch['data']['sip']
+        : null;
+    final primary = payload['sip'];
+    final bases = [
+      if (primary is List) ...primary.whereType<String>(),
+      if (routed is List) ...routed.whereType<String>(),
+    ];
+    for (final scheme in ['https', 'http']) {
+      for (final base in bases) {
+        final match = _cdn.firstMatch(base);
+        if (match == null || match.group(1)!.toLowerCase() != scheme) continue;
+        final path = match.group(3) ?? '/';
+        if (path.split('/').any((piece) => piece == '..' || piece == '.')) {
+          continue;
+        }
+        final directory = raw.startsWith('/')
+            ? ''
+            : path.endsWith('/')
+            ? path
+            : '$path/';
+        return {
+          ...response,
+          'req_1': {
+            ...module,
+            'data': {
+              ...payload,
+              'midurlinfo': [
+                {...entry, 'purl': 'https://${match.group(2)}$directory$raw'},
+              ],
+            },
+          },
+        };
+      }
+    }
+    throw SongNotAvailableException(platform: 'QQ');
+  }
+
+  static bool _ok(Object? code) => code == 0 || code == '0';
+}

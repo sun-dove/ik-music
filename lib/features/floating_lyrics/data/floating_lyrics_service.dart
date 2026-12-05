@@ -18,6 +18,14 @@ class FloatingLyricsService {
 
   static final instance = FloatingLyricsService._();
 
+  /// 新入口仅扩展请求内容，原生事件仍由原 singleton 唯一接收。
+  factory FloatingLyricsService.withPayloadAdapter(
+    Map<String, Object?> Function(FloatingLyricsPayload, FloatingLyricsSettings)
+    adapt,
+  ) => _AdaptedFloatingLyricsService(instance, adapt);
+
+  FloatingLyricsService._delegated(this._channel);
+
   final MethodChannel _channel;
   final _closedByUserController = StreamController<void>.broadcast();
   final _lockChangedController = StreamController<bool>.broadcast();
@@ -28,6 +36,9 @@ class FloatingLyricsService {
   final _controlRequestedController =
       StreamController<FloatingLyricsControl>.broadcast();
   final _positionChangedController = StreamController<double>.broadcast();
+  final _settingsRequestedController = StreamController<void>.broadcast();
+  final _fontStepController = StreamController<int>.broadcast();
+  Stream<int> get fontStepStream => _fontStepController.stream;
 
   Stream<void> get closedByUserStream => _closedByUserController.stream;
 
@@ -48,10 +59,23 @@ class FloatingLyricsService {
   /// Fired once per completed vertical drag, in physical pixels.
   Stream<double> get positionChangedStream => _positionChangedController.stream;
 
+  /// 只在新版桌面歌词设置按钮被点击时发送，不占用播放控制 action。
+  Stream<void> get settingsRequestedStream =>
+      _settingsRequestedController.stream;
+
   Future<void> _handleNativeCall(MethodCall call) async {
     switch (call.method) {
       case 'closedByUser':
         _closedByUserController.add(null);
+        break;
+      case 'settingsRequested':
+        _settingsRequestedController.add(null);
+        break;
+      case 'adjustFontSize':
+        final step = call.arguments;
+        if (step is int && (step == -1 || step == 1)) {
+          _fontStepController.add(step);
+        }
         break;
       case 'lockChanged':
         final locked = call.arguments;
@@ -141,4 +165,51 @@ class FloatingLyricsService {
   Future<bool> hide() async {
     return await _invokeOptional<bool>('hide') ?? false;
   }
+}
+
+class _AdaptedFloatingLyricsService extends FloatingLyricsService {
+  _AdaptedFloatingLyricsService(FloatingLyricsService delegate, this._adapt)
+    : _delegate = delegate,
+      super._delegated(delegate._channel);
+
+  final FloatingLyricsService _delegate;
+  final Map<String, Object?> Function(
+    FloatingLyricsPayload,
+    FloatingLyricsSettings,
+  )
+  _adapt;
+
+  @override
+  Stream<void> get closedByUserStream => _delegate.closedByUserStream;
+  @override
+  Stream<bool> get lockChangedStream => _delegate.lockChangedStream;
+  @override
+  Stream<({int width, int height})> get windowResizedStream =>
+      _delegate.windowResizedStream;
+  @override
+  Stream<({Color highlightColor, double fontSize})> get styleChangedStream =>
+      _delegate.styleChangedStream;
+  @override
+  Stream<FloatingLyricsControl> get controlRequestedStream =>
+      _delegate.controlRequestedStream;
+  @override
+  Stream<double> get positionChangedStream => _delegate.positionChangedStream;
+  @override
+  Stream<void> get settingsRequestedStream => _delegate.settingsRequestedStream;
+  @override
+  Stream<int> get fontStepStream => _delegate.fontStepStream;
+
+  @override
+  Future<bool> show(
+    FloatingLyricsPayload payload,
+    FloatingLyricsSettings settings,
+  ) async =>
+      await _invokeOptional<bool>('show', _adapt(payload, settings)) ?? false;
+
+  @override
+  Future<bool> update(
+    FloatingLyricsPayload payload,
+    FloatingLyricsSettings settings,
+  ) async =>
+      await _invokeOptional<bool>('update', _adapt(payload, settings)) ?? false;
 }

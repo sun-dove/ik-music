@@ -6,13 +6,27 @@ import '../../features/player/presentation/providers/player_provider.dart';
 
 final ikDesktopProvider = Provider<IkDesktopController?>((ref) => null);
 
+enum _TrayMode { none, minimizeAndClose, closeOnly }
+
 class IkDesktopController extends ChangeNotifier {
   IkDesktopController({
     required this.onCommand,
     this.channel = const MethodChannel('sun-dove.yueyin/ik-desktop'),
-  });
+  }) : _trayMode = _TrayMode.none;
+  IkDesktopController.backgroundTray({
+    required this.onCommand,
+    this.channel = const MethodChannel('sun-dove.yueyin/ik-desktop'),
+  }) : _trayMode = _TrayMode.minimizeAndClose;
+  IkDesktopController.closeToTray({
+    required this.onCommand,
+    this.channel = const MethodChannel('sun-dove.yueyin/ik-desktop'),
+  }) : _trayMode = _TrayMode.closeOnly;
   final Future<void> Function(String) onCommand;
   final MethodChannel channel;
+  final _TrayMode _trayMode;
+  bool get backgroundTrayRequested => _trayMode != _TrayMode.none;
+  bool get keepsTaskbarOnMinimize => _trayMode == _TrayMode.closeOnly;
+  bool backgroundTrayAvailable = false;
   bool available = false;
   bool connecting = false;
   bool tray = false, media = false, windowMemory = false;
@@ -34,7 +48,10 @@ class IkDesktopController extends ChangeNotifier {
     });
     try {
       available = await channel.invokeMethod<bool>('initialize') == true;
-      if (available) await _readCapabilities();
+      if (available) {
+        await _readCapabilities();
+        if (backgroundTrayRequested) await configureBackgroundTray();
+      }
     } on PlatformException {
       available = false;
     } on MissingPluginException {
@@ -48,11 +65,29 @@ class IkDesktopController extends ChangeNotifier {
     if (available && latest != null) await update(latest);
   }
 
+  Future<bool> configureBackgroundTray() async {
+    if (!available || _disposed) return false;
+    try {
+      final configured = keepsTaskbarOnMinimize
+          ? await channel.invokeMethod<bool>('configureCloseToTray')
+          : await channel.invokeMethod<bool>('configureBackground', {
+              'trayOnly': true,
+            });
+      backgroundTrayAvailable = configured == true;
+    } on PlatformException {
+      backgroundTrayAvailable = false;
+    } on MissingPluginException {
+      backgroundTrayAvailable = false;
+    }
+    return backgroundTrayAvailable;
+  }
+
   Future<void> _readCapabilities() async {
     final values = await channel.invokeMapMethod<String, dynamic>(
       'capabilities',
     );
     tray = values?['tray'] == true;
+    if (backgroundTrayRequested && !tray) backgroundTrayAvailable = false;
     media = values?['media'] == true;
     windowMemory = values?['windowMemory'] == true;
     mediaError = values?['mediaError'] as String?;

@@ -14,12 +14,15 @@ import 'package:mconnect/features/offline_cache/presentation/providers/offline_c
 import 'package:mconnect/features/player/data/playback_keep_alive_service.dart';
 import 'package:mconnect/features/player/data/playback_notification_service.dart';
 import 'package:mconnect/features/player/presentation/providers/player_provider.dart';
+import 'package:mconnect/l10n/ik_strings.dart';
 import 'package:mconnect/l10n/ik_workspace_strings.dart';
 import 'package:mconnect/l10n/windows_music_strings.dart';
 import 'package:mconnect/models/audio_quality.dart';
 import 'package:mconnect/models/platform_type.dart';
 import 'package:mconnect/models/song.dart';
 import 'package:mconnect/video_app/ik/ik_controls.dart';
+import 'package:mconnect/video_app/ik/ik_desktop_lyrics_style.dart';
+import 'package:mconnect/video_app/ik/ik_lyrics_style_panel.dart';
 import 'package:mconnect/video_app/ik/ik_settings_workspace.dart';
 import 'package:mconnect/video_app/ik/ik_strict_settings.dart';
 import 'package:mconnect/video_app/ik/ik_workspace_theme.dart';
@@ -80,31 +83,60 @@ void main() {
     WidgetTester tester, {
     String section = 'audio',
     double width = 1200,
+    double height = 900,
     double scale = 1,
     bool failWrites = false,
     bool qualityPlayback = false,
     bool localPlayback = false,
     bool failQualityWrites = false,
+    bool managedQuality = false,
+    Future<void>? qualityWriteGate,
     bool alignToDesign = false,
+    bool fixedNavigation = false,
     Brightness brightness = Brightness.light,
   }) async {
-    tester.view.physicalSize = Size(width, 900);
+    tester.view.physicalSize = Size(width, height);
     tester.view.devicePixelRatio = 1;
-    final prefs = VideoPreferences(box);
-    final sources = qualityPlayback
+    Completer<void>? qualityWriteFinished;
+    Future<void> writeQuality(Map<dynamic, dynamic> values) {
+      final finished = ioZone.run(Completer<void>.new);
+      qualityWriteFinished = finished;
+      if (failQualityWrites) {
+        finished.complete();
+        return Future.error(StateError('save'));
+      }
+      return ioZone.run(() async {
+        try {
+          await qualityWriteGate;
+          await box.putAll(values);
+          await box.flush();
+        } finally {
+          // 只报告实际写入已结束；异常仍传回真实产品行内错误路径。
+          finished.complete();
+        }
+      });
+    }
+
+    final prefs = VideoPreferences(
+      managedQuality ? _QualityBox(box, writeQuality) : box,
+    );
+    final sources = managedQuality
+        ? (IkManagedSourceSettings(prefs, enableSmartBalanced: true)
+            ..load()
+            ..value = const SourceCollection(autoSwitch: true))
+        : qualityPlayback
         ? (WindowsSourceSettings(prefs)
             ..value = const SourceCollection(autoSwitch: true))
         : null;
-    final unified = WindowsMusicPreferences(
-      prefs,
-      sources: sources,
-      write: (values) => failQualityWrites
-          ? Future.error(StateError('save'))
-          : ioZone.run(() async {
-              await box.putAll(values);
-              await box.flush();
-            }),
-    )..load();
+    final unified =
+        (sources is IkManagedSourceSettings
+              ? IkManagedMusicPreferences(prefs, sources: sources)
+              : WindowsMusicPreferences(
+                  prefs,
+                  sources: sources,
+                  write: writeQuality,
+                ))
+          ..load();
     final appearance = WindowsAppearance(
       preferences: unified,
       directory: Directory('${scratch.path}/appearance'),
@@ -116,6 +148,7 @@ void main() {
     final player = qualityPlayback
         ? MultiSourceVideoPlayerNotifier(
             settings: sources!,
+            preservePlaybackOnSettingsChange: managedQuality,
             router: PreparedSourceRouter(
               platformResolver: (_) =>
                   FakeContentPlatform(type: PlatformType.qq),
@@ -146,6 +179,8 @@ void main() {
       overrides: [
         playerProvider.overrideWith((ref) => player),
         authProvider.overrideWith((ref) => AuthNotifier()),
+        if (fixedNavigation)
+          ikCompactLyricsEnabledProvider.overrideWithValue(true),
         audioEffectsSettingsProvider.overrideWith(
           (ref) => IkStrictAudioSettings(
             write: (value) => failWrites
@@ -193,6 +228,9 @@ void main() {
       qualityAudio,
       qualityRequests,
       sources,
+      () =>
+          qualityWriteFinished?.future ??
+          Future<void>.error(StateError('音质保存未触发')),
     );
     container.read(playerProvider.notifier);
     await tester.pumpWidget(
@@ -214,6 +252,8 @@ void main() {
               unified: unified,
               initialSection: section,
               alignToDesign: alignToDesign,
+              fixedNavigation: fixedNavigation,
+              refinedLyrics: fixedNavigation,
               onThemeChanged: () {},
               onAccount: (_) {},
               onSync: (_) {},
@@ -280,6 +320,219 @@ void main() {
     await unmount(tester, h);
   });
 
+  testWidgets('设置最大化使用适度宽度并将下载和缓存卡片纵向排列', (tester) async {
+    final h = await mount(
+      tester,
+      section: 'downloads',
+      width: 1920,
+      height: 1032,
+      alignToDesign: true,
+      fixedNavigation: true,
+    );
+    final heading = tester.getRect(find.text(IkWorkspaceStrings.settings));
+    final cards = find.byType(IkSettingCard);
+    final download = tester.getRect(cards.at(0));
+    final cache = tester.getRect(cards.at(1));
+    expect(heading.left, closeTo(24, 1));
+    expect(cache.top, greaterThanOrEqualTo(download.bottom));
+    expect(cache.left, closeTo(download.left, 1));
+    expect(download.width, inInclusiveRange(1060, 1100));
+    expect(tester.takeException(), isNull);
+    await unmount(tester, h);
+  });
+
+  testWidgets('固定导航七区在宽窗口保持单列且备份与其他正文左缘一致', (tester) async {
+    final leftEdges = <double>[];
+    for (final section in [
+      'audio',
+      'appearance',
+      'lyrics',
+      'sources',
+      'downloads',
+      'accounts',
+      'backup',
+    ]) {
+      final h = await mount(
+        tester,
+        section: section,
+        width: 1920,
+        height: 1032,
+        alignToDesign: true,
+        fixedNavigation: true,
+      );
+      try {
+        final cards = find.byType(IkSettingCard);
+        final body = tester.getRect(
+          find.byKey(ValueKey('ik-settings-scroll-$section')),
+        );
+        Rect cardContaining(String label) => tester.getRect(
+          find.ancestor(of: find.text(label), matching: cards).first,
+        );
+        leftEdges.add(body.left);
+        expect(body.width, inInclusiveRange(1060, 1100), reason: section);
+        Rect? previous;
+        for (final card in cards.evaluate()) {
+          final bounds = tester.getRect(find.byWidget(card.widget));
+          expect(bounds.left, closeTo(body.left, 1), reason: section);
+          expect(bounds.width, closeTo(body.width, 1), reason: section);
+          if (previous != null) {
+            expect(
+              bounds.top,
+              greaterThanOrEqualTo(previous.bottom),
+              reason: section,
+            );
+          }
+          previous = bounds;
+        }
+
+        switch (section) {
+          case 'audio':
+            final spatial = tester.getRect(
+              find.byKey(const ValueKey('ik-spatial-emphasis')),
+            );
+            expect(spatial.left, closeTo(body.left, 1));
+            expect(spatial.width, closeTo(body.width, 1));
+            expect(
+              cardContaining(IkStrings.fade).top,
+              greaterThanOrEqualTo(spatial.bottom),
+            );
+            expect(
+              cardContaining(IkStrings.equalizer).left,
+              closeTo(spatial.left, 1),
+            );
+            expect(
+              tester.getCenter(find.text(IkWorkspaceStrings.strength)).dx,
+              lessThan(body.right),
+            );
+          case 'appearance':
+            expect(
+              cardContaining(WindowsMusicStrings.background).top,
+              greaterThan(cardContaining(IkWorkspaceStrings.fontSample).top),
+            );
+            expect(
+              cardContaining(IkWorkspaceStrings.fontSample).left,
+              closeTo(body.left, 1),
+            );
+          case 'lyrics':
+            final style = tester.getRect(find.byType(IkLyricsStylePanel));
+            expect(
+              style.top,
+              greaterThanOrEqualTo(tester.getRect(cards.first).bottom),
+            );
+            expect(style.left, closeTo(body.left, 1));
+            expect(style.width, closeTo(body.width, 1));
+          case 'accounts':
+            expect(cards, findsNWidgets(3));
+          case 'sources':
+            expect(tester.getRect(cards.first).width, closeTo(body.width, 1));
+          case 'downloads':
+            expect(cards, findsNWidgets(2));
+          case 'backup':
+            final backup = tester.getRect(cards.first);
+            expect(backup.left, closeTo(body.left, 1));
+        }
+        expect(tester.takeException(), isNull, reason: section);
+      } finally {
+        await unmount(tester, h);
+      }
+    }
+    expect(leftEdges, everyElement(closeTo(leftEdges.first, 1)));
+  });
+
+  testWidgets('设置宽窄窗口与放大字号均保持单列且正文跟随可用宽度', (tester) async {
+    for (final (width, scale) in [
+      (1361.0, 1.25),
+      (1360.0, 1.25),
+      (1920.0, 1.5),
+      (850.0, 1.0),
+      (849.0, 1.0),
+    ]) {
+      final h = await mount(
+        tester,
+        section: 'downloads',
+        width: width,
+        scale: scale,
+        alignToDesign: true,
+        fixedNavigation: true,
+      );
+      try {
+        final cards = find.byType(IkSettingCard);
+        final first = tester.getRect(cards.at(0)),
+            next = tester.getRect(cards.at(1));
+        final body = tester.getRect(
+          find.byKey(const ValueKey('ik-settings-scroll-downloads')),
+        );
+        expect(next.top, greaterThanOrEqualTo(first.bottom));
+        expect(first.width, lessThanOrEqualTo(1100));
+        expect(next.left, closeTo(first.left, 1));
+        expect(first.width, closeTo(body.width, 1));
+        expect(first.left, closeTo(body.left, 1));
+        expect(tester.takeException(), isNull);
+      } finally {
+        await unmount(tester, h);
+      }
+    }
+  });
+
+  testWidgets('固定导航七区在宽度上限与导航折叠断点的84个字号组合无溢出', (tester) async {
+    var checked = 0;
+    for (final section in [
+      'audio',
+      'appearance',
+      'lyrics',
+      'sources',
+      'downloads',
+      'accounts',
+      'backup',
+    ]) {
+      for (final width in [1308.0, 1307.0, 850.0, 849.0]) {
+        for (final scale in [1.0, 1.25, 1.5]) {
+          final h = await mount(
+            tester,
+            section: section,
+            width: width,
+            scale: scale,
+            alignToDesign: true,
+            fixedNavigation: true,
+          );
+          expect(
+            tester.takeException(),
+            isNull,
+            reason: '$section $width ${scale * 100}%',
+          );
+          expect(find.byType(IkSettingsWorkspace), findsOneWidget);
+          checked++;
+          await unmount(tester, h);
+        }
+      }
+    }
+    expect(checked, 84);
+  });
+
+  testWidgets('B01 智能均衡只切换下次播放，正在听的歌曲保持42秒', (tester) async {
+    final h = await mount(tester, managedQuality: true, qualityPlayback: true);
+    final menu = find.byWidgetPredicate(
+      (w) =>
+          w is IkSelect<String> && w.label == WindowsMusicStrings.playQuality,
+    );
+    try {
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      expect(find.text('智能均衡'), findsOneWidget);
+      await tester.tap(find.text('智能均衡'));
+      await tester.pumpAndSettle();
+      await tester.runAsync(() => h.qualityWriteFinished());
+      await tester.pumpAndSettle();
+      expect(tester.widget<IkSelect<String>>(menu).value, '智能均衡');
+      expect(h.qualityRequests, [AudioLevel.low]);
+      expect(h.audio.loads, hasLength(1));
+      expect(h.player.state.isPlaying, isTrue);
+      expect(h.audio.position, const Duration(seconds: 42));
+    } finally {
+      await unmount(tester, h);
+    }
+  });
+
   testWidgets('U03 外部质量和外观通知刷新当前缓存表单', (tester) async {
     final h = await mount(tester, section: 'downloads');
     await tester.runAsync(
@@ -298,8 +551,10 @@ void main() {
   });
 
   Future<void> chooseQuality(
-    WidgetTester tester, {
+    WidgetTester tester,
+    _Harness harness, {
     bool download = false,
+    VoidCallback? beforeWriteCompletes,
   }) async {
     await tester.tap(
       find.byWidgetPredicate(
@@ -315,16 +570,17 @@ void main() {
     await tester.tap(
       find.text(WindowsMusicStrings.qualityName(AudioLevel.lossless)).last,
     );
-    await tester.pump();
+    await tester.pumpAndSettle();
+    beforeWriteCompletes?.call();
     await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 40)),
+      () => harness.qualityWriteFinished().timeout(const Duration(seconds: 5)),
     );
-    await tester.pump();
+    await tester.pumpAndSettle();
   }
 
   testWidgets('U03 播放音质保存后真实多源换流并保持42秒继续播放', (tester) async {
     final h = await mount(tester, qualityPlayback: true);
-    await chooseQuality(tester);
+    await chooseQuality(tester, h);
     expect(h.unified.quality(PlatformType.qq), AudioLevel.lossless);
     expect(h.qualityRequests, [AudioLevel.low, AudioLevel.lossless]);
     expect(h.audio.url, 'https://example.test/lossless');
@@ -345,7 +601,7 @@ void main() {
 
   testWidgets('U03 下载音质保存不会暂停或重载当前流', (tester) async {
     final h = await mount(tester, section: 'downloads', qualityPlayback: true);
-    await chooseQuality(tester, download: true);
+    await chooseQuality(tester, h, download: true);
     expect(
       h.unified.quality(PlatformType.qq, download: true),
       AudioLevel.lossless,
@@ -363,7 +619,7 @@ void main() {
       qualityPlayback: true,
       failQualityWrites: true,
     );
-    await chooseQuality(tester);
+    await chooseQuality(tester, h);
     expect(h.unified.quality(PlatformType.qq), AudioLevel.low);
     expect(h.qualityRequests, [AudioLevel.low]);
     expect(h.audio.loads, hasLength(1));
@@ -377,14 +633,40 @@ void main() {
   });
 
   testWidgets('U03 本地播放时保存在线音质不重载本地文件', (tester) async {
-    final h = await mount(tester, qualityPlayback: true, localPlayback: true);
-    await chooseQuality(tester);
-    expect(h.unified.quality(PlatformType.qq), AudioLevel.lossless);
-    expect(h.qualityRequests, isEmpty);
-    expect(h.audio.loads, hasLength(1));
-    expect(h.player.state.isPlaying, isTrue);
-    expect(h.audio.position, const Duration(seconds: 42));
-    await unmount(tester, h);
+    final release = ioZone.run(Completer<void>.new);
+    final h = await mount(
+      tester,
+      qualityPlayback: true,
+      localPlayback: true,
+      qualityWriteGate: release.future,
+    );
+    try {
+      await chooseQuality(
+        tester,
+        h,
+        beforeWriteCompletes: () {
+          expect(h.unified.quality(PlatformType.qq), AudioLevel.low);
+          expect(find.text(IkWorkspaceStrings.busy), findsOneWidget);
+          expect(h.qualityRequests, isEmpty);
+          expect(h.audio.loads, hasLength(1));
+          expect(h.player.state.isPlaying, isTrue);
+          expect(h.audio.position, const Duration(seconds: 42));
+          release.complete();
+        },
+      );
+      expect(h.unified.quality(PlatformType.qq), AudioLevel.lossless);
+      expect(h.qualityRequests, isEmpty);
+      expect(h.audio.loads, hasLength(1));
+      expect(h.player.state.isPlaying, isTrue);
+      expect(h.audio.position, const Duration(seconds: 42));
+    } finally {
+      if (!release.isCompleted) release.complete();
+      await tester.runAsync(
+        () => h.qualityWriteFinished().timeout(const Duration(seconds: 5)),
+      );
+      await tester.pumpAndSettle();
+      await unmount(tester, h);
+    }
   });
 
   testWidgets('U06 未支持平台歌词开关禁用并显示真实原因', (tester) async {
@@ -519,6 +801,7 @@ class _Harness {
     this.audio,
     this.qualityRequests,
     this.sources,
+    this.qualityWriteFinished,
   );
   final VideoPreferences preferences;
   final WindowsMusicPreferences unified;
@@ -528,6 +811,7 @@ class _Harness {
   final _QualityAudio audio;
   final List<AudioLevel> qualityRequests;
   final WindowsSourceSettings? sources;
+  final Future<void> Function() qualityWriteFinished;
 }
 
 class _QualityAudio extends IdleAudioController {
@@ -553,6 +837,19 @@ class _QualityAudio extends IdleAudioController {
   Future<void> stop() async => _playing = false;
   @override
   Future<void> seek(Duration value) async => _position = value;
+}
+
+class _QualityBox extends Fake implements Box {
+  _QualityBox(this.box, this.write);
+  final Box box;
+  final Future<void> Function(Map<dynamic, dynamic>) write;
+  @override
+  dynamic get(dynamic key, {dynamic defaultValue}) =>
+      box.get(key, defaultValue: defaultValue);
+  @override
+  bool containsKey(dynamic key) => box.containsKey(key);
+  @override
+  Future<void> putAll(Map<dynamic, dynamic> entries) => write(entries);
 }
 
 class _Window extends WindowsWindowController {

@@ -375,36 +375,28 @@ class _RecommendationsPageState extends ConsumerState<RecommendationsPage>
                           ),
                         ),
                       ),
-                      const SliverToBoxAdapter(
-                        child: Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 16),
-                          child: IkSongTableHeader(),
-                        ),
-                      ),
-                      SliverList.builder(
-                        itemCount: songs.length,
-                        itemBuilder: (context, index) {
+                      IkTrackTableSliver(
+                        key: ValueKey(platform),
+                        songs: songs,
+                        rowBuilder: (context, index) {
                           final song = songs[index];
-                          return Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            child: IkSongTableRow(
-                              song: song,
-                              index: index,
-                              playing:
-                                  currentSong?.id == song.id &&
-                                  currentSong?.platform == song.platform,
-                              onPlay: () => ref
-                                  .read(playerProvider.notifier)
-                                  .playPlaylist(songs, startIndex: index),
-                              onMore: () =>
-                                  showSongActionsMenu(context, ref, song: song),
-                              onMoreWithContext: (buttonContext) =>
-                                  showSongActionsMenu(
-                                    buttonContext,
-                                    ref,
-                                    song: song,
-                                  ),
-                            ),
+                          return IkSongTableRow(
+                            song: song,
+                            index: index,
+                            playing:
+                                currentSong?.id == song.id &&
+                                currentSong?.platform == song.platform,
+                            onPlay: () => ref
+                                .read(playerProvider.notifier)
+                                .playPlaylist(songs, startIndex: index),
+                            onMore: () =>
+                                showSongActionsMenu(context, ref, song: song),
+                            onMoreWithContext: (buttonContext) =>
+                                showSongActionsMenu(
+                                  buttonContext,
+                                  ref,
+                                  song: song,
+                                ),
                           );
                         },
                       ),

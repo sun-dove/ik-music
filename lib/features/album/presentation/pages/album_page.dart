@@ -2,6 +2,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
 import '../../../../video_app/ui/video_theme.dart';
+import '../../../../video_app/ik/ik_song_table.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -84,46 +85,53 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
             );
           }
           final songs = data.songs;
-          return RefreshIndicator(
-            onRefresh: () async => ref.invalidate(albumDetailProvider(_key)),
-            child: AppScrollbar(
-              builder: (controller) => ListView.builder(
-                controller: controller,
-                padding: const EdgeInsets.only(bottom: 24),
-                itemCount: songs.length + 1,
-                itemBuilder: (context, index) {
-                  if (index == 0) {
-                    return _AlbumHeader(
-                      platform: widget.platform,
-                      fallbackName: widget.albumName,
-                      album: data.album,
-                      songCount: songs.length,
+          return IkFilterableTrackList(
+            key: ValueKey(_key),
+            songs: songs,
+            builder: (matches) => RefreshIndicator(
+              onRefresh: () async => ref.invalidate(albumDetailProvider(_key)),
+              child: AppScrollbar(
+                builder: (controller) => ListView.builder(
+                  controller: controller,
+                  padding: const EdgeInsets.only(bottom: 24),
+                  itemCount: (matches?.length ?? songs.length) + 1,
+                  itemBuilder: (context, index) {
+                    if (index == 0) {
+                      return _AlbumHeader(
+                        platform: widget.platform,
+                        fallbackName: widget.albumName,
+                        album: data.album,
+                        songCount: songs.length,
+                        accent: accent,
+                        onPlayAll: songs.isEmpty
+                            ? null
+                            : () => ref
+                                  .read(playerProvider.notifier)
+                                  .playPlaylist(songs),
+                        onCacheAll: songs.isEmpty
+                            ? null
+                            : () => _cacheAll(songs),
+                        onOpenArtist: data.album?.artistId == null
+                            ? null
+                            : () => context.push(
+                                '/artist/${widget.platform.name}/'
+                                '${Uri.encodeComponent(data.album!.artistId!)}'
+                                '?name=${Uri.encodeComponent(data.album!.artistName ?? '')}',
+                              ),
+                      );
+                    }
+                    final i = matches?[index - 1] ?? index - 1;
+                    return _AlbumTrackTile(
+                      song: songs[i],
+                      index: i,
+                      showHeader: index == 1,
                       accent: accent,
-                      onPlayAll: songs.isEmpty
-                          ? null
-                          : () => ref
-                                .read(playerProvider.notifier)
-                                .playPlaylist(songs),
-                      onCacheAll: songs.isEmpty ? null : () => _cacheAll(songs),
-                      onOpenArtist: data.album?.artistId == null
-                          ? null
-                          : () => context.push(
-                              '/artist/${widget.platform.name}/'
-                              '${Uri.encodeComponent(data.album!.artistId!)}'
-                              '?name=${Uri.encodeComponent(data.album!.artistName ?? '')}',
-                            ),
+                      onTap: () => ref
+                          .read(playerProvider.notifier)
+                          .playPlaylist(songs, startIndex: i),
                     );
-                  }
-                  final i = index - 1;
-                  return _AlbumTrackTile(
-                    song: songs[i],
-                    index: i,
-                    accent: accent,
-                    onTap: () => ref
-                        .read(playerProvider.notifier)
-                        .playPlaylist(songs, startIndex: i),
-                  );
-                },
+                  },
+                ),
               ),
             ),
           );
@@ -306,17 +314,39 @@ class _AlbumTrackTile extends ConsumerWidget {
   const _AlbumTrackTile({
     required this.song,
     required this.index,
+    required this.showHeader,
     required this.accent,
     required this.onTap,
   });
 
   final Song song;
   final int index;
+  final bool showHeader;
   final Color accent;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (IkSongTableScope.isEnabled(context)) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Column(
+          children: [
+            if (showHeader) const IkSongTableHeader(),
+            IkSongTableRow(
+              song: song,
+              index: index,
+              onPlay: onTap,
+              onMore: () => showSongActionsMenu(context, ref, song: song),
+              primaryAction: SizedBox(
+                width: 40,
+                child: Center(child: DownloadButton(song: song, size: 22)),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     final cs = Theme.of(context).colorScheme;
     final trackNumber = song.trackNumber;
     return ListTile(

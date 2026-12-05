@@ -4,7 +4,7 @@ import '../ui/video_theme.dart';
 export '../ui/video_theme.dart' show IkThemeColors;
 
 abstract final class IkTheme {
-  static const accent = Color(0xff087f83);
+  static const accent = VideoTheme.primary;
   static const navy = Color(0xff0b2a6b);
   static const icon = 'assets/branding/dj-music/source/windows/yangyin-256.png';
 
@@ -12,14 +12,10 @@ abstract final class IkTheme {
     final dark = base.brightness == Brightness.dark;
     final background = dark ? const Color(0xff0d1b26) : const Color(0xfff3f7f7);
     final surface = dark ? const Color(0xff172a37) : Colors.white;
-    final scheme =
-        ColorScheme.fromSeed(
-          seedColor: accent,
-          brightness: base.brightness,
-        ).copyWith(
-          surface: surface,
-          primary: dark ? const Color(0xff60d8cc) : accent,
-        );
+    final scheme = ColorScheme.fromSeed(
+      seedColor: accent,
+      brightness: base.brightness,
+    ).copyWith(surface: surface, primary: accent, onPrimary: navy);
     final hasBackground =
         base.extension<WindowsAppearanceTheme>()?.hasBackground ?? false;
     return base.copyWith(

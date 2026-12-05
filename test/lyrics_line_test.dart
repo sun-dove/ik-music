@@ -8,6 +8,17 @@ import 'package:mconnect/lyrics/models/lyrics_line.dart';
 import 'package:mconnect/platform/kugou/kugou_api.dart';
 
 void main() {
+  test('KRC 保留词首偏移及停顿', () {
+    final line = LyricsDocument.parse(
+      '[10000,3000]<200,100,0>甲<1600,100,0>乙',
+      LyricsFormat.krc,
+    ).lines.single;
+    expect(line.words!.map((word) => word.start.inMilliseconds), [
+      10200,
+      11600,
+    ]);
+  });
+
   test('parses Kugou KRC lines without dropping the first lyric character', () {
     const raw = '[0,1200]<0,600,0>你<600,600,0>好';
 

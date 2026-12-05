@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:mconnect/core/diagnostics/diagnostics_service.dart';
+import 'package:mconnect/core/platform/platform_utils.dart';
+import 'package:mconnect/core/widgets/music_color_picker.dart';
 import 'package:mconnect/core/source_matching/source_match_settings.dart';
 import 'package:mconnect/core/theme/app_background.dart';
 import 'package:mconnect/core/theme/app_background_provider.dart';
@@ -281,7 +283,7 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
 
-    expect(find.text('自定义颜色'), findsWidgets);
+    expect(find.byTooltip('自定义颜色'), findsWidgets);
     final colorTile = tester.widget<ListTile>(
       find.descendant(
         of: find.byKey(const Key('floating-lyrics-text-color-tile')),
@@ -296,6 +298,44 @@ void main() {
       findsOneWidget,
     );
   });
+
+  for (final platform in [AppPlatform.android, AppPlatform.windows]) {
+    testWidgets('floating lyrics $platform 调色板使用对应触控宽度', (tester) async {
+      PlatformUtils.setDebugOverride(platform);
+      addTearDown(() => PlatformUtils.setDebugOverride(null));
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: MaterialApp(home: SettingsFloatingLyricsPage()),
+        ),
+      );
+      final tile = find.byKey(const Key('floating-lyrics-text-color-tile'));
+      await tester.scrollUntilVisible(
+        tile,
+        220,
+        scrollable: find.byType(Scrollable).first,
+      );
+      final palette = find.descendant(
+        of: tile,
+        matching: find.byType(MusicColorPalette),
+      );
+      final cells = find.descendant(
+        of: palette,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Semantics &&
+              (widget.properties.label?.contains('#') ?? false),
+        ),
+      );
+      expect(cells, findsWidgets);
+      for (final cell in cells.evaluate()) {
+        expect(
+          tester.getSize(find.byElementPredicate((element) => element == cell)),
+          Size(platform == AppPlatform.android ? 36 : 48, 48),
+        );
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('settings page exposes low-risk audio enhancement controls', (
     tester,

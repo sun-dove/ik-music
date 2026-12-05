@@ -33,6 +33,13 @@ class MethodChannelPlaybackKeepAliveController
 
   bool? _lastPlaying;
 
+  Future<bool> openSystemAudioEffects({int? sessionId}) async {
+    return await _channel.invokeMethod<bool>('openSystemAudioEffects', {
+          if (sessionId != null && sessionId > 0) 'sessionId': sessionId,
+        }) ??
+        false;
+  }
+
   @override
   Future<void> setPlaying(bool playing, {bool force = false}) async {
     await _setPlaying(playing, force: force);

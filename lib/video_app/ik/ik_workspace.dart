@@ -5,6 +5,7 @@ import '../../l10n/ik_workspace_strings.dart';
 import '../../l10n/video_strings.dart';
 import 'ik_theme.dart';
 import 'ik_version.dart';
+import 'ik_windows_preview.dart';
 
 class IkDesktopWorkspace extends StatelessWidget {
   const IkDesktopWorkspace({
@@ -17,6 +18,14 @@ class IkDesktopWorkspace extends StatelessWidget {
     this.alignToDesign = false,
     this.mobileKeyboardLayout = false,
     this.onSearch,
+    this.routeBody,
+    this.showRouteBody = false,
+    this.fullPage = false,
+    this.suspendHiddenPlaybackBar = false,
+    this.searchPageOnly = false,
+    this.searchBelowTitle = false,
+    this.songPageMaxWidth,
+    this.routeContentMaxWidth,
   });
   final int index;
   final ValueChanged<int> onSelect;
@@ -26,6 +35,13 @@ class IkDesktopWorkspace extends StatelessWidget {
   final bool alignToDesign;
   final bool mobileKeyboardLayout;
   final ValueChanged<String>? onSearch;
+  final Widget? routeBody;
+  final bool showRouteBody;
+  final bool fullPage;
+  final bool suspendHiddenPlaybackBar;
+  final bool searchPageOnly;
+  final bool searchBelowTitle;
+  final double? songPageMaxWidth, routeContentMaxWidth;
   static const labels = [
     IkWorkspaceStrings.discovery,
     VideoStrings.search,
@@ -131,13 +147,60 @@ class IkDesktopWorkspace extends StatelessWidget {
             Overlay.wrap(
               key: ValueKey('ik-workspace-page-overlay-${page.$1}'),
               clipBehavior: Clip.none,
-              child: page.$2,
+              child: _constrainContent(
+                page.$2,
+                page.$1 >= 1 && page.$1 <= 3 ? songPageMaxWidth : null,
+              ),
             ),
         ]
       : pages;
 
+  Widget _constrainContent(Widget child, double? maxWidth) =>
+      songPageMaxWidth == null && routeContentMaxWidth == null
+      ? child
+      : Align(
+          alignment: Alignment.topLeft,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: maxWidth ?? double.infinity),
+            child: SizedBox.expand(child: child),
+          ),
+        );
+
   Widget _keyboardChrome(Widget child, bool hidden) =>
       mobileKeyboardLayout ? Offstage(offstage: hidden, child: child) : child;
+
+  Widget _navigationOverlay(Widget child) => routeBody == null
+      ? child
+      // 导航隐藏时一起移除提示浮层，避免继续提交已离开语义树的提示文字。
+      : Overlay.wrap(clipBehavior: Clip.none, child: child);
+
+  Widget _fitSidebar(Widget navigation) => ikWindowsPagePreviewEnabled
+      ? CustomScrollView(
+          primary: false,
+          slivers: [
+            SliverFillRemaining(hasScrollBody: false, child: navigation),
+          ],
+        )
+      : navigation;
+
+  Widget _content() {
+    final primary = IndexedStack(index: index, children: _pageChildren());
+    if (routeBody == null) return primary;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Offstage(
+          offstage: showRouteBody,
+          child: TickerMode(enabled: !showRouteBody, child: primary),
+        ),
+        Offstage(
+          offstage: !showRouteBody,
+          // Navigator仍需完成退场动画，才能销毁页面并注销草稿保护。
+          child: _constrainContent(routeBody!, routeContentMaxWidth),
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -154,146 +217,196 @@ class IkDesktopWorkspace extends StatelessWidget {
         child: Column(
           children: [
             if (!wide)
-              _keyboardChrome(
-                Container(
-                  color: sidebar,
-                  padding: const EdgeInsets.fromLTRB(16, 10, 12, 0),
-                  child: Column(
-                    children: [
-                      Row(
+              Offstage(
+                offstage: fullPage,
+                child: _keyboardChrome(
+                  _navigationOverlay(
+                    Container(
+                      color: sidebar,
+                      padding: const EdgeInsets.fromLTRB(16, 10, 12, 0),
+                      child: Column(
                         children: [
-                          Expanded(child: _brand(compact: true)),
-                          IconButton(
-                            key: const ValueKey('ik-workspace-nav-4'),
-                            tooltip: IkWorkspaceStrings.settings,
-                            onPressed: () => onSelect(4),
-                            icon: const Icon(Icons.settings_outlined, size: 20),
+                          Row(
+                            children: [
+                              Expanded(child: _brand(compact: true)),
+                              IconButton(
+                                key: const ValueKey('ik-workspace-nav-4'),
+                                tooltip: IkWorkspaceStrings.settings,
+                                onPressed: () => onSelect(4),
+                                icon: const Icon(
+                                  Icons.settings_outlined,
+                                  size: 20,
+                                ),
+                              ),
+                              IconButton(
+                                key: const ValueKey('ik-workspace-account'),
+                                tooltip: IkWorkspaceStrings.connect,
+                                onPressed: onAccount,
+                                icon: const Icon(
+                                  Icons.person_outline_rounded,
+                                  size: 20,
+                                ),
+                              ),
+                            ],
                           ),
-                          IconButton(
-                            key: const ValueKey('ik-workspace-account'),
-                            tooltip: IkWorkspaceStrings.connect,
-                            onPressed: onAccount,
-                            icon: const Icon(
-                              Icons.person_outline_rounded,
-                              size: 20,
-                            ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              for (var i = 0; i < 4; i++)
+                                Expanded(
+                                  child: _nav(context, i, compact: true),
+                                ),
+                            ],
                           ),
                         ],
                       ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          for (var i = 0; i < 4; i++)
-                            Expanded(child: _nav(context, i, compact: true)),
-                        ],
-                      ),
-                    ],
+                    ),
                   ),
+                  keyboardVisible,
                 ),
-                keyboardVisible,
               ),
             Expanded(
+              key: const ValueKey('ik-workspace-persistent-body'),
               child: Row(
                 children: [
                   if (wide)
-                    Container(
-                      width: MediaQuery.sizeOf(context).width >= 1100
-                          ? 204
-                          : 168,
-                      color: sidebar,
-                      padding: const EdgeInsets.fromLTRB(16, 28, 16, 18),
-                      child: Column(
-                        children: [
-                          _brand(),
-                          const SizedBox(height: 36),
-                          for (var i = 0; i < 4; i++)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 5),
-                              child: _nav(context, i),
-                            ),
-                          const Spacer(),
-                          _nav(context, 4),
-                          const SizedBox(height: 18),
-                          const Divider(height: 1),
-                          InkWell(
-                            key: const ValueKey('ik-workspace-account'),
-                            onTap: onAccount,
-                            borderRadius: BorderRadius.circular(8),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                vertical: 16,
-                                horizontal: 4,
-                              ),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.center,
-                                children: [
-                                  const SizedBox(
-                                    width: 30,
-                                    height: 30,
-                                    child: Center(
-                                      child: Icon(
-                                        Icons.person_outline_rounded,
-                                        size: 20,
-                                      ),
-                                    ),
+                    Offstage(
+                      offstage: fullPage,
+                      child: _navigationOverlay(
+                        Container(
+                          width: MediaQuery.sizeOf(context).width >= 1100
+                              ? 204
+                              : 168,
+                          color: sidebar,
+                          padding: const EdgeInsets.fromLTRB(16, 28, 16, 18),
+                          child: _fitSidebar(
+                            Column(
+                              children: [
+                                _brand(),
+                                const SizedBox(height: 36),
+                                for (var i = 0; i < 4; i++)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 5),
+                                    child: _nav(context, i),
                                   ),
-                                  const SizedBox(width: 8),
-                                  const Expanded(
-                                    child: Column(
+                                const Spacer(),
+                                _nav(context, 4),
+                                const SizedBox(height: 18),
+                                const Divider(height: 1),
+                                InkWell(
+                                  key: const ValueKey('ik-workspace-account'),
+                                  onTap: onAccount,
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 16,
+                                      horizontal: 4,
+                                    ),
+                                    child: Row(
                                       crossAxisAlignment:
-                                          CrossAxisAlignment.start,
+                                          CrossAxisAlignment.center,
                                       children: [
-                                        Text(
-                                          IkWorkspaceStrings.connect,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            height: 1.4,
+                                        const SizedBox(
+                                          width: 30,
+                                          height: 30,
+                                          child: Center(
+                                            child: Icon(
+                                              Icons.person_outline_rounded,
+                                              size: 20,
+                                            ),
                                           ),
                                         ),
-                                        SizedBox(height: 3),
-                                        Text(
-                                          IkWorkspaceStrings.sync,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            height: 1.4,
+                                        const SizedBox(width: 8),
+                                        const Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                IkWorkspaceStrings.connect,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  height: 1.4,
+                                                ),
+                                              ),
+                                              SizedBox(height: 3),
+                                              Text(
+                                                IkWorkspaceStrings.sync,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  height: 1.4,
+                                                ),
+                                              ),
+                                            ],
                                           ),
                                         ),
                                       ],
                                     ),
                                   ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
                           ),
-                        ],
+                        ),
                       ),
                     ),
                   Expanded(
                     child: alignToDesign && onSearch != null
                         ? Column(
                             children: [
-                              _WorkspaceTopBar(
-                                location: labels[index],
-                                onSearch: onSearch!,
-                              ),
-                              Expanded(
-                                child: IndexedStack(
-                                  index: index,
-                                  children: _pageChildren(),
+                              if (!(searchBelowTitle && index == 1))
+                                Offstage(
+                                  offstage:
+                                      fullPage ||
+                                      (searchPageOnly &&
+                                          (index == 0 ||
+                                              index == 2 ||
+                                              index == 3 ||
+                                              (ikWindowsPagePreviewEnabled &&
+                                                  index == 4))),
+                                  child: _WorkspaceTopBar(
+                                    location: labels[index],
+                                    onSearch: onSearch!,
+                                    showLocation:
+                                        !(searchPageOnly && index == 1),
+                                    showSearch:
+                                        !searchPageOnly ||
+                                        (index == 1 && !showRouteBody),
+                                  ),
                                 ),
-                              ),
+                              Expanded(child: _content()),
                             ],
                           )
-                        : IndexedStack(index: index, children: _pageChildren()),
+                        : _content(),
                   ),
                 ],
               ),
             ),
-            _keyboardChrome(playbackBar, keyboardVisible),
+            if (routeBody != null && ikWindowsPagePreviewEnabled)
+              Visibility(
+                visible: !fullPage && !keyboardVisible,
+                maintainState: true,
+                child: playbackBar,
+              )
+            else
+              Offstage(
+                offstage: fullPage,
+                child: TickerMode(
+                  enabled: !(suspendHiddenPlaybackBar && fullPage),
+                  child: routeBody == null
+                      ? _keyboardChrome(playbackBar, keyboardVisible)
+                      // 隐藏主栏时一并隐藏Slider的OverlayPortal，避免独立播放器
+                      // 浮层关闭后把无父引用的主栏语义节点重新提交给Windows。
+                      : Overlay.wrap(
+                          clipBehavior: Clip.none,
+                          child: _keyboardChrome(playbackBar, keyboardVisible),
+                        ),
+                ),
+              ),
           ],
         ),
       ),
@@ -302,9 +415,16 @@ class IkDesktopWorkspace extends StatelessWidget {
 }
 
 class _WorkspaceTopBar extends StatefulWidget {
-  const _WorkspaceTopBar({required this.location, required this.onSearch});
+  const _WorkspaceTopBar({
+    required this.location,
+    required this.onSearch,
+    required this.showSearch,
+    this.showLocation = true,
+  });
   final String location;
   final ValueChanged<String> onSearch;
+  final bool showSearch;
+  final bool showLocation;
 
   @override
   State<_WorkspaceTopBar> createState() => _WorkspaceTopBarState();
@@ -377,7 +497,9 @@ class _WorkspaceTopBarState extends State<_WorkspaceTopBar> {
         return Padding(
           padding: const EdgeInsets.symmetric(horizontal: 24),
           child: Container(
-            padding: EdgeInsets.symmetric(vertical: stacked ? 14 : 20),
+            padding: EdgeInsets.symmetric(
+              vertical: !widget.showSearch || stacked ? 14 : 20,
+            ),
             decoration: BoxDecoration(
               border: Border(
                 bottom: BorderSide(
@@ -385,7 +507,17 @@ class _WorkspaceTopBarState extends State<_WorkspaceTopBar> {
                 ),
               ),
             ),
-            child: stacked
+            child: !widget.showLocation
+                ? Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: SizedBox(
+                      width: stacked ? double.infinity : 300 * scale,
+                      child: search,
+                    ),
+                  )
+                : !widget.showSearch
+                ? location
+                : stacked
                 ? Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [location, const SizedBox(height: 10), search],

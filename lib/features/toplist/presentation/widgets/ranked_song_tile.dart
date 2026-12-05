@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
 
 import '../../../../video_app/ui/video_theme.dart';
+import '../../../../video_app/ik/ik_song_table.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/share/song_actions.dart';
+import '../../../../features/download/presentation/providers/download_provider.dart';
+import '../../../../features/download/domain/entities/download_task.dart';
+import '../../../../features/library/presentation/providers/likes_provider.dart';
+import '../../../../models/platform_type.dart';
 import '../../../../models/song.dart';
 import '../../../../models/toplist.dart';
 import '../../../download/presentation/widgets/download_button.dart';
@@ -39,6 +44,81 @@ class RankedSongTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final cs = Theme.of(context).colorScheme;
+    Future<void> menu(BuildContext anchor, Offset? position) async {
+      final handler = IkSongTableScope.of(context)?.onMenu;
+      if (handler != null) {
+        await handler(anchor, song, position);
+        return;
+      }
+      await showSongActionsMenuAt(
+        anchor,
+        ref,
+        song: song,
+        position: position,
+        isLocal: song.platform == PlatformType.local,
+        isLiked: ref
+            .read(likesProvider)
+            .songs
+            .any(
+              (value) => value.id == song.id && value.platform == song.platform,
+            ),
+        isDownloaded: ref
+            .read(downloadProvider)
+            .tasks
+            .any(
+              (task) =>
+                  task.song.id == song.id &&
+                  task.song.platform == song.platform &&
+                  task.status == DownloadStatus.completed,
+            ),
+      );
+    }
+
+    if (IkSongTableScope.isEnabled(context)) {
+      final hasMovement =
+          ranked.isNew == true ||
+          ranked.rankChange != null ||
+          (ranked.rankValue != null &&
+              ranked.rankValue!.isNotEmpty &&
+              ranked.rankValue != '0');
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+            return IkSongTableRow(
+              song: song,
+              index: index ?? ranked.rank - 1,
+              onPlay: onTap,
+              onMore: () => showSongActionsMenu(context, ref, song: song),
+              onMenu: menu,
+              primaryAction: DownloadButton(song: song, size: 22),
+              cover: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth:
+                      (constraints.maxWidth / scale >= 560 ? 128 : 64) * scale,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _RankBadge(rank: ranked.rank, accent: accent),
+                    if (hasMovement) ...[
+                      const SizedBox(height: 4),
+                      RankMovementBadge(
+                        rankChange: ranked.rankChange,
+                        isNew: ranked.isNew,
+                        rankValue: ranked.rankValue,
+                        wrap: true,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      );
+    }
     return ListTile(
       onTap: onTap,
       onLongPress: () => showSongActionsMenu(context, ref, song: song),
@@ -118,11 +198,13 @@ class RankMovementBadge extends StatelessWidget {
     required this.rankChange,
     this.isNew,
     this.rankValue,
+    this.wrap = false,
   });
 
   final int? rankChange;
   final bool? isNew;
   final String? rankValue;
+  final bool wrap;
 
   @override
   Widget build(BuildContext context) {
@@ -160,23 +242,27 @@ class RankMovementBadge extends StatelessWidget {
 
     final up = change > 0;
     final color = up ? const Color(0xFF2E9E5B) : const Color(0xFFD9534F);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(
-          up ? Icons.arrow_drop_up : Icons.arrow_drop_down,
+    final children = [
+      Icon(
+        up ? Icons.arrow_drop_up : Icons.arrow_drop_down,
+        color: color,
+        size: 20,
+      ),
+      Text(
+        '${change.abs()}',
+        style: TextStyle(
+          fontSize: VideoTheme.readableSize(context, 11),
           color: color,
-          size: 20,
         ),
-        Text(
-          '${change.abs()}',
-          style: TextStyle(
-            fontSize: VideoTheme.readableSize(context, 11),
-            color: color,
-          ),
-        ),
-      ],
-    );
+      ),
+    ];
+    return wrap
+        ? Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: children,
+          )
+        : Row(mainAxisSize: MainAxisSize.min, children: children);
   }
 }
 

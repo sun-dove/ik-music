@@ -15,17 +15,30 @@ class IkCatalogPlayerNotifier extends ExpandedSourcePlayerNotifier {
     super.offlineFilePathResolver,
     super.isOfflineModeEnabled,
     super.userGain,
+    super.preservePlaybackOnSettingsChange,
+    super.quickSourceRecovery,
+    super.quickResolveTimeout,
+    super.quickLoadTimeout,
+    super.quickBudget,
+    super.balancedPlanner,
+    super.smartBalancedEnabled,
   });
   final IkSourceCatalogCoordinator catalogCoordinator;
   int _catalogRequest = 0;
   @override
   Future<void> playSong(Song song) async {
     final request = ++_catalogRequest;
+    final watch = Stopwatch()..start();
+    recordSourceTiming('catalog_start', {'song': song.id});
     try {
       await catalogCoordinator.commitAtPlaybackBoundary();
     } catch (_) {
       /* 保存失败沿用已确认版本播放。 */
     }
+    recordSourceTiming('catalog_done', {
+      'song': song.id,
+      'elapsedMs': watch.elapsedMilliseconds,
+    });
     if (!mounted || request != _catalogRequest) return;
     await super.playSong(song);
   }

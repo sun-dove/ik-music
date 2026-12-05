@@ -12,6 +12,8 @@ import '../custom_source/custom_source_models.dart';
 import '../lx_source/lx_source.dart';
 import 'source_collection.dart';
 
+part 'automatic_source_session.dart';
+
 enum SourceStage { resolving, resolved, playing, failed, skipped, cancelled }
 
 class SourceCandidate {
@@ -57,7 +59,12 @@ SourceFailure sourceFailure(Object error) {
     return SourceFailure(
       error.code,
       error.message,
-      sourceWide: ['script', 'unsupported', 'link'].contains(error.code),
+      sourceWide: [
+        'script',
+        'unsupported',
+        'link',
+        'httpsRequiredAtInit',
+      ].contains(error.code),
     );
   }
   if (error is CustomSourceException) {
@@ -194,6 +201,9 @@ class SourceSession {
     this.onChanged,
     this.exclusions = const [],
     this.budget = const Duration(seconds: 45),
+    this.resolveTimeout = const Duration(seconds: 15),
+    this.resolveTimeoutFor,
+    this.skipUnreachableSources = false,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now {
     renewBudget();
@@ -203,6 +213,9 @@ class SourceSession {
   final void Function()? onChanged;
   final List<String> exclusions;
   final Duration budget;
+  final Duration resolveTimeout;
+  final Duration Function(SourceCandidate)? resolveTimeoutFor;
+  final bool skipUnreachableSources;
   final DateTime Function() _now;
   late DateTime _deadline;
   final List<SourceAttempt> attempts = [];
@@ -242,9 +255,11 @@ class SourceSession {
       _token = token;
       try {
         final remainingTime = _deadline.difference(_now());
-        final limit = remainingTime < const Duration(seconds: 15)
+        final candidateTimeout =
+            resolveTimeoutFor?.call(candidate) ?? resolveTimeout;
+        final limit = remainingTime < candidateTimeout
             ? remainingTime
-            : const Duration(seconds: 15);
+            : candidateTimeout;
         final result = await Future.any<ResolvedSource?>([
           resolve(candidate, token),
           token.whenCancel.then<ResolvedSource?>((_) => null),
@@ -263,8 +278,20 @@ class SourceSession {
         final failure = sourceFailure(error);
         attempt.stage = _cancelled ? SourceStage.cancelled : SourceStage.failed;
         attempt.message = failure.message;
-        if (failure.sourceWide) _unavailable.add(candidate.id);
+        if (failure.sourceWide ||
+            (skipUnreachableSources &&
+                const {
+                  'network',
+                  'timeout',
+                  'requestTimeout',
+                  'serverError',
+                  'sourceUnavailable',
+                  'rateLimited',
+                }.contains(failure.code))) {
+          _unavailable.add(candidate.id);
+        }
         if (failure.fatal) _fatal = true;
+        _afterResolveFailure(candidate, failure);
       } finally {
         token.cancel(SourceStrings.resolutionEnded);
         onChanged?.call();
@@ -272,6 +299,8 @@ class SourceSession {
     }
     return null;
   }
+
+  void _afterResolveFailure(SourceCandidate candidate, SourceFailure failure) {}
 
   void failed(ResolvedSource source, SourceFailure failure) {
     _failedUrls.add(source.url.toString());
@@ -304,4 +333,39 @@ class SourceSession {
     for (final candidate in candidates.skip(_next))
       SourceStrings.notTried(candidate.label),
   ].join('\n');
+}
+
+class OfficialStandardOnTimeoutSession extends SourceSession {
+  OfficialStandardOnTimeoutSession({
+    required List<SourceCandidate> candidates,
+    required super.resolve,
+    super.onChanged,
+    super.exclusions,
+    super.budget,
+    super.resolveTimeout,
+    super.resolveTimeoutFor,
+    super.skipUnreachableSources,
+    super.now,
+  }) : super(candidates: List.of(candidates));
+
+  bool _offered = false;
+
+  @override
+  void _afterResolveFailure(SourceCandidate candidate, SourceFailure failure) {
+    if (_offered ||
+        !canContinue ||
+        candidate.official ||
+        (failure.code != 'timeout' && failure.code != 'requestTimeout')) {
+      return;
+    }
+    _offered = true;
+    final index = candidates.indexWhere(
+      (item) =>
+          item.official &&
+          item.quality == AudioLevel.low &&
+          !_unavailable.contains(item.id),
+      _next,
+    );
+    if (index > _next) candidates.insert(_next, candidates.removeAt(index));
+  }
 }

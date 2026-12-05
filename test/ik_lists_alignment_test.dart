@@ -16,6 +16,7 @@ import 'package:mconnect/video_app/ik/ik_search.dart';
 import 'package:mconnect/video_app/ik/ik_search_workspace.dart';
 import 'package:mconnect/video_app/ik/ik_song_table.dart';
 import 'package:mconnect/video_app/ik/ik_workspace_theme.dart';
+import 'package:mconnect/video_app/ui/video_theme.dart';
 
 Song song(PlatformType platform, String id) => Song(
   id: id,
@@ -162,7 +163,7 @@ void main() {
       findsNothing,
     );
     final text = tester.widget<Text>(selected);
-    final color = Theme.of(tester.element(selected)).colorScheme.primary;
+    final color = VideoTheme.textAccent(tester.element(selected));
     expect(text.style?.color, color);
     expect(tester.takeException(), isNull);
     semantics.dispose();

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../video_app/ui/video_theme.dart';
 import '../../../../video_app/ik/ik_song_table.dart';
+import '../../../../video_app/ik/mobile/ik_mobile_scope.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -26,16 +27,55 @@ import '../../domain/local_library_query.dart';
 import '../providers/local_music_provider.dart';
 
 class LocalMusicPage extends ConsumerWidget {
-  const LocalMusicPage({super.key}) : _embedded = false;
-  const LocalMusicPage.embedded({super.key}) : _embedded = true;
+  const LocalMusicPage({super.key}) : _embedded = false, _desktop = false;
+  const LocalMusicPage.embedded({super.key})
+    : _embedded = true,
+      _desktop = false;
+  const LocalMusicPage.desktopEmbedded({super.key})
+    : _embedded = true,
+      _desktop = true;
   final bool _embedded;
+  final bool _desktop;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(localMusicProvider);
     final notifier = ref.read(localMusicProvider.notifier);
+    final mobileTools =
+        _desktop && IkMobileScope.of(context)?.refinedPages == true;
 
-    final actions = <Widget>[
+    if (_desktop &&
+        state.selectedDirectory == null &&
+        state.songs.isEmpty &&
+        !state.isLoading &&
+        !state.isScanning &&
+        state.error == null &&
+        state.skippedFiles.isEmpty) {
+      return Center(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.library_music_outlined,
+                size: 42,
+                color: Theme.of(context).colorScheme.outline,
+              ),
+              const SizedBox(height: 12),
+              Text('本地音乐库为空', style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 14),
+              FilledButton.icon(
+                onPressed: notifier.pickAndScanDirectory,
+                icon: const Icon(Icons.folder_open, size: 18),
+                label: const Text('选择文件夹'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final actions = <IconButton>[
       if (state.songs.isNotEmpty)
         IconButton(
           key: const Key('local-music-select-toggle'),
@@ -48,9 +88,12 @@ class LocalMusicPage extends ConsumerWidget {
           onPressed: () => notifier.setSelectionMode(!state.selectionMode),
         ),
       IconButton(
-        tooltip: '重新扫描（仅读取变化的文件）',
+        tooltip: mobileTools ? '重新扫描' : '重新扫描（仅读取变化的文件）',
         icon: const Icon(Icons.refresh),
-        onPressed: state.isScanning || state.songs.isEmpty
+        onPressed:
+            state.isScanning ||
+                (state.songs.isEmpty &&
+                    (!_desktop || state.selectedDirectory == null))
             ? null
             : notifier.rescan,
       ),
@@ -66,24 +109,35 @@ class LocalMusicPage extends ConsumerWidget {
             ? Expanded(
                 child: CustomScrollView(
                   slivers: [
-                    SliverToBoxAdapter(
-                      child: Row(
-                        children: [
-                          const SizedBox(width: 24),
-                          Expanded(
-                            child: Text(
-                              IkLibraryRevisionStrings.localMusic,
-                              style: Theme.of(context).textTheme.titleMedium,
+                    if (_desktop)
+                      SliverToBoxAdapter(
+                        child: _DesktopLocalHeader(
+                          state: state,
+                          notifier: notifier,
+                          actions: actions,
+                          mobileTools: mobileTools,
+                        ),
+                      )
+                    else ...[
+                      SliverToBoxAdapter(
+                        child: Row(
+                          children: [
+                            const SizedBox(width: 24),
+                            Expanded(
+                              child: Text(
+                                IkLibraryRevisionStrings.localMusic,
+                                style: Theme.of(context).textTheme.titleMedium,
+                              ),
                             ),
-                          ),
-                          ...actions,
-                          const SizedBox(width: 16),
-                        ],
+                            ...actions,
+                            const SizedBox(width: 16),
+                          ],
+                        ),
                       ),
-                    ),
-                    SliverToBoxAdapter(
-                      child: _Header(state: state, notifier: notifier),
-                    ),
+                      SliverToBoxAdapter(
+                        child: _Header(state: state, notifier: notifier),
+                      ),
+                    ],
                     if (state.isScanning)
                       const SliverToBoxAdapter(
                         child: LinearProgressIndicator(minHeight: 2),
@@ -102,6 +156,7 @@ class LocalMusicPage extends ConsumerWidget {
                         state: state,
                         notifier: notifier,
                         embedded: true,
+                        desktop: _desktop,
                       ),
                     ),
                   ],
@@ -189,34 +244,7 @@ class _Header extends StatelessWidget {
               Expanded(
                 child: SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
-                  child: SegmentedButton<LocalLibraryView>(
-                    segments: const [
-                      ButtonSegment(
-                        value: LocalLibraryView.songs,
-                        label: Text('歌曲'),
-                        icon: Icon(Icons.music_note),
-                      ),
-                      ButtonSegment(
-                        value: LocalLibraryView.albums,
-                        label: Text('专辑'),
-                        icon: Icon(Icons.album),
-                      ),
-                      ButtonSegment(
-                        value: LocalLibraryView.artists,
-                        label: Text('歌手'),
-                        icon: Icon(Icons.person),
-                      ),
-                      ButtonSegment(
-                        value: LocalLibraryView.folders,
-                        label: Text('文件夹'),
-                        icon: Icon(Icons.folder_copy),
-                      ),
-                    ],
-                    selected: {state.view},
-                    showSelectedIcon: false,
-                    onSelectionChanged: (selection) =>
-                        notifier.setView(selection.first),
-                  ),
+                  child: _viewSelector(state, notifier),
                 ),
               ),
             ],
@@ -235,6 +263,213 @@ class _Header extends StatelessWidget {
           ),
           _SearchAndSortBar(state: state, notifier: notifier),
         ],
+      ),
+    );
+  }
+}
+
+SegmentedButton<LocalLibraryView> _viewSelector(
+  LocalMusicState state,
+  LocalMusicNotifier notifier,
+) => SegmentedButton<LocalLibraryView>(
+  segments: const [
+    ButtonSegment(
+      value: LocalLibraryView.songs,
+      label: Text('歌曲'),
+      icon: Icon(Icons.music_note),
+    ),
+    ButtonSegment(
+      value: LocalLibraryView.albums,
+      label: Text('专辑'),
+      icon: Icon(Icons.album),
+    ),
+    ButtonSegment(
+      value: LocalLibraryView.artists,
+      label: Text('歌手'),
+      icon: Icon(Icons.person),
+    ),
+    ButtonSegment(
+      value: LocalLibraryView.folders,
+      label: Text('文件夹'),
+      icon: Icon(Icons.folder_copy),
+    ),
+  ],
+  selected: {state.view},
+  showSelectedIcon: false,
+  onSelectionChanged: (selection) => notifier.setView(selection.first),
+);
+
+class _DesktopLocalHeader extends StatelessWidget {
+  const _DesktopLocalHeader({
+    required this.state,
+    required this.notifier,
+    required this.actions,
+    required this.mobileTools,
+  });
+
+  final LocalMusicState state;
+  final LocalMusicNotifier notifier;
+  final List<IconButton> actions;
+  final bool mobileTools;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scan = state.lastScan;
+    final directory = state.selectedDirectory ?? '尚未选择文件夹';
+    final views = SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: _viewSelector(state, notifier),
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.folder_outlined,
+                color: theme.colorScheme.onSurfaceVariant,
+                size: 18,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Tooltip(
+                  message: directory,
+                  child: Text(
+                    directory,
+                    style: theme.textTheme.bodySmall,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+              if (scan != null)
+                Tooltip(
+                  message:
+                      '本次解析 ${scan.parsedCount} · 复用 ${scan.reusedCount} · 移除 ${scan.removedCount} · ${scan.elapsed.inMilliseconds}ms',
+                  child: Text(
+                    '共 ${scan.totalCount} 首',
+                    key: const Key('local-music-scan-summary'),
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
+              if (mobileTools)
+                PopupMenuButton<VoidCallback>(
+                  key: const ValueKey('local-music-management-menu'),
+                  tooltip: IkStrings.more,
+                  onSelected: (action) => action(),
+                  itemBuilder: (context) => [
+                    for (final action in actions)
+                      PopupMenuItem(
+                        key: action.key,
+                        value: action.onPressed,
+                        enabled: action.onPressed != null,
+                        child: Text(action.tooltip!),
+                      ),
+                  ],
+                )
+              else
+                ...actions,
+            ],
+          ),
+          if (state.songs.isNotEmpty)
+            LayoutBuilder(
+              builder: (context, size) {
+                final filter = SizedBox(
+                  width: size.maxWidth.clamp(0.0, 320.0).toDouble(),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: IkTrackFilterField(
+                          query: state.query.keyword,
+                          hintText: '搜索本地歌曲、歌手或专辑',
+                          onChanged: notifier.setKeyword,
+                        ),
+                      ),
+                      _options(),
+                    ],
+                  ),
+                );
+                if (size.maxWidth >=
+                    MediaQuery.textScalerOf(context).scale(750)) {
+                  return Row(
+                    children: [
+                      Expanded(child: views),
+                      const SizedBox(width: 12),
+                      filter,
+                    ],
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [views, const SizedBox(height: 6), filter],
+                );
+              },
+            ),
+          if (state.isQueryActive)
+            Text(
+              '筛选后 ${state.queriedTracks.length} / ${state.tracks.length} 首',
+              key: const Key('local-music-filter-summary'),
+              style: theme.textTheme.bodySmall,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _options() {
+    final query = state.query;
+    return MenuAnchor(
+      menuChildren: [
+        SubmenuButton(
+          menuChildren: [
+            for (final field in LocalSortField.values)
+              MenuItemButton(
+                leadingIcon: SizedBox(
+                  width: 20,
+                  child: query.sort == field
+                      ? const Icon(Icons.check, size: 18)
+                      : null,
+                ),
+                onPressed: () => notifier.setSort(field),
+                child: Text(field.label),
+              ),
+          ],
+          leadingIcon: const Icon(Icons.sort, size: 18),
+          child: Text('排序 · ${query.sort.label}'),
+        ),
+        CheckboxMenuButton(
+          value: query.descending,
+          onChanged: (_) => notifier.toggleSortDirection(),
+          child: const Text('降序'),
+        ),
+        const Divider(height: 1),
+        for (final filter in LocalTrackFilter.values)
+          CheckboxMenuButton(
+            value: query.filters.contains(filter),
+            onChanged: (value) => notifier.toggleFilter(filter, value == true),
+            child: Text(filter.label),
+          ),
+        const Divider(height: 1),
+        CheckboxMenuButton(
+          value: state.mergeWithOnline,
+          onChanged: (value) => notifier.setMergeWithOnline(value == true),
+          child: const Text('与在线曲库去重'),
+        ),
+        if (state.isQueryActive)
+          MenuItemButton(
+            leadingIcon: const Icon(Icons.clear_all_rounded, size: 18),
+            onPressed: notifier.clearQuery,
+            child: const Text('清除筛选'),
+          ),
+      ],
+      builder: (context, controller, _) => IconButton(
+        tooltip: '排序与筛选',
+        onPressed: () =>
+            controller.isOpen ? controller.close() : controller.open(),
+        icon: const Icon(Icons.tune_rounded, size: 19),
       ),
     );
   }
@@ -481,11 +716,13 @@ class _LocalLibraryBody extends StatelessWidget {
     required this.state,
     required this.notifier,
     this.embedded = false,
+    this.desktop = false,
   });
 
   final LocalMusicState state;
   final LocalMusicNotifier notifier;
   final bool embedded;
+  final bool desktop;
 
   @override
   Widget build(BuildContext context) {
@@ -506,6 +743,12 @@ class _LocalLibraryBody extends StatelessWidget {
     // Nothing in the index at all: never picked a folder, or the first scan is
     // still running. Not a failure, so no retry — the header owns that action.
     if (state.songs.isEmpty) {
+      if (desktop && !state.isScanning && state.selectedDirectory != null) {
+        return const AsyncStateView.empty(
+          title: '此文件夹中没有可播放的音乐',
+          icon: Icons.library_music_outlined,
+        );
+      }
       return AsyncStateView.empty(
         title: state.isScanning ? '正在扫描本地音乐' : '选择一个文件夹开始扫描本地音乐',
         message: state.isScanning
@@ -946,6 +1189,62 @@ class _SelectionBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final hasSelection = state.selectedCount > 0;
+    if (embedded && IkMobileScope.of(context)?.refinedPages == true) {
+      return Material(
+        color: theme.colorScheme.surfaceContainerHighest,
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Row(
+              children: [
+                IconButton(
+                  key: const Key('local-music-selection-cancel'),
+                  tooltip: IkLibraryRevisionStrings.cancel,
+                  icon: const Icon(Icons.close),
+                  onPressed: () => notifier.setSelectionMode(false),
+                ),
+                Expanded(
+                  child: Text(
+                    IkLibraryRevisionStrings.selectedTracks(
+                      state.selectedCount,
+                    ),
+                    key: const Key('local-music-selection-count'),
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
+                TextButton(
+                  key: const Key('local-music-select-all'),
+                  onPressed: notifier.selectAllVisible,
+                  child: const Text(IkLibraryRevisionStrings.selectAll),
+                ),
+                PopupMenuButton<VoidCallback>(
+                  key: const Key('local-music-selected-actions'),
+                  tooltip: IkStrings.more,
+                  enabled: hasSelection,
+                  onSelected: (action) => action(),
+                  itemBuilder: (_) => [
+                    PopupMenuItem(
+                      key: const Key('local-music-batch-add'),
+                      value: () => _addToPlaylist(context, ref),
+                      child: const Text(IkLibraryRevisionStrings.batchAdd),
+                    ),
+                    PopupMenuItem(
+                      key: const Key('local-music-batch-remove'),
+                      value: () => _removeFromLibrary(context, ref),
+                      child: Text(
+                        IkLibraryRevisionStrings.removeFromLibrary,
+                        style: TextStyle(color: theme.colorScheme.error),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     if (embedded) {
       return LayoutBuilder(
         builder: (context, constraints) {

@@ -6,6 +6,61 @@ import 'package:mconnect/video_app/ik/ik_workspace.dart';
 import 'package:mconnect/video_app/ik/ik_controls.dart';
 
 void main() {
+  for (final width in [900.0, 1260.0, 1920.0]) {
+    testWidgets('列表正文同宽且详情限宽切换保留输入 $width', (tester) async {
+      tester.view.physicalSize = Size(width, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      var index = 1;
+      var detail = false;
+      double? routeWidth = 1400;
+      late StateSetter update;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StatefulBuilder(
+            builder: (context, setState) {
+              update = setState;
+              return IkDesktopWorkspace(
+                index: index,
+                onSelect: (value) => update(() => index = value),
+                onAccount: () {},
+                alignToDesign: true,
+                songPageMaxWidth: 1400,
+                routeContentMaxWidth: routeWidth,
+                showRouteBody: detail,
+                routeBody: const Scaffold(body: TextField()),
+                pages: [
+                  for (var i = 0; i < 5; i++)
+                    SizedBox.expand(key: ValueKey('列表正文-$i')),
+                ],
+                playbackBar: const SizedBox(height: 80),
+              );
+            },
+          ),
+        ),
+      );
+      final sidebar = width >= 1100 ? 204.0 : 168.0;
+      for (final page in [1, 2, 3]) {
+        update(() => index = page);
+        await tester.pump();
+        final area = tester.getRect(find.byKey(ValueKey('列表正文-$page')));
+        expect(area.width, closeTo((width - sidebar).clamp(0, 1400), .5));
+        expect(area.left, closeTo(sidebar, .5));
+      }
+      update(() => detail = true);
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), '保留详情筛选');
+      update(() => routeWidth = null);
+      await tester.pump();
+      expect(find.text('保留详情筛选'), findsOneWidget);
+      update(() => routeWidth = 1400);
+      await tester.pump();
+      expect(find.text('保留详情筛选'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   for (final width in [320.0, 390.0, 720.0, 900.0, 1200.0, 1440.0]) {
     for (final scale in [1.0, 1.25, 1.5]) {
       testWidgets('U01/U02/U11 五区、账号、底栏 $width/$scale', (tester) async {

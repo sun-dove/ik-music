@@ -3,6 +3,9 @@ import '../../l10n/ik_source_catalog_strings.dart';
 import 'dart:async';
 import 'dart:convert';
 
+import '../../l10n/windows_music_strings.dart';
+
+import '../../l10n/ik_source_update_strings.dart';
 import '../../models/audio_quality.dart';
 import '../custom_source/custom_source_storage.dart';
 import '../lx_source/lx_source.dart';
@@ -29,6 +32,7 @@ class IkManagedRecord {
     this.rollbackHold = false,
     this.pendingRollback = false,
     this.failureCode,
+    this.followsUpstream = false,
   });
   final String? entryId,
       contentSha256,
@@ -41,6 +45,7 @@ class IkManagedRecord {
       previousRuntimeId,
       failureCode;
   final bool disabled, removed, downloadChoice, rollbackHold, pendingRollback;
+  final bool followsUpstream;
   final LxSourceConfig? previous, pending;
   IkManagedRecord copyWith({
     String? entryId,
@@ -63,6 +68,7 @@ class IkManagedRecord {
     bool clearPending = false,
     bool clearFailure = false,
     bool clearEntryId = false,
+    bool? followsUpstream,
   }) => IkManagedRecord(
     entryId: clearEntryId ? null : entryId ?? this.entryId,
     contentSha256: contentSha256 ?? this.contentSha256,
@@ -87,6 +93,7 @@ class IkManagedRecord {
         ? false
         : pendingRollback ?? this.pendingRollback,
     failureCode: clearFailure ? null : failureCode ?? this.failureCode,
+    followsUpstream: followsUpstream ?? this.followsUpstream,
   );
   Map<String, dynamic> toJson() => {
     'entryId': entryId,
@@ -106,6 +113,7 @@ class IkManagedRecord {
     'rollbackHold': rollbackHold,
     'pendingRollback': pendingRollback,
     'failureCode': failureCode,
+    if (followsUpstream) 'followsUpstream': true,
   };
   factory IkManagedRecord.fromJson(Map<String, dynamic> json) =>
       IkManagedRecord(
@@ -134,6 +142,7 @@ class IkManagedRecord {
         rollbackHold: json['rollbackHold'] == true,
         pendingRollback: json['pendingRollback'] == true,
         failureCode: json['failureCode'] as String?,
+        followsUpstream: json['followsUpstream'] == true,
       );
 }
 
@@ -184,9 +193,15 @@ class IkManagedState {
 
 /// 只在 IK 装配。手动保存、质量和自动发布共享计算+持久化边界。
 class IkManagedSourceSettings extends WindowsSourceSettings {
-  IkManagedSourceSettings(super.preferences);
+  IkManagedSourceSettings(
+    super.preferences, {
+    this.enableSmartBalanced = false,
+  });
   static const managedKey = 'ik.sources.managed.v1';
+  static const smartBalancedKey = 'ik.playback.balanced.v1';
+  final bool enableSmartBalanced;
   IkManagedState managed = const IkManagedState();
+  bool smartBalanced = false;
   String? managedError;
   bool writesBlocked = false;
   bool userPolicyTouched = false;
@@ -203,6 +218,9 @@ class IkManagedSourceSettings extends WindowsSourceSettings {
   @override
   void load() {
     super.load();
+    smartBalanced =
+        enableSmartBalanced && preferences.box.get(smartBalancedKey) == true;
+    if (smartBalanced) userPolicyTouched = true;
     final raw = preferences.box.get(managedKey);
     if (raw == null) return;
     try {
@@ -218,6 +236,17 @@ class IkManagedSourceSettings extends WindowsSourceSettings {
       managedError = IkSourceCatalogStrings.damagedState;
     }
   }
+
+  Future<void> setSmartBalanced(bool value) => serialize(() async {
+    if (!enableSmartBalanced) return;
+    try {
+      await preferences.box.putAll({smartBalancedKey: value});
+    } catch (_) {
+      throw const DesktopConfigurationException(DesktopFailure.saveFailed);
+    }
+    smartBalanced = value;
+    userPolicyTouched = true;
+  });
 
   Future<T> serialize<T>(Future<T> Function() work) {
     final operation = _tail.then((_) => work());
@@ -281,6 +310,77 @@ class IkManagedSourceSettings extends WindowsSourceSettings {
     if (_editBaseline != null) _editBaseline = merged;
   });
 
+  /// 新版管理提交：沿用编辑合并与单次持久化，受管更新保留旧版本及身份。
+  Future<void> saveUpdatedDraft(
+    SourceCollection draft, {
+    required Map<String, ({String scriptHash, String contentHash})> verified,
+    required String runtimeId,
+    SourceCollection? expectedBase,
+    bool automatic = false,
+  }) => serialize(() async {
+    if (writesBlocked) {
+      throw const LxSourceException(
+        'storage',
+        IkSourceCatalogStrings.saveFailed,
+      );
+    }
+    if (expectedBase != null && (editing || !identical(value, expectedBase))) {
+      throw const LxSourceException('busy', IkSourceUpdateStrings.editDeferred);
+    }
+    final next = _mergeDraft(draft);
+    final records = {...managed.records};
+    for (final key in records.keys.toList()) {
+      final record = records[key]!;
+      if (record.entryId == null) continue;
+      final entry = next.entries
+          .where((e) => e.id == record.entryId)
+          .firstOrNull;
+      if (entry == null) {
+        records[key] = record.copyWith(removed: true, clearPending: true);
+        continue;
+      }
+      var updated = record.copyWith(
+        disabled: !entry.config.enabled,
+        removed: false,
+        downloadChoice: entry.config.allowForDownloads,
+      );
+      final accepted = verified[entry.id];
+      if (accepted != null && accepted.scriptHash == entry.config.sha256) {
+        final old = value.entries.where((e) => e.id == entry.id).firstOrNull;
+        updated = updated.copyWith(
+          followsUpstream: true,
+          rollbackHold: false,
+          contentSha256: accepted.contentHash,
+          scriptSha256: accepted.scriptHash,
+          runtimeId: runtimeId,
+          checkedAt: DateTime.now().toUtc().toIso8601String(),
+          previous: old != null && old.config.sha256 != accepted.scriptHash
+              ? old.config
+              : null,
+          previousContentSha256:
+              old != null && old.config.sha256 != accepted.scriptHash
+              ? record.contentSha256
+              : null,
+          previousRuntimeId:
+              old != null && old.config.sha256 != accepted.scriptHash
+              ? record.runtimeId
+              : null,
+          clearPending: true,
+          clearFailure: true,
+        );
+      }
+      records[key] = updated;
+    }
+    await persist(
+      next,
+      managed.copyWith(records: records),
+      notifyPlayback: true,
+      manual: !automatic,
+    );
+    if (!automatic) userPolicyTouched = true;
+    if (_editBaseline != null) _editBaseline = next;
+  });
+
   /// 调用者必须持有 serialize；集合、镜像、墓碑在一次 Hive putAll 中提交。
   Future<void> persist(
     SourceCollection next,
@@ -317,9 +417,15 @@ class IkManagedSourceSettings extends WindowsSourceSettings {
         checkedAt: DateTime.parse(record.checkedAt!),
       );
     }
+    final clearSmartBalanced =
+        manual &&
+        enableSmartBalanced &&
+        smartBalanced &&
+        next.highestQuality != value.highestQuality;
     await preferences.box.putAll({
       SourceSettings.key: jsonEncode(next.toJson()),
       if (!writesBlocked) managedKey: jsonEncode(state.toJson()),
+      if (clearSmartBalanced) smartBalancedKey: false,
       SourceCheckStore.key: jsonEncode(
         checks.map((key, record) => MapEntry(key, record.toJson())),
       ),
@@ -331,6 +437,7 @@ class IkManagedSourceSettings extends WindowsSourceSettings {
     preferences.customSource = http;
     value = next;
     if (!writesBlocked) managed = state;
+    if (clearSmartBalanced) smartBalanced = false;
     loadError = null;
     if (notifyPlayback) notifyListeners();
   }
@@ -369,6 +476,30 @@ class IkManagedMusicPreferences extends WindowsMusicPreferences {
   }) : managedSources = sources,
        super(sources: sources);
   final IkManagedSourceSettings managedSources;
+  bool get supportsSmartBalanced => managedSources.enableSmartBalanced;
+  bool get smartBalanced => managedSources.smartBalanced;
+
+  @override
+  String qualityLabel({bool download = false}) => !download && smartBalanced
+      ? WindowsMusicStrings.balanced
+      : super.qualityLabel(download: download);
+
+  Future<void> setSmartBalanced(bool value) =>
+      managedSources.setSmartBalanced(value).then((_) => notifyListeners());
+
+  @override
+  Map<dynamic, dynamic> qualityPolicyWrites(bool sourceQualityChanged) =>
+      sourceQualityChanged && smartBalanced
+      ? {IkManagedSourceSettings.smartBalancedKey: false}
+      : const {};
+
+  @override
+  void qualityPolicyWriteCommitted(bool sourceQualityChanged) {
+    if (sourceQualityChanged && smartBalanced) {
+      managedSources.smartBalanced = false;
+    }
+  }
+
   @override
   Future<void> setQuality(
     AudioLevel? level, {

@@ -5,6 +5,7 @@ abstract final class IkPlayerAlignmentStrings {
   static const lyricsSize = '歌词字号';
   static const following = '跟随播放';
   static const browsing = '正在浏览歌词';
+  static const playFromLine = '从这句播放';
   static const songSource = '所属来源';
   static const audioFormat = '格式 / 码率';
   static const expandSource = '展开音源详情';

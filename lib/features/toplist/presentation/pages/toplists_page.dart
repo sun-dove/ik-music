@@ -2,6 +2,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
 import '../../../../video_app/ui/video_theme.dart';
+import '../../../../video_app/ik/ik_song_table.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -791,38 +792,43 @@ class _ToplistDetailPageState extends ConsumerState<ToplistDetailPage> {
             return const AsyncStateView.empty(title: '该榜单暂无歌曲');
           }
           final songs = ranked.map((r) => r.song).toList();
-          return RefreshIndicator(
-            onRefresh: () async => ref.invalidate(toplistSongsProvider(_key)),
-            child: AppScrollbar(
-              builder: (controller) => ListView.builder(
-                controller: controller,
-                padding: const EdgeInsets.only(bottom: 24),
-                itemCount: ranked.length + 1,
-                itemBuilder: (context, index) {
-                  if (index == 0) {
-                    return _ChartHeader(
-                      platform: widget.platform,
-                      toplistId: widget.toplistId,
-                      meta: meta,
-                      fallbackName: title,
+          return IkFilterableTrackList(
+            key: ValueKey(_key),
+            songs: songs,
+            builder: (matches) => RefreshIndicator(
+              onRefresh: () async => ref.invalidate(toplistSongsProvider(_key)),
+              child: AppScrollbar(
+                builder: (controller) => ListView.builder(
+                  controller: controller,
+                  padding: const EdgeInsets.only(bottom: 24),
+                  itemCount: (matches?.length ?? ranked.length) + 1,
+                  itemBuilder: (context, index) {
+                    if (index == 0) {
+                      return _ChartHeader(
+                        platform: widget.platform,
+                        toplistId: widget.toplistId,
+                        meta: meta,
+                        fallbackName: title,
+                        accent: accent,
+                        songCount: ranked.length,
+                        onPlayAll: () => ref
+                            .read(playerProvider.notifier)
+                            .playPlaylist(songs),
+                        onCacheAll: () => _cacheAll(songs),
+                      );
+                    }
+                    final i = matches?[index - 1] ?? index - 1;
+                    return RankedSongTile(
+                      ranked: ranked[i],
                       accent: accent,
-                      songCount: ranked.length,
-                      onPlayAll: () =>
-                          ref.read(playerProvider.notifier).playPlaylist(songs),
-                      onCacheAll: () => _cacheAll(songs),
+                      playlist: songs,
+                      index: i,
+                      onTap: () => ref
+                          .read(playerProvider.notifier)
+                          .playPlaylist(songs, startIndex: i),
                     );
-                  }
-                  final i = index - 1;
-                  return RankedSongTile(
-                    ranked: ranked[i],
-                    accent: accent,
-                    playlist: songs,
-                    index: i,
-                    onTap: () => ref
-                        .read(playerProvider.notifier)
-                        .playPlaylist(songs, startIndex: i),
-                  );
-                },
+                  },
+                ),
               ),
             ),
           );

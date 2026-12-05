@@ -1,19 +1,32 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../features/floating_lyrics/presentation/providers/floating_lyrics_provider.dart';
 import '../../features/library/presentation/providers/likes_provider.dart';
 import '../../features/player/presentation/providers/player_provider.dart';
+import '../../l10n/ik_contextual_error_strings.dart';
+import '../../l10n/ik_playback_notice_strings.dart';
+import '../../l10n/ik_source_recovery_strings.dart';
 import '../../l10n/ik_strings.dart';
 import '../../l10n/ik_runtime_strings.dart';
 import '../../l10n/ik_workspace_strings.dart';
 import '../../l10n/video_strings.dart';
+import '../../models/song.dart';
 import '../ui/video_shell.dart';
+import '../multi_source/multi_source_player.dart';
 import 'ik_floating_lyrics.dart';
 import 'ik_lyrics_action.dart';
 import 'ik_like_action.dart';
+import 'ik_playback_lyrics.dart';
+import 'ik_lyrics_frame.dart';
+import 'ik_playback_clock.dart';
+import 'ik_playback_notice.dart';
+import 'ik_quick_effects_button.dart';
+import 'ik_queue_sheet.dart';
 import 'ik_user_gain.dart';
 import 'ik_runtime.dart';
+import 'ik_windows_preview.dart';
 
 Future<void> showIkQueue(BuildContext context) => showGeneralDialog<void>(
   context: context,
@@ -51,22 +64,116 @@ Future<void> showIkQueue(BuildContext context) => showGeneralDialog<void>(
 );
 
 class IkPlaybackBar extends ConsumerWidget {
-  const IkPlaybackBar({super.key, required this.onOpen, required this.onAudio})
-    : _stableSeekSemantics = false;
+  const IkPlaybackBar({
+    super.key,
+    required this.onOpen,
+    required this.onAudio,
+    this.onComments,
+    this.inlineLyrics = false,
+    this.balancedLayout = false,
+  }) : _adaptiveAuxiliary = false,
+       _seekPreview = false,
+       seekSessionKey = null,
+       noticeVisible = true,
+       _anchorSongStart = false,
+       _stableSeekSemantics = false,
+       contentAdaptive = false,
+       windowEdges = false,
+       contextualErrors = false;
   const IkPlaybackBar.aligned({
     super.key,
     required this.onOpen,
     required this.onAudio,
-  }) : _stableSeekSemantics = true;
+    this.onComments,
+    this.contextualErrors = false,
+    this.inlineLyrics = false,
+    this.balancedLayout = false,
+    this.contentAdaptive = false,
+    this.windowEdges = false,
+  }) : _adaptiveAuxiliary = false,
+       _seekPreview = false,
+       seekSessionKey = null,
+       noticeVisible = true,
+       _anchorSongStart = false,
+       _stableSeekSemantics = true;
+  const IkPlaybackBar.anchoredSong({
+    super.key,
+    required this.onOpen,
+    required this.onAudio,
+    this.onComments,
+    this.contextualErrors = false,
+    this.inlineLyrics = false,
+  }) : _adaptiveAuxiliary = false,
+       _seekPreview = false,
+       seekSessionKey = null,
+       noticeVisible = true,
+       _anchorSongStart = true,
+       _stableSeekSemantics = true,
+       balancedLayout = true,
+       contentAdaptive = true,
+       windowEdges = true;
+  const IkPlaybackBar.adaptiveAuxiliary({
+    super.key,
+    required this.onOpen,
+    required this.onAudio,
+    this.onComments,
+    this.contextualErrors = false,
+    this.inlineLyrics = false,
+    this.noticeVisible = true,
+  }) : _adaptiveAuxiliary = true,
+       _seekPreview = false,
+       seekSessionKey = null,
+       _anchorSongStart = true,
+       _stableSeekSemantics = true,
+       balancedLayout = true,
+       contentAdaptive = true,
+       windowEdges = true;
+  const IkPlaybackBar.seekPreview({
+    super.key,
+    required this.onOpen,
+    required this.onAudio,
+    this.onComments,
+    this.contextualErrors = false,
+    this.inlineLyrics = false,
+    this.noticeVisible = true,
+    this.seekSessionKey,
+  }) : _adaptiveAuxiliary = true,
+       _seekPreview = true,
+       _anchorSongStart = true,
+       _stableSeekSemantics = true,
+       balancedLayout = true,
+       contentAdaptive = true,
+       windowEdges = true;
   final VoidCallback? onOpen;
   final VoidCallback onAudio;
+  final ValueChanged<Song>? onComments;
+  final bool _adaptiveAuxiliary;
+  final bool _seekPreview;
+  final Object? seekSessionKey;
+  final bool noticeVisible;
+  final bool _anchorSongStart;
   final bool _stableSeekSemantics;
+  final bool contextualErrors;
+  final bool inlineLyrics;
+  final bool balancedLayout;
+  final bool contentAdaptive;
+  final bool windowEdges;
   Widget _seekSemantics(Slider slider) =>
       _stableSeekSemantics ? Semantics(container: true, child: slider) : slider;
   String _time(Duration value) =>
       '${value.inMinutes}:${(value.inSeconds % 60).toString().padLeft(2, '0')}';
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final previewControls = ikWindowsPagePreviewEnabled;
+    // 可见时提示按整窗定位，进入独立播放器时一起移除主栏的滑块和提示浮层。
+    if (previewControls && !Visibility.of(context)) {
+      return const SizedBox.shrink();
+    }
+    final preciseLyrics =
+        _seekPreview && ref.watch(ikPlaybackClockProvider) != null;
+    final clockSession = preciseLyrics && TickerMode.valuesOf(context).enabled
+        ? ref.watch(ikLyricsFrameProvider.select((frame) => frame.sessionKey))
+        : null;
     final player = ref.watch(playerProvider);
     final notifier = ref.read(playerProvider.notifier);
     final song = player.currentSong;
@@ -78,58 +185,116 @@ class IkPlaybackBar extends ConsumerWidget {
     final likes = ref.watch(likesProvider);
     final likeAction = ref.watch(ikLikeActionProvider);
     final gain = ref.watch(ikUserGainProvider);
+    final source = balancedLayout && contextualErrors
+        ? ref.watch(sourcePlaybackViewProvider)
+        : null;
+    final preparing = source?.automatic == true && source!.busy;
+    final showCompactFailure =
+        source != null &&
+        (player.error?.isNotEmpty ?? false) &&
+        !player.isPlaying &&
+        !player.isTransitioning &&
+        !source.busy;
+    final reset = player.error == IkContextualErrorStrings.playerResetReason;
+    final canContinue =
+        !reset &&
+        source?.canContinue == true &&
+        notifier is MultiSourceVideoPlayerNotifier;
+    final noticeBuilder = _adaptiveAuxiliary
+        ? IkPlaybackNotice.viewport
+        : IkPlaybackNotice.new;
+    final Widget? compactNotice;
+    if (!noticeVisible || (!preparing && !showCompactFailure)) {
+      compactNotice = null;
+    } else if (source.automatic) {
+      compactNotice = IkPlaybackNotice.summary(
+        title: preparing
+            ? IkSourceRecoveryStrings.preparingPlayback
+            : reset
+            ? IkContextualErrorStrings.playbackRecoveryIncomplete
+            : source.message,
+        actionLabel: reset
+            ? IkContextualErrorStrings.replay
+            : VideoStrings.retry,
+        onAction: preparing || song == null
+            ? null
+            : canContinue
+            ? notifier.continueSources
+            : () => notifier.playSong(song),
+      );
+    } else {
+      compactNotice = noticeBuilder(
+        key: ValueKey(
+          'ik-notice-${song?.platform.name}-${song?.id}-${player.error}',
+        ),
+        title: reset
+            ? IkContextualErrorStrings.playbackRecoveryIncomplete
+            : canContinue
+            ? IkPlaybackNoticeStrings.pending
+            : IkPlaybackNoticeStrings.failed,
+        reason: player.error!,
+        details: source.details,
+        actionLabel: canContinue
+            ? IkPlaybackNoticeStrings.continueTrying
+            : reset
+            ? IkContextualErrorStrings.replay
+            : IkRuntimeStrings.retry,
+        onAction: canContinue
+            ? () => notifier.continueSources()
+            : song == null
+            ? null
+            : () => notifier.playSong(song),
+      );
+    }
     final liked =
         song != null &&
         likes.songs.any(
           (entry) => entry.id == song.id && entry.platform == song.platform,
         );
     final scheme = Theme.of(context).colorScheme;
-    final title = Row(
-      children: [
-        Expanded(
-          child: InkWell(
-            onTap: song == null ? null : onOpen,
-            borderRadius: BorderRadius.circular(8),
-            child: Padding(
-              padding: const EdgeInsets.all(4),
-              child: Row(
+    final songInformation = InkWell(
+      onTap: song == null ? null : onOpen,
+      borderRadius: BorderRadius.circular(8),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Row(
+          children: [
+            VideoCover(url: song?.coverUrl, size: 44, radius: 8),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  VideoCover(url: song?.coverUrl, size: 44, radius: 8),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          song?.name ?? IkWorkspaceStrings.noTrack,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                        if (song != null)
-                          Text(
-                            song.artistNames,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
-                      ],
+                  Text(
+                    song?.name ?? IkWorkspaceStrings.noTrack,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
                     ),
                   ),
+                  if (song != null)
+                    Text(
+                      song.artistNames,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
                 ],
               ),
             ),
-          ),
+          ],
         ),
-        if (song != null)
-          IconButton(
+      ),
+    );
+    final likeButton = song == null
+        ? null
+        : IconButton(
             tooltip: liked ? VideoStrings.unlike : VideoStrings.like,
             onPressed: likeAction.busy
                 ? null
@@ -139,112 +304,204 @@ class IkPlaybackBar extends ConsumerWidget {
               size: 19,
               color: liked ? scheme.primary : null,
             ),
+          );
+    final commentsButton = song == null || onComments == null
+        ? null
+        : IconButton(
+            key: const ValueKey('ik-bar-comments'),
+            tooltip: '歌曲评论',
+            onPressed: () => onComments!(song),
+            icon: const Icon(Icons.chat_bubble_outline_rounded, size: 19),
+          );
+    final title = Row(
+      children: [
+        Expanded(child: songInformation),
+        ?likeButton,
+        ?commentsButton,
+      ],
+    );
+    Widget wideTitle() => !inlineLyrics || song == null
+        ? title
+        : LayoutBuilder(
+            builder: (context, constraints) {
+              final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
+              // 大字或紧凑宽度时保留原歌曲信息，不挤占播放控制。
+              if (constraints.maxWidth < 400 * scale) return title;
+              return Row(
+                children: [
+                  SizedBox(
+                    width: (constraints.maxWidth * .3)
+                        .clamp(180.0, 208.0)
+                        .toDouble(),
+                    child: songInformation,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: IkPlaybackLyrics(
+                      key: ValueKey(
+                        'ik-bar-lyrics-${song.platform.name}-${song.id}',
+                      ),
+                      position: player.position,
+                      isPlaying: player.isPlaying,
+                      isTransitioning: player.isTransitioning,
+                      onOpen: onOpen,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  ?likeButton,
+                  ?commentsButton,
+                ],
+              );
+            },
+          );
+    final (repeatLabel, repeatIcon) = switch (player.repeatMode) {
+      RepeatMode.off => (VideoStrings.sequential, Icons.playlist_play_rounded),
+      RepeatMode.all => (VideoStrings.repeatAll, Icons.repeat_rounded),
+      RepeatMode.one => (VideoStrings.repeatOne, Icons.repeat_one_rounded),
+    };
+    void cyclePlaybackMode() {
+      final current = ref.read(playerProvider);
+      if (current.isShuffle) {
+        notifier.toggleShuffle();
+        return;
+      }
+      notifier.cycleRepeatMode();
+      if (current.repeatMode == RepeatMode.one) notifier.toggleShuffle();
+    }
+
+    final queueButton = IconButton(
+      key: const ValueKey('ik-bar-queue'),
+      tooltip: IkStrings.nextUp,
+      onPressed: () =>
+          balancedLayout ? showIkQueueRefined(context) : showIkQueue(context),
+      icon: Icon(Icons.queue_music_rounded, size: previewControls ? 20 : 23),
+    );
+    final transportButtons = <Widget>[
+      if (previewControls)
+        IconButton(
+          key: const ValueKey('ik-bar-mode'),
+          tooltip: !player.isShuffle
+              ? repeatLabel
+              : player.repeatMode == RepeatMode.off
+              ? VideoStrings.shuffle
+              : '${VideoStrings.shuffle} · $repeatLabel',
+          onPressed: cyclePlaybackMode,
+          color: player.isShuffle || player.repeatMode != RepeatMode.off
+              ? scheme.primary
+              : null,
+          icon: Icon(
+            player.isShuffle ? Icons.shuffle_rounded : repeatIcon,
+            size: 18,
           ),
+        )
+      else
+        IconButton(
+          tooltip: VideoStrings.shuffle,
+          onPressed: notifier.toggleShuffle,
+          color: player.isShuffle ? scheme.primary : null,
+          icon: const Icon(Icons.shuffle_rounded, size: 18),
+        ),
+      IconButton(
+        tooltip: VideoStrings.previousSong,
+        onPressed: song == null ? null : notifier.previousFromControl,
+        icon: const Icon(Icons.skip_previous_rounded),
+      ),
+      IconButton.filled(
+        tooltip: preparing
+            ? IkPlaybackNoticeStrings.cancel
+            : player.isPlaying
+            ? VideoStrings.pause
+            : VideoStrings.play,
+        onPressed: preparing
+            ? notifier.pause
+            : song == null || player.isTransitioning
+            ? null
+            : notifier.togglePlay,
+        icon: preparing || player.isTransitioning
+            ? SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: preparing ? scheme.onPrimary : null,
+                ),
+              )
+            : Icon(
+                player.isPlaying
+                    ? Icons.pause_rounded
+                    : Icons.play_arrow_rounded,
+              ),
+      ),
+      IconButton(
+        tooltip: VideoStrings.nextSong,
+        onPressed: song == null ? null : notifier.nextFromControl,
+        icon: const Icon(Icons.skip_next_rounded),
+      ),
+      if (previewControls)
+        queueButton
+      else
+        IconButton(
+          tooltip: VideoStrings.repeatAll,
+          onPressed: notifier.cycleRepeatMode,
+          icon: Icon(
+            player.repeatMode == RepeatMode.one
+                ? Icons.repeat_one_rounded
+                : Icons.repeat_rounded,
+            size: 18,
+          ),
+          color: player.repeatMode == RepeatMode.off ? null : scheme.primary,
+        ),
+    ];
+    final transport = Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: transportButtons,
+    );
+    final seekSlider = Slider(
+      key: const ValueKey('ik-bar-seek'),
+      value: player.position.inMilliseconds.toDouble().clamp(
+        0,
+        player.duration.inMilliseconds.toDouble().clamp(1, double.infinity),
+      ),
+      max: player.duration.inMilliseconds.toDouble().clamp(1, double.infinity),
+      onChanged:
+          song == null ||
+              player.isTransitioning ||
+              player.duration <= Duration.zero
+          ? null
+          : (value) => notifier.seek(Duration(milliseconds: value.round())),
+    );
+    final progress = Row(
+      children: [
+        Text(_time(player.position), style: const TextStyle(fontSize: 12)),
+        Expanded(
+          child: SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 3,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 4),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
+            ),
+            child: _seekPreview
+                ? _IkSeekPreview(
+                    sessionKey: (
+                      song?.platform,
+                      song?.id,
+                      seekSessionKey,
+                      clockSession,
+                    ),
+                    slider: seekSlider,
+                  )
+                : _seekSemantics(seekSlider),
+          ),
+        ),
+        Text(_time(player.duration), style: const TextStyle(fontSize: 12)),
       ],
     );
     final controls = Column(
       mainAxisSize: MainAxisSize.min,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            IconButton(
-              tooltip: VideoStrings.shuffle,
-              onPressed: notifier.toggleShuffle,
-              color: player.isShuffle ? scheme.primary : null,
-              icon: const Icon(Icons.shuffle_rounded, size: 18),
-            ),
-            IconButton(
-              tooltip: VideoStrings.previousSong,
-              onPressed: song == null ? null : notifier.skipToPrevious,
-              icon: const Icon(Icons.skip_previous_rounded),
-            ),
-            IconButton.filled(
-              tooltip: player.isPlaying
-                  ? VideoStrings.pause
-                  : VideoStrings.play,
-              onPressed: song == null || player.isTransitioning
-                  ? null
-                  : notifier.togglePlay,
-              icon: player.isTransitioning
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : Icon(
-                      player.isPlaying
-                          ? Icons.pause_rounded
-                          : Icons.play_arrow_rounded,
-                    ),
-            ),
-            IconButton(
-              tooltip: VideoStrings.nextSong,
-              onPressed: song == null ? null : notifier.skipToNext,
-              icon: const Icon(Icons.skip_next_rounded),
-            ),
-            IconButton(
-              tooltip: VideoStrings.repeatAll,
-              onPressed: notifier.cycleRepeatMode,
-              icon: Icon(
-                player.repeatMode == RepeatMode.one
-                    ? Icons.repeat_one_rounded
-                    : Icons.repeat_rounded,
-                size: 18,
-              ),
-              color: player.repeatMode == RepeatMode.off
-                  ? null
-                  : scheme.primary,
-            ),
-          ],
-        ),
-        Row(
-          children: [
-            Text(_time(player.position), style: const TextStyle(fontSize: 12)),
-            Expanded(
-              child: SliderTheme(
-                data: SliderTheme.of(context).copyWith(
-                  trackHeight: 3,
-                  thumbShape: const RoundSliderThumbShape(
-                    enabledThumbRadius: 4,
-                  ),
-                  overlayShape: const RoundSliderOverlayShape(
-                    overlayRadius: 10,
-                  ),
-                ),
-                child: _seekSemantics(
-                  Slider(
-                    key: const ValueKey('ik-bar-seek'),
-                    value: player.position.inMilliseconds.toDouble().clamp(
-                      0,
-                      player.duration.inMilliseconds.toDouble().clamp(
-                        1,
-                        double.infinity,
-                      ),
-                    ),
-                    max: player.duration.inMilliseconds.toDouble().clamp(
-                      1,
-                      double.infinity,
-                    ),
-                    onChanged:
-                        song == null ||
-                            player.isTransitioning ||
-                            player.duration <= Duration.zero
-                        ? null
-                        : (value) => notifier.seek(
-                            Duration(milliseconds: value.round()),
-                          ),
-                  ),
-                ),
-              ),
-            ),
-            Text(_time(player.duration), style: const TextStyle(fontSize: 12)),
-          ],
-        ),
-      ],
+      children: [transport, progress],
     );
-    final volume = SizedBox(
-      width: 104,
+    Widget volumeControl({double width = 104}) => SizedBox(
+      width: width,
       child: Row(
         children: [
           IconButton(
@@ -264,10 +521,14 @@ class IkPlaybackBar extends ConsumerWidget {
                 trackHeight: 3,
                 thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 4),
                 overlayShape: const RoundSliderOverlayShape(overlayRadius: 8),
+                showValueIndicator: previewControls
+                    ? ShowValueIndicator.onlyForContinuous
+                    : SliderTheme.of(context).showValueIndicator,
               ),
               child: Slider(
                 key: const ValueKey('ik-bar-volume'),
                 value: gain.gain,
+                label: previewControls ? '${(gain.gain * 100).round()}%' : null,
                 padding: const EdgeInsets.symmetric(horizontal: 4),
                 semanticFormatterCallback: (value) =>
                     '${(value * 100).round()}%',
@@ -279,48 +540,204 @@ class IkPlaybackBar extends ConsumerWidget {
         ],
       ),
     );
-    final tools = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Tooltip(
-          message: !lyricsCapability.supported
-              ? lyricsCapability.message
-              : lyricsIssue ??
-                    (failed
-                        ? IkRuntimeStrings.floatingFailed
-                        : IkStrings.floating),
-          child: TextButton(
-            key: const ValueKey('ik-bar-lyrics'),
-            onPressed: busy || !lyricsCapability.supported
-                ? null
-                : () => ref
-                      .read(ikLyricsActionProvider.notifier)
-                      .setEnabled(!lyrics),
-            style: TextButton.styleFrom(
-              minimumSize: const Size(44, 44),
-              foregroundColor: failed
-                  ? scheme.error
-                  : lyrics
-                  ? scheme.primary
-                  : scheme.onSurfaceVariant,
-            ),
-            child: const Text(IkWorkspaceStrings.lyricsShort),
+    final volume = volumeControl();
+    final toolButtons = <Widget>[
+      Tooltip(
+        message: !lyricsCapability.supported
+            ? lyricsCapability.message
+            : lyricsIssue ??
+                  (failed
+                      ? IkRuntimeStrings.floatingFailed
+                      : IkStrings.floating),
+        child: TextButton(
+          key: const ValueKey('ik-bar-lyrics'),
+          onPressed: busy || !lyricsCapability.supported
+              ? null
+              : () => ref
+                    .read(ikLyricsActionProvider.notifier)
+                    .setEnabled(!lyrics),
+          style: TextButton.styleFrom(
+            minimumSize: const Size(44, 44),
+            foregroundColor: failed
+                ? scheme.error
+                : lyrics
+                ? scheme.primary
+                : scheme.onSurfaceVariant,
           ),
+          child: const Text(IkWorkspaceStrings.lyricsShort),
         ),
-        IconButton(
-          tooltip: IkWorkspaceStrings.audio,
-          onPressed: onAudio,
-          icon: const Icon(Icons.tune_rounded, size: 21),
-        ),
-        IconButton(
-          key: const ValueKey('ik-bar-queue'),
-          tooltip: IkStrings.nextUp,
-          onPressed: () => showIkQueue(context),
-          icon: const Icon(Icons.queue_music_rounded, size: 23),
-        ),
-      ],
-    );
-    return LayoutBuilder(
+      ),
+      IconButton(
+        tooltip: IkWorkspaceStrings.audio,
+        onPressed: onAudio,
+        icon: const Icon(Icons.tune_rounded, size: 21),
+      ),
+      if (previewControls)
+        IkQuickEffectsButton(onAudioSettings: onAudio)
+      else
+        queueButton,
+    ];
+    final tools = Row(mainAxisSize: MainAxisSize.min, children: toolButtons);
+    final toolTextSize = MediaQuery.textScalerOf(context).scale(14);
+    final toolButtonWidth = (toolTextSize + 32).clamp(48.0, 100.0).toDouble();
+    final toolButtonHeight = (toolTextSize * 1.5 + 20)
+        .clamp(48.0, 100.0)
+        .toDouble();
+    final roomyToolsWidth =
+        144 + toolButtons.length * toolButtonWidth + toolButtons.length * 12;
+    Widget roomyTools() {
+      return Wrap(
+        alignment: WrapAlignment.end,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 12,
+        runSpacing: 4,
+        children: [
+          volumeControl(width: 144),
+          for (final button in toolButtons)
+            SizedBox(
+              width: toolButtonWidth,
+              height: toolButtonHeight,
+              child: button,
+            ),
+        ],
+      );
+    }
+
+    double naturalSongWidth(BuildContext context) {
+      double measure(String text, TextStyle style) {
+        var effectiveStyle = DefaultTextStyle.of(context).style.merge(style);
+        if (MediaQuery.boldTextOf(context)) {
+          effectiveStyle = effectiveStyle.copyWith(fontWeight: FontWeight.bold);
+        }
+        final painter = TextPainter(
+          text: TextSpan(text: text, style: effectiveStyle),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          locale: Localizations.maybeLocaleOf(context),
+          maxLines: 1,
+        )..layout();
+        final width = painter.width;
+        painter.dispose();
+        return width;
+      }
+
+      final nameWidth = measure(
+        song?.name ?? IkWorkspaceStrings.noTrack,
+        const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+      );
+      final artistWidth = song == null
+          ? 0.0
+          : measure(song.artistNames, const TextStyle(fontSize: 12));
+      return 64 +
+          (nameWidth > artistWidth ? nameWidth : artistWidth).ceilToDouble();
+    }
+
+    Widget leftSongAndLyrics({
+      Widget? playbackNotice,
+      bool hugContent = false,
+    }) {
+      final currentSong = song;
+      return LayoutBuilder(
+        builder: (context, size) {
+          final textScaler = MediaQuery.textScalerOf(context);
+          final scale = textScaler.scale(13) / 13;
+          final heartWidth = likeButton == null ? 0.0 : 40.0;
+          final heartGap = likeButton == null ? 0.0 : 6.0;
+          final commentsWidth = commentsButton == null ? 0.0 : 40.0;
+          final naturalWidth = naturalSongWidth(context);
+          final maximumSongWidth =
+              (size.maxWidth - heartWidth - heartGap - commentsWidth)
+                  .clamp(64.0, 64 + 148 * scale)
+                  .toDouble();
+          final songWidth = naturalWidth < maximumSongWidth
+              ? naturalWidth
+              : maximumSongWidth;
+          final songGroup = Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(width: songWidth, child: songInformation),
+              if (likeButton != null) ...[
+                SizedBox(width: heartGap),
+                SizedBox(width: heartWidth, height: 40, child: likeButton),
+              ],
+              if (commentsButton != null)
+                SizedBox(
+                  width: commentsWidth,
+                  height: 40,
+                  child: commentsButton,
+                ),
+            ],
+          );
+          final Widget? supplement =
+              playbackNotice ??
+              (inlineLyrics && currentSong != null
+                  ? (preciseLyrics
+                        ? IkPlaybackLyrics.precise
+                        : IkPlaybackLyrics.new)(
+                      key: ValueKey(
+                        'ik-bar-lyrics-${currentSong.platform.name}-${currentSong.id}',
+                      ),
+                      position: player.position,
+                      isPlaying: player.isPlaying,
+                      isTransitioning: player.isTransitioning,
+                      compact: true,
+                      onOpen: onOpen,
+                    )
+                  : null);
+          if (supplement == null) {
+            return hugContent
+                ? songGroup
+                : Align(alignment: Alignment.centerLeft, child: songGroup);
+          }
+          final supplementLimit = 260 * scale.clamp(1.0, 1.35);
+          final availableSupplement =
+              size.maxWidth -
+              songWidth -
+              heartWidth -
+              heartGap -
+              commentsWidth -
+              12;
+          final supplementMinimum =
+              (playbackNotice == null ? 120 : 160) * scale;
+          Widget fitSupplement(double width) =>
+              hugContent && playbackNotice != null
+              ? ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: width),
+                  child: supplement,
+                )
+              : SizedBox(width: width, child: supplement);
+          if (availableSupplement >= supplementMinimum) {
+            return Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                songGroup,
+                const SizedBox(width: 12),
+                fitSupplement(
+                  availableSupplement < supplementLimit
+                      ? availableSupplement
+                      : supplementLimit.toDouble(),
+                ),
+              ],
+            );
+          }
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              songGroup,
+              const SizedBox(height: 4),
+              fitSupplement(
+                size.maxWidth < supplementLimit
+                    ? size.maxWidth
+                    : supplementLimit.toDouble(),
+              ),
+            ],
+          );
+        },
+      );
+    }
+
+    final bar = LayoutBuilder(
       builder: (context, constraints) => Container(
         decoration: BoxDecoration(
           color: scheme.surface,
@@ -331,7 +748,11 @@ class IkPlaybackBar extends ConsumerWidget {
           ),
         ),
         padding: EdgeInsets.symmetric(
-          horizontal: constraints.maxWidth < 360 ? 12 : 20,
+          horizontal: constraints.maxWidth < 360
+              ? 12
+              : windowEdges
+              ? 20 - 8 * ((constraints.maxWidth - 1440) / 360).clamp(0.0, 1.0)
+              : 20,
           vertical: 10,
         ),
         child: Column(
@@ -347,7 +768,11 @@ class IkPlaybackBar extends ConsumerWidget {
                 likeAction.issue!,
                 style: TextStyle(fontSize: 12, color: scheme.error),
               ),
-            if (player.error != null)
+            if (contextualErrors &&
+                !balancedLayout &&
+                (player.error?.isNotEmpty ?? false))
+              _errorNotice(context, player, notifier)
+            else if (!contextualErrors && player.error != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 6),
                 child: Text(
@@ -358,37 +783,560 @@ class IkPlaybackBar extends ConsumerWidget {
                 ),
               ),
             LayoutBuilder(
-              builder: (context, size) => size.maxWidth >= 850
-                  ? Row(
-                      children: [
-                        Expanded(flex: 10, child: title),
-                        const SizedBox(width: 24),
-                        Expanded(flex: 12, child: controls),
-                        const SizedBox(width: 24),
-                        volume,
-                        tools,
-                      ],
-                    )
-                  : Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Row(
+              builder: (context, size) {
+                final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+                if (balancedLayout) {
+                  const groupGap = 16.0;
+                  final contentWidth = contentAdaptive
+                      ? size.maxWidth
+                      : size.maxWidth.clamp(0.0, 1560.0).toDouble();
+                  var centerWidth =
+                      (contentWidth - 2 * (roomyToolsWidth + groupGap))
+                          .clamp(0.0, 680.0)
+                          .toDouble();
+                  final minimumCenterWidth = 240 + 40 * scale;
+                  if (centerWidth >= minimumCenterWidth) {
+                    if (_adaptiveAuxiliary &&
+                        (compactNotice != null ||
+                            (inlineLyrics && song != null))) {
+                      final songScale =
+                          MediaQuery.textScalerOf(context).scale(13) / 13;
+                      final songWidth = naturalSongWidth(context)
+                          .clamp(64.0, 64 + 148 * songScale)
+                          .toDouble();
+                      final requiredLeft =
+                          songWidth +
+                          (likeButton == null ? 0 : 46) +
+                          (commentsButton == null ? 0 : 40) +
+                          12 +
+                          (compactNotice == null ? 120 : 160) * songScale +
+                          1;
+                      final sideWidth = requiredLeft > roomyToolsWidth
+                          ? requiredLeft
+                          : roomyToolsWidth;
+                      final reservedGap =
+                          (groupGap + (sideWidth - roomyToolsWidth) / 19).clamp(
+                            groupGap,
+                            28.0,
+                          );
+                      centerWidth =
+                          (contentWidth - 2 * (sideWidth + reservedGap))
+                              .clamp(minimumCenterWidth, centerWidth)
+                              .toDouble();
+                    }
+                    final outward = windowEdges
+                        ? ((constraints.maxWidth - 1440) / 360).clamp(0.0, 1.0)
+                        : 0.0;
+                    final sideSlack =
+                        (contentWidth - centerWidth) / 2 -
+                        roomyToolsWidth -
+                        groupGap;
+                    final gap = contentAdaptive
+                        ? (groupGap + sideSlack * .05)
+                              .clamp(groupGap, 28.0)
+                              .toDouble()
+                        : groupGap;
+                    final left = leftSongAndLyrics(
+                      playbackNotice: compactNotice,
+                      hugContent: contentAdaptive,
+                    );
+                    return Center(
+                      child: SizedBox(
+                        width: contentWidth,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
-                            Expanded(child: title),
-                            if (size.maxWidth >= 470) tools,
+                            Expanded(
+                              child: contentAdaptive
+                                  ? Align(
+                                      alignment: _anchorSongStart
+                                          ? Alignment.centerLeft
+                                          : Alignment(1 - 2 * outward, 0),
+                                      child: left,
+                                    )
+                                  : left,
+                            ),
+                            SizedBox(width: gap),
+                            SizedBox(
+                              key: const ValueKey('ik-bar-centered-controls'),
+                              width: centerWidth,
+                              child: controls,
+                            ),
+                            SizedBox(width: gap),
+                            Expanded(
+                              child: contentAdaptive
+                                  ? Align(
+                                      alignment: Alignment(2 * outward - 1, 0),
+                                      child: roomyTools(),
+                                    )
+                                  : roomyTools(),
+                            ),
                           ],
                         ),
-                        controls,
+                      ),
+                    );
+                  }
+                  final sideBySide =
+                      size.maxWidth >= roomyToolsWidth + 20 + 280 * scale;
+                  final responsiveControls = size.maxWidth >= 240
+                      ? controls
+                      : Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Wrap(
+                              alignment: WrapAlignment.center,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: transportButtons,
+                            ),
+                            progress,
+                          ],
+                        );
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: _adaptiveAuxiliary
+                        ? CrossAxisAlignment.start
+                        : CrossAxisAlignment.center,
+                    children: [
+                      if (sideBySide)
                         Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [volume, if (size.maxWidth < 470) tools],
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Expanded(
+                              child: leftSongAndLyrics(
+                                playbackNotice: compactNotice,
+                              ),
+                            ),
+                            const SizedBox(width: 20),
+                            SizedBox(
+                              width: roomyToolsWidth,
+                              child: roomyTools(),
+                            ),
+                          ],
+                        )
+                      else ...[
+                        leftSongAndLyrics(playbackNotice: compactNotice),
+                        const SizedBox(height: 6),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: roomyTools(),
                         ),
                       ],
-                    ),
+                      const SizedBox(height: 4),
+                      Align(
+                        alignment: Alignment.center,
+                        child: ConstrainedBox(
+                          key: const ValueKey('ik-bar-centered-controls'),
+                          constraints: const BoxConstraints(maxWidth: 680),
+                          child: SizedBox(
+                            width: double.infinity,
+                            child: responsiveControls,
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                }
+                return size.maxWidth >= 850
+                    ? Row(
+                        children: [
+                          Expanded(
+                            flex: 10,
+                            child: balancedLayout ? title : wideTitle(),
+                          ),
+                          const SizedBox(width: 24),
+                          Expanded(flex: 12, child: controls),
+                          const SizedBox(width: 24),
+                          volume,
+                          tools,
+                        ],
+                      )
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(child: title),
+                              if (size.maxWidth >= 470) tools,
+                            ],
+                          ),
+                          controls,
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [volume, if (size.maxWidth < 470) tools],
+                          ),
+                        ],
+                      );
+              },
             ),
           ],
         ),
       ),
     );
+    return previewControls
+        ? TooltipTheme(
+            data: TooltipTheme.of(context).copyWith(preferBelow: false),
+            child: bar,
+          )
+        : bar;
   }
+
+  Widget _errorNotice(
+    BuildContext context,
+    PlayerState player,
+    PlayerNotifier notifier, {
+    bool canContinue = false,
+  }) {
+    final colors = Theme.of(context).colorScheme;
+    final reset = player.error == IkContextualErrorStrings.playerResetReason;
+    final song = player.currentSong;
+    return Container(
+      key: const ValueKey('ik-playback-error'),
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerLow,
+        border: Border.all(color: colors.outlineVariant),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  reset
+                      ? IkContextualErrorStrings.playbackRecoveryIncomplete
+                      : IkContextualErrorStrings.playbackNotice,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: colors.error,
+                  ),
+                ),
+              ),
+              if (reset && song != null) ...[
+                const SizedBox(width: 8),
+                TextButton(
+                  onPressed: player.isTransitioning
+                      ? null
+                      : () => notifier.playSong(song),
+                  child: const Text(IkContextualErrorStrings.replay),
+                ),
+              ],
+              if (canContinue && notifier is MultiSourceVideoPlayerNotifier)
+                TextButton(
+                  onPressed: player.isTransitioning
+                      ? null
+                      : notifier.continueSources,
+                  child: const Text(IkPlaybackNoticeStrings.continueTrying),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 96),
+            child: SingleChildScrollView(
+              key: const ValueKey('ik-playback-error-reason-scroll'),
+              primary: false,
+              child: Text(
+                player.error!,
+                key: const ValueKey('ik-playback-error-reason'),
+                style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _IkSeekPreview extends StatefulWidget {
+  const _IkSeekPreview({required this.sessionKey, required this.slider});
+
+  final Object sessionKey;
+  final Slider slider;
+
+  @override
+  State<_IkSeekPreview> createState() => _IkSeekPreviewState();
+}
+
+class _IkSeekPreviewState extends State<_IkSeekPreview> {
+  final _overlay = OverlayPortalController()..show();
+  RenderBox? _trackBox;
+  Rect? _trackRect, _globalTrack;
+  Offset? _pointer;
+  double? _dragValue;
+  bool _hovering = false;
+  bool _dragging = false;
+  bool _visible = true;
+  bool _geometryScheduled = false;
+
+  bool get _enabled => widget.slider.onChanged != null && _visible;
+
+  void _clear() {
+    _pointer = null;
+    _dragValue = null;
+    _hovering = false;
+    _dragging = false;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _visible =
+        TickerMode.valuesOf(context).enabled &&
+        (ModalRoute.isCurrentOf(context) ?? true);
+    if (!_visible) _clear();
+  }
+
+  @override
+  void didUpdateWidget(_IkSeekPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.sessionKey != oldWidget.sessionKey ||
+        widget.slider.onChanged == null ||
+        widget.slider.min != oldWidget.slider.min ||
+        widget.slider.max != oldWidget.slider.max) {
+      _clear();
+    }
+  }
+
+  void _geometry(RenderBox box, Rect rectangle) {
+    final global = MatrixUtils.transformRect(
+      box.getTransformTo(null),
+      rectangle,
+    );
+    if (identical(_trackBox, box) &&
+        _trackRect == rectangle &&
+        _globalTrack == global) {
+      return;
+    }
+    _trackBox = box;
+    _trackRect = rectangle;
+    _globalTrack = global;
+    if (_pointer == null || _geometryScheduled) return;
+    _geometryScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _geometryScheduled = false;
+      if (mounted && _pointer != null) setState(() {});
+    });
+  }
+
+  void _hover(PointerEvent event) {
+    if (!_enabled || event.kind != PointerDeviceKind.mouse) return;
+    setState(() {
+      _hovering = true;
+      _pointer = event.position;
+    });
+  }
+
+  void _leave(PointerExitEvent event) {
+    setState(() {
+      _hovering = false;
+      if (!_dragging) _pointer = null;
+    });
+  }
+
+  void _start(double value) {
+    setState(() {
+      _dragging = true;
+      _dragValue = value;
+    });
+    widget.slider.onChangeStart?.call(value);
+  }
+
+  void _changed(double value) {
+    if (_dragging) setState(() => _dragValue = value);
+    widget.slider.onChanged!(value);
+  }
+
+  void _end(double value) {
+    setState(() {
+      _dragging = false;
+      _dragValue = null;
+      if (!_hovering) _pointer = null;
+    });
+    widget.slider.onChangeEnd?.call(value);
+  }
+
+  Widget _preview(BuildContext context) {
+    final box = _trackBox;
+    final rectangle = _trackRect;
+    final pointer = _pointer;
+    if (!_enabled ||
+        pointer == null ||
+        box == null ||
+        !box.attached ||
+        rectangle == null ||
+        rectangle.width <= 0) {
+      return const SizedBox.shrink();
+    }
+    final local = box.globalToLocal(pointer);
+    if (!_dragging &&
+        (local.dx < rectangle.left || local.dx > rectangle.right)) {
+      return const SizedBox.shrink();
+    }
+    final visual = ((local.dx - rectangle.left) / rectangle.width).clamp(
+      0.0,
+      1.0,
+    );
+    final fraction = Directionality.of(context) == TextDirection.rtl
+        ? 1 - visual
+        : visual;
+    final slider = widget.slider;
+    final value =
+        _dragValue ?? slider.min + fraction * (slider.max - slider.min);
+    final position = Duration(milliseconds: value.round());
+    final text =
+        '${position.inMinutes}:${(position.inSeconds % 60).toString().padLeft(2, '0')}';
+    final colors = Theme.of(context).colorScheme;
+    final style = TextStyle(
+      fontSize: 12,
+      height: 1.3,
+      color: colors.onInverseSurface,
+    );
+    final overlay =
+        Overlay.of(this.context).context.findRenderObject()! as RenderBox;
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout(maxWidth: (overlay.size.width - 24).clamp(0.0, double.infinity));
+    final width = painter.width + 16;
+    final height = painter.height + 8;
+    painter.dispose();
+    final anchor = overlay.globalToLocal(
+      box.localToGlobal(
+        Offset(local.dx.clamp(rectangle.left, rectangle.right), rectangle.top),
+      ),
+    );
+    final left = (anchor.dx - width / 2).clamp(
+      4.0,
+      (overlay.size.width - width - 4).clamp(4.0, double.infinity),
+    );
+    final top = (anchor.dy - height - 10).clamp(
+      4.0,
+      (overlay.size.height - height - 4).clamp(4.0, double.infinity),
+    );
+    return Positioned(
+      left: left,
+      top: top,
+      child: IgnorePointer(
+        child: ExcludeSemantics(
+          child: DecoratedBox(
+            key: const ValueKey('ik-bar-seek-preview'),
+            decoration: BoxDecoration(
+              color: colors.inverseSurface,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              child: Text(text, maxLines: 1, style: style),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final slider = widget.slider;
+    final theme = SliderTheme.of(context);
+    return MouseRegion(
+      onEnter: _hover,
+      onHover: _hover,
+      onExit: _leave,
+      child: Listener(
+        onPointerMove: (event) {
+          if (_dragging && event.kind == PointerDeviceKind.mouse) {
+            setState(() => _pointer = event.position);
+          }
+        },
+        onPointerCancel: (_) => setState(_clear),
+        child: OverlayPortal(
+          controller: _overlay,
+          overlayChildBuilder: _preview,
+          child: SliderTheme(
+            data: theme.copyWith(
+              trackShape: _IkSeekTrack(
+                theme.trackShape ?? const RoundedRectSliderTrackShape(),
+                _geometry,
+              ),
+            ),
+            child: Semantics(
+              container: true,
+              child: Slider(
+                key: slider.key,
+                value: slider.value,
+                min: slider.min,
+                max: slider.max,
+                onChanged: slider.onChanged == null ? null : _changed,
+                onChangeStart: _start,
+                onChangeEnd: _end,
+                semanticFormatterCallback: slider.semanticFormatterCallback,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _IkSeekTrack extends SliderTrackShape {
+  const _IkSeekTrack(this.delegate, this.onGeometry);
+
+  final SliderTrackShape delegate;
+  final void Function(RenderBox, Rect) onGeometry;
+
+  @override
+  bool get isRounded => delegate.isRounded;
+
+  @override
+  Rect getPreferredRect({
+    required RenderBox parentBox,
+    Offset offset = Offset.zero,
+    required SliderThemeData sliderTheme,
+    bool isEnabled = false,
+    bool isDiscrete = false,
+  }) {
+    final rectangle = delegate.getPreferredRect(
+      parentBox: parentBox,
+      offset: offset,
+      sliderTheme: sliderTheme,
+      isEnabled: isEnabled,
+      isDiscrete: isDiscrete,
+    );
+    onGeometry(parentBox, rectangle.shift(-offset));
+    return rectangle;
+  }
+
+  @override
+  void paint(
+    PaintingContext context,
+    Offset offset, {
+    required RenderBox parentBox,
+    required SliderThemeData sliderTheme,
+    required Animation<double> enableAnimation,
+    required Offset thumbCenter,
+    Offset? secondaryOffset,
+    bool isEnabled = false,
+    bool isDiscrete = false,
+    required TextDirection textDirection,
+  }) => delegate.paint(
+    context,
+    offset,
+    parentBox: parentBox,
+    sliderTheme: sliderTheme,
+    enableAnimation: enableAnimation,
+    thumbCenter: thumbCenter,
+    secondaryOffset: secondaryOffset,
+    isEnabled: isEnabled,
+    isDiscrete: isDiscrete,
+    textDirection: textDirection,
+  );
 }

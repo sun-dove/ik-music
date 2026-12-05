@@ -1,18 +1,18 @@
 package com.mconnect.mconnect
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
+import android.view.animation.DecelerateInterpolator
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.Spannable
@@ -22,6 +22,7 @@ import android.text.TextUtils
 import android.text.style.ForegroundColorSpan
 import android.util.Log
 import android.view.Gravity
+import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -87,6 +88,8 @@ class FloatingLyricsController(
     private var settingsVisible = false
     private var isPlaying = false
     private var hasSong = false
+    private var singleLine: Boolean? = null
+    private var appliedFontKey: String? = null
 
     /// True between an explicit `hide` and the next `show`.
     private var hiddenByUser = false
@@ -102,11 +105,15 @@ class FloatingLyricsController(
 
     // Snapshots of what has already been pushed into the views.
     private var appliedLyricText: String? = null
+    private var appliedLyricLineKey: String? = null
+    private var appliedLyricSessionKey: String? = null
+    private var lyricMotionEnabled = false
     private var appliedNextText: String? = null
     private var appliedTranslation: String? = null
     private var appliedProgress = -1.0
     private var appliedSpanWhole = -1
     private var appliedSpanStep = -1
+    private var lyricBoundaries = IntArray(0)
     private var appliedFontSize = -1f
     private var appliedShadowOpacity = -1.0
     private var appliedBaseColor = Int.MIN_VALUE
@@ -118,12 +125,12 @@ class FloatingLyricsController(
 
     // Played-progress animation. Dart re-anchors every ~200ms; these frames fill
     // the gaps so the color boundary sweeps continuously.
-    private val frameHandler = Handler(Looper.getMainLooper())
-    private var frameRunnable: Runnable? = null
+    private val frameCallback = Choreographer.FrameCallback { runFrame() }
     private var frameScheduled = false
     private var anchorProgress = 0.0
     private var anchorRatePerMs = 0.0
     private var anchorUptime = 0L
+    private var highlightTimeline: List<Double>? = null
 
     private val isDebuggable: Boolean
         get() = (activity.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
@@ -361,6 +368,7 @@ class FloatingLyricsController(
         val close = iconButton(R.drawable.fl_ic_close, "关闭悬浮歌词") {
             closeOverlay()
         }
+        close.background = toolbarBackground()
         closeButton = close
         lyricsBlock.addView(
             close,
@@ -380,9 +388,9 @@ class FloatingLyricsController(
         column.addView(
             controlRow,
             LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
                 dp(CONTROL_ROW_HEIGHT_DP),
-            ),
+            ).apply { topMargin = dp(6) },
         )
         column.addView(
             settingsRow,
@@ -436,6 +444,9 @@ class FloatingLyricsController(
      */
     private fun resetAppliedState() {
         appliedLyricText = null
+        appliedLyricLineKey = null
+        appliedLyricSessionKey = null
+        lyricMotionEnabled = false
         appliedNextText = null
         appliedTranslation = null
         appliedProgress = -1.0
@@ -449,13 +460,15 @@ class FloatingLyricsController(
         appliedPlaying = null
         appliedHasSong = null
         appliedLocked = null
+        appliedFontKey = null
     }
 
     private fun buildControlRow(): LinearLayout {
         val row = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.TRANSPARENT)
+            background = toolbarBackground()
+            setPadding(dp(6), 0, dp(6), 0)
         }
 
         val lock = iconButton(R.drawable.fl_ic_unlock, "锁定悬浮歌词") { toggleLock() }
@@ -473,16 +486,19 @@ class FloatingLyricsController(
         }
         nextButton = next
         val settings = iconButton(R.drawable.fl_ic_settings, "歌词设置") {
-            toggleSettings()
+            activity.startActivity(
+                Intent(activity, activity.javaClass).addFlags(
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                ),
+            )
+            invoke("settingsRequested", null)
         }
         settingsButton = settings
 
         row.addView(lock, iconLayoutParams())
-        row.addView(spacer(), spacerLayoutParams())
         row.addView(previous, iconLayoutParams())
         row.addView(playPause, iconLayoutParams())
         row.addView(next, iconLayoutParams())
-        row.addView(spacer(), spacerLayoutParams())
         row.addView(settings, iconLayoutParams())
         return row
     }
@@ -491,7 +507,7 @@ class FloatingLyricsController(
         val row = LinearLayout(activity).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.TRANSPARENT)
+            background = toolbarBackground()
         }
         // The swatches pick the already-played highlight color; the base color
         // is configured from the app settings page.
@@ -552,6 +568,14 @@ class FloatingLyricsController(
             isClickable = true
             isFocusable = false
             setOnClickListener { onClick() }
+        }
+    }
+
+    private fun toolbarBackground(): GradientDrawable {
+        return GradientDrawable().apply {
+            cornerRadius = dp(14).toFloat()
+            setColor(Color.argb(238, 29, 39, 45))
+            setStroke(dp(1), Color.argb(80, 255, 255, 255))
         }
     }
 
@@ -699,6 +723,8 @@ class FloatingLyricsController(
     }
 
     private fun applyData(data: Map<*, *>) {
+        singleLine = data["singleLine"] as? Boolean
+        applyFont(data["fontFamily"] as? String, data["nativeFontFile"] as? String)
         applyBaseStyle(
             color = intColor(data["textColor"], textColor),
             highlight = resolvePendingHighlightColor(
@@ -716,10 +742,15 @@ class FloatingLyricsController(
             text = string(data["text"]),
             next = string(data["nextText"]),
             translation = string(data["translation"]),
+            lineKey = data["lineKey"] as? String,
+            sessionKey = data["sessionKey"] as? String,
+            motionEnabled = bool(data["motionEnabled"], bool(data["isPlaying"], isPlaying)),
         )
+        applySecondaryVisibility()
         applyPlayedProgress(
             number(data["highlightProgress"], appliedProgress),
             number(data["highlightRate"], anchorRatePerMs),
+            data["highlightTimeline"] as? List<*>,
         )
         applyPlaybackUi(
             playing = bool(data["isPlaying"], isPlaying),
@@ -727,6 +758,28 @@ class FloatingLyricsController(
         )
         applyLockUi(bool(data["isLocked"], isLocked))
         clampPosition()
+    }
+
+    private fun applyFont(family: String?, path: String?) {
+        val key = "$family\u001f$path"
+        if (appliedFontKey == key) return
+        appliedFontKey = key
+        val imported = if (path.isNullOrBlank()) null else try {
+            Typeface.createFromFile(path)
+        } catch (_: RuntimeException) {
+            null
+        }
+        lyricText?.typeface = imported ?: Typeface.create(family, Typeface.BOLD)
+        nextText?.typeface = imported ?: Typeface.create(family, Typeface.NORMAL)
+        translationText?.typeface = imported ?: Typeface.create(family, Typeface.NORMAL)
+    }
+
+    private fun applySecondaryVisibility() {
+        val showTranslation = singleLine != true && !appliedTranslation.isNullOrBlank()
+        translationText?.visibility = if (showTranslation) View.VISIBLE else View.GONE
+        val showNext = singleLine != true && !appliedNextText.isNullOrBlank() &&
+            (singleLine == null || !showTranslation)
+        nextText?.visibility = if (showNext) View.VISIBLE else View.GONE
     }
 
     private fun resolvePendingFontSize(incoming: Float): Float {
@@ -827,9 +880,27 @@ class FloatingLyricsController(
         }
     }
 
-    private fun applyTexts(text: String, next: String, translation: String) {
-        if (appliedLyricText != text) {
+    private fun applyTexts(
+        text: String,
+        next: String,
+        translation: String,
+        lineKey: String?,
+        sessionKey: String?,
+        motionEnabled: Boolean,
+    ) {
+        if (appliedLyricText != text || appliedLyricLineKey != lineKey) {
+            val contentChanged = appliedLyricText != text
+            val animateTransition = !appliedLyricText.isNullOrEmpty() &&
+                lyricMotionEnabled && motionEnabled &&
+                appliedLyricSessionKey == sessionKey &&
+                (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                    ValueAnimator.areAnimatorsEnabled()) &&
+                (contentChanged || lineKey != null) &&
+                text.isNotEmpty() && overlayView?.isShown == true
             appliedLyricText = text
+            appliedLyricLineKey = lineKey
+            appliedLyricSessionKey = sessionKey
+            lyricBoundaries = characterBoundaries(text)
             // The line changed: the new one starts unplayed, so drop the color
             // spans until the next progress anchor.
             appliedProgress = 0.0
@@ -838,8 +909,25 @@ class FloatingLyricsController(
             lyricText?.apply {
                 setTextIfChanged(text)
                 isSelected = text.isNotBlank()
+                animate().cancel()
+                alpha = 1f
+                scaleX = 1f
+                scaleY = 1f
+                if (animateTransition) {
+                    alpha = 0.78f
+                    scaleX = 0.94f
+                    scaleY = 0.94f
+                    animate()
+                        .alpha(1f)
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(LYRIC_TRANSITION_MS)
+                        .setInterpolator(DecelerateInterpolator(1.6f))
+                        .start()
+                }
             }
         }
+        lyricMotionEnabled = motionEnabled
         if (appliedNextText != next) {
             appliedNextText = next
             nextText?.apply {
@@ -865,47 +953,64 @@ class FloatingLyricsController(
      * progress-per-millisecond rate; the frame loop below fills the gaps so the
      * boundary advances smoothly instead of stepping once per update.
      */
-    private fun applyPlayedProgress(progress: Double, rate: Double) {
+    private fun applyPlayedProgress(progress: Double, rate: Double, timeline: List<*>?) {
         anchorProgress = progress.coerceIn(0.0, 1.0)
         anchorRatePerMs = if (rate.isFinite()) rate.coerceAtLeast(0.0) else 0.0
+        highlightTimeline = timeline?.mapNotNull { (it as? Number)?.toDouble() }?.takeIf { points ->
+            points.size == timeline.size && points.size >= 2 && points.size % 2 == 0 &&
+                points.first() == 0.0 && (0 until points.size step 2).all { i ->
+                    points[i].isFinite() && (i == 0 || points[i] > points[i-2]) &&
+                        points[i+1] in 0.0..1.0
+                }
+        }
         anchorUptime = SystemClock.uptimeMillis()
         applyProgressSpans(anchorProgress)
         updateFrameLoop()
     }
 
     private fun updateFrameLoop() {
-        if (frameRunnable == null) {
-            frameRunnable = Runnable { runFrame() }
-        }
         // `isShown` is false while the window is detached or hidden, and
         // `hiddenByUser` covers the moment between `hide()` and the removal.
         val visible = !hiddenByUser && overlayView?.isShown == true
-        val progressAnimating = anchorRatePerMs > 0.0 && anchorProgress < 1.0
-        if (progressAnimating && isPlaying && visible && !frameScheduled) {
+        val progressAnimating = highlightTimeline?.let { it.last() > anchorProgress }
+            ?:
+            (anchorRatePerMs > 0.0 && anchorProgress < 1.0)
+        if (progressAnimating && isPlaying && lyricMotionEnabled && visible && !frameScheduled) {
             frameScheduled = true
-            frameHandler.postDelayed(frameRunnable!!, FRAME_INTERVAL_MS)
-        } else if (!progressAnimating || !isPlaying || !visible) {
+            Choreographer.getInstance().postFrameCallback(frameCallback)
+        } else if (!progressAnimating || !isPlaying || !lyricMotionEnabled || !visible) {
             stopFrameLoop()
         }
     }
 
     private fun stopFrameLoop() {
-        val runnable = frameRunnable
-        if (runnable != null) {
-            frameHandler.removeCallbacks(runnable)
-        }
+        Choreographer.getInstance().removeFrameCallback(frameCallback)
         frameScheduled = false
     }
 
     private fun runFrame() {
         frameScheduled = false
-        if (!isPlaying || hiddenByUser || overlayView?.isShown != true) return
+        if (!isPlaying || !lyricMotionEnabled || hiddenByUser || overlayView?.isShown != true) return
         val elapsed = SystemClock.uptimeMillis() - anchorUptime
-        val progress = (anchorProgress + anchorRatePerMs * elapsed).coerceIn(0.0, 1.0)
+        val points = highlightTimeline
+        val progress = if (points == null) {
+            (anchorProgress + anchorRatePerMs * elapsed).coerceIn(0.0, 1.0)
+        } else {
+            var value = points.last()
+            for (i in 2 until points.size step 2) {
+                if (elapsed <= points[i]) {
+                    val t = (elapsed - points[i-2]) / (points[i] - points[i-2])
+                    value = points[i-1] + (points[i+1] - points[i-1]) * t
+                    break
+                }
+            }
+            value
+        }
         applyProgressSpans(progress)
-        if (progress < 1.0 && anchorRatePerMs > 0.0) {
+        if (points?.let { elapsed < it[it.size - 2] }
+            ?: (progress < 1.0 && anchorRatePerMs > 0.0)) {
             frameScheduled = true
-            frameHandler.postDelayed(frameRunnable!!, FRAME_INTERVAL_MS)
+            Choreographer.getInstance().postFrameCallback(frameCallback)
         }
     }
 
@@ -927,12 +1032,24 @@ class FloatingLyricsController(
         val view = lyricText ?: return
         appliedProgress = progress.coerceIn(0.0, 1.0)
         val spannable = view.text as? Spannable ?: return
+        val boundaries = lyricBoundaries
         val total = spannable.length
-        if (total <= 0) return
+        if (total <= 0 || boundaries.size <= 1) return
 
+        // Lyric formats expose code-unit progress, so keep that scale while
+        // snapping every visible boundary to a whole grapheme.
         val scaled = appliedProgress * total
-        val whole = scaled.toInt().coerceIn(0, total)
-        val fraction = (scaled - whole).coerceIn(0.0, 1.0)
+        var boundaryIndex = 0
+        while (boundaryIndex + 1 < boundaries.size &&
+            boundaries[boundaryIndex + 1] <= scaled
+        ) {
+            boundaryIndex++
+        }
+        val whole = boundaries[boundaryIndex].coerceIn(0, total)
+        val fraction = if (whole >= total) 1.0 else {
+            ((scaled - whole) / (boundaries[boundaryIndex + 1] - whole).coerceAtLeast(1))
+                .coerceIn(0.0, 1.0)
+        }
         // Quantize the blend so we do not rewrite spans at frame rate.
         val step = if (whole >= total) {
             BLEND_STEPS
@@ -963,12 +1080,35 @@ class FloatingLyricsController(
             spannable.setSpan(
                 ForegroundColorSpan(blend),
                 whole,
-                whole + 1,
+                boundaries[boundaryIndex + 1],
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
             )
         }
         view.invalidate()
         debugLog(whole, step, total)
+    }
+
+    private fun characterBoundaries(text: String): IntArray {
+        if (text.isEmpty()) return intArrayOf(0)
+        val boundaries = ArrayList<Int>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val iterator = android.icu.text.BreakIterator.getCharacterInstance(java.util.Locale.ROOT)
+            iterator.setText(text)
+            var boundary = iterator.first()
+            while (boundary != android.icu.text.BreakIterator.DONE) {
+                boundaries.add(boundary)
+                boundary = iterator.next()
+            }
+        } else {
+            val iterator = java.text.BreakIterator.getCharacterInstance(java.util.Locale.ROOT)
+            iterator.setText(text)
+            var boundary = iterator.first()
+            while (boundary != java.text.BreakIterator.DONE) {
+                boundaries.add(boundary)
+                boundary = iterator.next()
+            }
+        }
+        return boundaries.toIntArray()
     }
 
     private fun blendColor(from: Int, to: Int, ratio: Float): Int {
@@ -1119,7 +1259,7 @@ class FloatingLyricsController(
     }
 
     private fun estimatedContentHeightPx(): Int {
-        val lyrics = dp((fontSize * 2.6f).roundToInt() + 30)
+        val lyrics = dp((fontSize * if (singleLine == true) 1.5f else 2.6f).roundToInt() + 30)
         val controls = if (controlsVisible) dp(CONTROL_ROW_HEIGHT_DP) else 0
         val settings = if (controlsVisible && settingsVisible) dp(CONTROL_ROW_HEIGHT_DP) else 0
         return dp(12) + lyrics + controls + settings
@@ -1273,13 +1413,13 @@ class FloatingLyricsController(
         const val FONT_STEP = 2f
         const val DEFAULT_POSITION_Y = 160.0
         const val CONTROL_ROW_HEIGHT_DP = 44
-        const val BUTTON_ALPHA = 0.5f
+        const val BUTTON_ALPHA = 1f
         const val LOCKED_LOCK_ALPHA = 0.2f
         const val NEXT_LINE_FONT_SCALE = 0.92f
         const val NEXT_LINE_ALPHA = 0.7f
         const val TRANSLATION_FONT_SCALE = 0.62f
         const val TRANSLATION_ALPHA = 0.55f
-        const val FRAME_INTERVAL_MS = 16L
+        const val LYRIC_TRANSITION_MS = 360L
         const val TAG = "FloatingLyrics"
         /** Steps the boundary character blends from base to highlight color. */
         const val BLEND_STEPS = 24

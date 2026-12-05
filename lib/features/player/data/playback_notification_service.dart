@@ -10,7 +10,10 @@ import '../../../core/diagnostics/diagnostics_service.dart';
 import '../../../core/platform/platform_utils.dart';
 import '../../../models/song.dart';
 import 'audio_focus_diagnostics.dart';
+import 'android_impulse_audio.dart';
 import 'android_spatial_audio.dart';
+import 'ik_playback_clock_backend.dart';
+import 'impulse_audio_capability.dart';
 import 'player_audio_controller.dart';
 import 'spatial_audio_capability.dart';
 
@@ -93,7 +96,11 @@ class AudioServicePlayerController
         PlaybackSpeedCapable,
         SkipSilenceCapable,
         VerifiedEqualizerCapable,
-        SpatialAudioCapable {
+        SpatialAudioCapable,
+        ImpulseAudioCapable,
+        ImpulsePresetCapable,
+        ImpulseImportCapable,
+        IkPlaybackClockBackend {
   AudioServicePlayerController._({
     MconnectAudioHandler? handler,
     PlayerAudioController Function()? audioControllerFactory,
@@ -110,6 +117,33 @@ class AudioServicePlayerController
   AudioFocusDiagnosticsObserver? _focusObserver;
   bool _initialized = false;
   final _spatial = AndroidSpatialAudio();
+  final _impulse = AndroidImpulseAudio();
+  StreamController<int?>? _sessionEvents;
+  StreamSubscription<int?>? _sessionSubscription;
+
+  int? get activeAndroidAudioSessionId {
+    final audio = _audioController;
+    return audio is JustAudioController
+        ? audio.player.androidAudioSessionId
+        : null;
+  }
+
+  /// 只观察播放器自然创建的会话，订阅本身不会初始化音频。
+  Stream<int?> get activeAndroidAudioSessionIds =>
+      (_sessionEvents ??= StreamController<int?>.broadcast(
+        onListen: () => _observeSession(_audioController),
+        onCancel: () => unawaited(_sessionSubscription?.cancel()),
+      )).stream;
+
+  void _observeSession(PlayerAudioController? controller) {
+    final events = _sessionEvents;
+    if (events != null &&
+        events.hasListener &&
+        controller is JustAudioController) {
+      _sessionSubscription = controller.player.androidAudioSessionIdStream
+          .listen(events.add, onError: events.addError);
+    }
+  }
 
   @override
   Future<bool> supportsSpatialAudio() => _spatial.supportsSpatialAudio();
@@ -120,12 +154,76 @@ class AudioServicePlayerController
   Future<SpatialProcessingReport> readSpatialAudio() =>
       _spatial.readSpatialAudio();
 
+  @override
+  Future<bool> supportsImpulseAudio() => _impulse.supportsImpulseAudio();
+  @override
+  Future<bool> supportsImpulsePresets() => _impulse.supportsImpulsePresets();
+  @override
+  Future<bool> supportsImpulseImports() => _impulse.supportsImpulseImports();
+  @override
+  Future<void> importImpulseFile(int presetId, String path) =>
+      _impulse.importImpulseFile(presetId, path);
+  @override
+  Future<void> removeImportedImpulse(int presetId) =>
+      _impulse.removeImportedImpulse(presetId);
+  @override
+  Future<void> applyImpulseAudio(ImpulseSettings settings, int requestId) =>
+      _impulse.applyImpulseAudio(settings, requestId);
+  @override
+  Future<ImpulseProcessingReport> readImpulseAudio() =>
+      _impulse.readImpulseAudio();
+
+  @override
+  Future<IkPlaybackClockIdentity?> readPlaybackClockIdentity(
+    String expectedUrl,
+  ) async {
+    final controller = _audioController;
+    if (controller is! JustAudioController) return null;
+    final source = controller.player.audioSource;
+    if (source is! just_audio.UriAudioSource ||
+        source.uri != Uri.tryParse(expectedUrl)) {
+      return null;
+    }
+    return IkPlaybackClockIdentity(owner: source, entryId: expectedUrl);
+  }
+
+  @override
+  Future<IkPlaybackClockReading?> readPlaybackClock(
+    IkPlaybackClockIdentity identity,
+  ) async {
+    final controller = _audioController;
+    if (controller is! JustAudioController) return null;
+    final audio = controller.player;
+    final source = audio.audioSource;
+    if (source is! just_audio.UriAudioSource ||
+        !identical(source, identity.owner)) {
+      return null;
+    }
+    final state = audio.processingState;
+    return IkPlaybackClockReading(
+      identity: identity,
+      position: audio.position,
+      duration: audio.duration,
+      speed: audio.speed,
+      paused: !audio.playing,
+      buffering:
+          state == just_audio.ProcessingState.loading ||
+          state == just_audio.ProcessingState.buffering,
+      // PreparedSourceRouter 冻结 seek，直到原生 seek 操作完成。
+      seeking: false,
+      completed: state == just_audio.ProcessingState.completed,
+      idle: state == just_audio.ProcessingState.idle,
+      coreIdle: state != just_audio.ProcessingState.ready,
+    );
+  }
+
   PlayerAudioController _ensureAudioController() {
     final existing = _audioController;
     if (existing != null) return existing;
     final controller = _audioControllerFactory();
     _audioController = controller;
     _handler.bindAudioController(controller);
+    _observeSession(controller);
     return controller;
   }
 
@@ -273,6 +371,8 @@ class AudioServicePlayerController
     _focusObserver = null;
     final controller = _audioController;
     _audioController = null;
+    unawaited(_sessionSubscription?.cancel());
+    _sessionSubscription = null;
     _handler.bindAudioController(null);
     await controller?.dispose();
   }

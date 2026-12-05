@@ -1,0 +1,37 @@
+abstract final class IkSourceWorkspaceStrings {
+  static const title = '音源管理';
+  static const addedSources = '已添加音源';
+  static const maintenance = '更新维护';
+  static const addSources = '添加音源';
+  static const checking = '正在检查更新';
+  static const working = '正在处理音源任务';
+  static const noUpdateTasks = '当前没有可用的更新任务。';
+  static const subtitle = '调整播放策略，管理已添加的音源';
+  static const checkUpdates = '检查更新';
+  static const updateAll = '全部更新';
+  static const update = '更新音源';
+  static const importLink = '导入链接';
+  static const scriptLink = '粘贴音源脚本链接';
+  static const draftUpdated = '更新结果已保留在草稿，保存后生效';
+  static const cancelledDraft = '已取消，已完成的更新保留在草稿';
+  static const pendingDraft = '草稿已保留，将在保存后生效';
+  static const busyLeave = '操作进行中，可先取消，完成后再离开';
+  static const builtInDetails = '内置目录与版本资料';
+  static const preferred = '优先使用';
+  static const filter = '筛选音源';
+  static const playbackPolicy = '播放策略';
+  static const noSources = '还没有可管理的音源';
+  static const noSourcesHint = '可在上方导入链接，或展开内置目录查看准备进度';
+  static const sourceList = '来源列表';
+  static const mySources = '我的音源';
+  static const sourceName = '来源名称';
+  static const sourceOrder = '顺序';
+  static const dragOrder = '按住上下拖动排序';
+  static const dragOrderFiltered = '清除筛选后可拖动排序';
+  static const dragOrderBusy = '音源操作中，暂不可排序';
+  static const sourcePlatforms = '适用平台';
+  static const savedSettings = '已保存 · 来源设置';
+  static const unsavedSettings = '未保存 · 来源设置';
+  static const policyHint = '音质选择立即生效；来源顺序与自动切换在保存后生效';
+  static const addHint = '从链接添加音源，或查看本机导入记录与内置目录';
+}

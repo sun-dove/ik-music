@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.res.Configuration
 import android.media.MediaMetadataRetriever
+import android.media.audiofx.AudioEffect
 import android.net.Uri
 import android.os.StrictMode
 import android.os.Build
@@ -135,6 +136,23 @@ class MainActivity : AudioServiceActivity() {
                     }
                 when (call.method) {
                     "setPlaying" -> controller.setPlaying(call.arguments, result)
+                    "openSystemAudioEffects" -> {
+                        val intent = Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
+                            putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+                            putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
+                            call.argument<Int>("sessionId")?.takeIf { it > 0 }?.let {
+                                putExtra(AudioEffect.EXTRA_AUDIO_SESSION, it)
+                            }
+                        }
+                        try {
+                            startActivity(intent)
+                            result.success(true)
+                        } catch (_: ActivityNotFoundException) {
+                            result.success(false)
+                        } catch (_: SecurityException) {
+                            result.error("panel_restricted", "系统限制了音效面板的启动", null)
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }

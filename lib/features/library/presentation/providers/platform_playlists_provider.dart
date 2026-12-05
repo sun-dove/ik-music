@@ -9,6 +9,8 @@ import '../../../../models/playlist.dart';
 import '../../../../models/song.dart';
 import '../../../../platform/base/music_platform.dart';
 import '../../../../platform/base/platform_registry.dart';
+import '../../../../platform/kugou/kugou_platform.dart';
+import '../../../../video_app/data/video_kugou_catalog.dart';
 
 class PlatformPlaylistsState {
   final Map<PlatformType, List<Playlist>> playlistsByPlatform;
@@ -98,13 +100,19 @@ class PlatformPlaylistsNotifier extends StateNotifier<PlatformPlaylistsState> {
     try {
       final platform = _platformResolver(platformType);
       if (platform.isLoggedIn) {
-        playlists = await platform.getUserPlaylists().timeout(
-          _operationTimeout,
-          onTimeout: () => throw TimeoutException(
-            '${platformType.displayName}歌单加载超时',
+        if (platform is KugouPlatform) {
+          final directory = await platform.readCloudPlaylists();
+          playlists = directory.items;
+          error = directory.error?.message;
+        } else {
+          playlists = await platform.getUserPlaylists().timeout(
             _operationTimeout,
-          ),
-        );
+            onTimeout: () => throw TimeoutException(
+              '${platformType.displayName}歌单加载超时',
+              _operationTimeout,
+            ),
+          );
+        }
         playlists = _routeablePlaylists(playlists);
       }
     } on TimeoutException {
@@ -211,6 +219,10 @@ class PlatformPlaylistsNotifier extends StateNotifier<PlatformPlaylistsState> {
     try {
       final platform = _platformResolver(playlist.platform);
       if (!platform.isLoggedIn) return const [];
+      if (platform is KugouPlatform) {
+        final library = await platform.readCloudPlaylist(playlist);
+        return library.complete ? library.songs : const [];
+      }
       return await platform
           .getPlaylistDetail(playlist.id)
           .timeout(_operationTimeout, onTimeout: () => const <Song>[]);

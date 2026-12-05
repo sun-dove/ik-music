@@ -16,7 +16,7 @@ import 'package:mconnect/video_app/video_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  test('K06 当前实际音源的信息随切歌/取消清空，迟到旧结果不回填', () async {
+  test('K06 实际音源在暂停恢复后保留，切歌/取消清空且迟到旧结果不回填', () async {
     const first = Song(
       id: 'first',
       platform: PlatformType.qq,
@@ -36,6 +36,7 @@ void main() {
     final audio = _Audio();
     final player = MultiSourceVideoPlayerNotifier(
       settings: settings,
+      preservePlaybackOnSettingsChange: true,
       router: PreparedSourceRouter(
         platformResolver: (_) => QqPlatform(),
         fixedQuality: (_) => AudioLevel.low,
@@ -56,6 +57,18 @@ void main() {
     );
     addTearDown(player.dispose);
     await player.playSong(first);
+    expect(events.last.sourceName, 'QQ音乐');
+    expect(events.last.format, 'mp3');
+    expect(events.last.bitrate, 128000);
+    await player.pause();
+    expect(player.state.isPlaying, isFalse);
+    expect(events.last.busy, isFalse);
+    expect(events.last.sourceName, 'QQ音乐');
+    expect(events.last.format, 'mp3');
+    expect(events.last.bitrate, 128000);
+    await player.togglePlay();
+    await Future<void>.delayed(Duration.zero);
+    expect(audio.playing, isTrue);
     expect(events.last.sourceName, 'QQ音乐');
     expect(events.last.format, 'mp3');
     expect(events.last.bitrate, 128000);

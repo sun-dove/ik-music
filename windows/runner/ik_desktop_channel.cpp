@@ -37,6 +37,17 @@ IkDesktopChannel::IkDesktopChannel(flutter::BinaryMessenger* messenger,
     if (call.method_name() == "initialize") {
       host_.Initialize();
       result->Success(flutter::EncodableValue(true));
+    } else if (call.method_name() == "configureCloseToTray") {
+      result->Success(flutter::EncodableValue(host_.ConfigureCloseToTray()));
+    } else if (call.method_name() == "configureBackground") {
+      const auto* args = call.arguments() == nullptr ? nullptr :
+          std::get_if<flutter::EncodableMap>(call.arguments());
+      const auto* tray_only = args ? Argument<bool>(*args, "trayOnly") : nullptr;
+      if (!tray_only) {
+        result->Error("invalid_arguments", "Expected trayOnly");
+        return;
+      }
+      result->Success(flutter::EncodableValue(host_.ConfigureBackground(*tray_only)));
     } else if (call.method_name() == "capabilities") {
       result->Success(flutter::EncodableValue(flutter::EncodableMap{
           {flutter::EncodableValue("tray"), flutter::EncodableValue(host_.tray_available())},

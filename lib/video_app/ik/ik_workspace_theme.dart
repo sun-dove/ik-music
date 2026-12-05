@@ -24,7 +24,8 @@ abstract final class IkWorkspaceTheme {
     final surface = dark ? const Color(0xff202e2a) : Colors.white;
     final scheme = base.colorScheme.copyWith(
       surface: surface,
-      primary: dark ? const Color(0xff7bd9bb) : const Color(0xff168579),
+      primary: IkTheme.accent,
+      onPrimary: IkTheme.navy,
       onSurface: dark ? const Color(0xffe4ece8) : const Color(0xff20292e),
       onSurfaceVariant: dark
           ? const Color(0xffa1b4ad)
@@ -69,12 +70,14 @@ abstract final class IkWorkspaceTheme {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
+          foregroundColor: dark ? IkTheme.accent : const Color(0xff00695f),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
           side: BorderSide(color: scheme.outlineVariant),
         ),
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
+          foregroundColor: dark ? IkTheme.accent : const Color(0xff00695f),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
         ),
       ),

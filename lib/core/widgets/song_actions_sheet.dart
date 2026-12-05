@@ -14,6 +14,21 @@ enum SongAction {
   share,
 }
 
+/// 桌面歌曲行给右键菜单提供与双击相同的歌单和播放起点。
+class SongMenuPlayback extends InheritedWidget {
+  const SongMenuPlayback({
+    super.key,
+    required this.onPlay,
+    required super.child,
+  });
+
+  final VoidCallback onPlay;
+
+  @override
+  bool updateShouldNotify(SongMenuPlayback oldWidget) =>
+      onPlay != oldWidget.onPlay;
+}
+
 /// Shared song action sheet.
 ///
 /// The API is frozen here in Wave 0 so the content pages and the interaction
@@ -150,6 +165,51 @@ Future<SongAction?> _showContextualSongMenu(
   required bool isLiked,
   required bool isDownloaded,
   required bool isLocal,
+}) => _showContextualSongPopup<SongAction>(
+  context,
+  song: song,
+  isLiked: isLiked,
+  isDownloaded: isDownloaded,
+  isLocal: isLocal,
+  actionValue: (action) => action,
+);
+
+/// 桌面新增入口：沿原歌曲选项，在指针或按钮处显示菜单。
+Future<Object?> showSongActionsPopup(
+  BuildContext context, {
+  required Song song,
+  bool isLiked = false,
+  bool isDownloaded = false,
+  bool isLocal = false,
+  Offset? position,
+  List<PopupMenuEntry<Object>> extraEntries = const [],
+}) {
+  final playback = context.getInheritedWidgetOfExactType<SongMenuPlayback>();
+  return _showContextualSongPopup<Object>(
+    context,
+    song: song,
+    isLiked: isLiked,
+    isDownloaded: isDownloaded,
+    isLocal: isLocal,
+    actionValue: (action) => action,
+    position: position,
+    modern: true,
+    playback: playback,
+    extraEntries: extraEntries,
+  );
+}
+
+Future<T?> _showContextualSongPopup<T>(
+  BuildContext context, {
+  required Song song,
+  required bool isLiked,
+  required bool isDownloaded,
+  required bool isLocal,
+  required T Function(SongAction) actionValue,
+  Offset? position,
+  bool modern = false,
+  T? playback,
+  List<PopupMenuEntry<T>> extraEntries = const [],
 }) {
   final theme = Theme.of(context);
   final l = context.l10n;
@@ -161,13 +221,13 @@ Future<SongAction?> _showContextualSongMenu(
           ).overlay!.context.findRenderObject()!
           as RenderBox;
 
-  PopupMenuItem<SongAction> item(
+  PopupMenuItem<T> item(
     SongAction action,
     IconData icon,
     String label, {
     bool enabled = true,
-  }) => PopupMenuItem<SongAction>(
-    value: action,
+  }) => PopupMenuItem<T>(
+    value: actionValue(action),
     enabled: enabled,
     child: Row(
       children: [
@@ -190,16 +250,32 @@ Future<SongAction?> _showContextualSongMenu(
     ),
   );
 
-  return showMenu<SongAction>(
+  return showMenu<T>(
     context: context,
     useRootNavigator: true,
+    elevation: modern ? 8 : null,
+    color: modern ? theme.colorScheme.surface : null,
+    surfaceTintColor: modern ? Colors.transparent : null,
+    shape: modern
+        ? RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: BorderSide(color: theme.colorScheme.outlineVariant),
+          )
+        : null,
     constraints: const BoxConstraints(minWidth: 220, maxWidth: 300),
     positionBuilder: (_, _) {
       final renderObject = anchorContext.mounted
           ? anchorContext.findRenderObject()
           : null;
       final Rect anchor;
-      if (renderObject is RenderBox &&
+      if (position != null) {
+        anchor = Rect.fromLTWH(
+          overlay.globalToLocal(position).dx,
+          overlay.globalToLocal(position).dy,
+          0,
+          0,
+        );
+      } else if (renderObject is RenderBox &&
           renderObject.hasSize &&
           renderObject.attached) {
         final topLeft = renderObject.localToGlobal(
@@ -226,7 +302,7 @@ Future<SongAction?> _showContextualSongMenu(
       return RelativeRect.fromRect(anchor, Offset.zero & overlay.size);
     },
     items: [
-      PopupMenuItem<SongAction>(
+      PopupMenuItem<T>(
         enabled: false,
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -249,6 +325,20 @@ Future<SongAction?> _showContextualSongMenu(
         ),
       ),
       const PopupMenuDivider(),
+      if (playback != null)
+        PopupMenuItem<T>(
+          value: playback,
+          child: Row(
+            children: [
+              const SizedBox(
+                width: 22,
+                child: Icon(Icons.play_arrow_rounded, size: 20),
+              ),
+              const SizedBox(width: 12),
+              Text(l.playerPlay),
+            ],
+          ),
+        ),
       item(SongAction.playNext, Icons.playlist_play, l.commonPlayNext),
       if (!isLocal)
         item(
@@ -271,6 +361,10 @@ Future<SongAction?> _showContextualSongMenu(
         ),
       item(SongAction.copyLink, Icons.link, l.commonCopyLink),
       if (!isLocal) item(SongAction.share, Icons.share_outlined, l.share),
+      if (extraEntries.isNotEmpty) ...[
+        const PopupMenuDivider(),
+        ...extraEntries,
+      ],
     ],
   );
 }

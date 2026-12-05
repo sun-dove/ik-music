@@ -4,6 +4,13 @@ import 'dart:io';
 import 'dart:ui' as ui;
 import 'dart:ui' show Tristate;
 
+import 'package:drift/drift.dart'
+    show
+        ApplyInterceptor,
+        QueryExecutor,
+        QueryExecutorUser,
+        QueryInterceptor,
+        TransactionExecutor;
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -18,6 +25,7 @@ import 'package:mconnect/core/database/app_database.dart';
 import 'package:mconnect/core/network/api_exception.dart';
 import 'package:mconnect/core/platform/platform_utils.dart';
 import 'package:mconnect/core/widgets/song_actions_sheet.dart';
+import 'package:mconnect/features/album/presentation/pages/album_page.dart';
 import 'package:mconnect/features/audio_effects/presentation/providers/audio_effects_provider.dart';
 import 'package:mconnect/features/auth/presentation/providers/auth_provider.dart';
 import 'package:mconnect/features/discovery/presentation/pages/recommendations_page.dart';
@@ -44,13 +52,18 @@ import 'package:mconnect/features/new_songs/presentation/pages/new_songs_page.da
 import 'package:mconnect/features/new_songs/presentation/providers/new_songs_provider.dart';
 import 'package:mconnect/features/player/data/playback_keep_alive_service.dart';
 import 'package:mconnect/features/player/data/playback_notification_service.dart';
+import 'package:mconnect/features/player/presentation/pages/queue_page.dart';
 import 'package:mconnect/features/player/presentation/providers/player_provider.dart';
 import 'package:mconnect/features/smart_playlists/presentation/pages/smart_playlists_page.dart';
 import 'package:mconnect/features/toplist/presentation/pages/toplists_page.dart';
 import 'package:mconnect/features/toplist/presentation/providers/toplists_provider.dart';
 import 'package:mconnect/l10n/ik_discovery_revision_strings.dart';
+import 'package:mconnect/l10n/ik_library_revision_strings.dart';
 import 'package:mconnect/l10n/ik_player_alignment_strings.dart';
+import 'package:mconnect/l10n/ik_source_catalog_strings.dart';
 import 'package:mconnect/l10n/ik_strings.dart';
+import 'package:mconnect/l10n/expanded_strings.dart';
+import 'package:mconnect/l10n/source_strings.dart';
 import 'package:mconnect/l10n/video_strings.dart';
 import 'package:mconnect/l10n/windows_music_strings.dart';
 import 'package:mconnect/models/album.dart';
@@ -64,25 +77,38 @@ import 'package:mconnect/platform/base/music_platform.dart';
 import 'package:mconnect/platform/base/platform_registry.dart';
 import 'package:mconnect/video_app/data/video_catalog.dart';
 import 'package:mconnect/video_app/data/video_kugou_catalog.dart';
+import 'package:mconnect/video_app/built_in/catalog.dart';
+import 'package:mconnect/video_app/built_in/catalog_coordinator.dart';
+import 'package:mconnect/video_app/built_in/fixed_importer.dart';
+import 'package:mconnect/video_app/built_in/managed_settings.dart';
+import 'package:mconnect/video_app/ik/ik_downloads_workspace.dart';
 import 'package:mconnect/video_app/ik/ik_home_page.dart';
+import 'package:mconnect/video_app/ik/ik_library_workspace.dart';
 import 'package:mconnect/video_app/ik/ik_lyrics_action.dart';
 import 'package:mconnect/video_app/ik/ik_playback_bar.dart';
+import 'package:mconnect/video_app/ik/ik_recent_page.dart';
+import 'package:mconnect/video_app/ik/ik_runtime.dart';
 import 'package:mconnect/video_app/ik/ik_theme.dart';
 import 'package:mconnect/video_app/ik/ik_workspace.dart';
+import 'package:mconnect/video_app/ik/ik_workspace_navigation.dart';
 import 'package:mconnect/video_app/ik/ik_controls.dart';
 import 'package:mconnect/video_app/ik/ik_search_workspace.dart';
 import 'package:mconnect/video_app/ik/ik_song_table.dart';
 import 'package:mconnect/video_app/ik/ik_settings_workspace.dart';
 import 'package:mconnect/video_app/ik/ik_spatial_runtime.dart';
 import 'package:mconnect/video_app/ik/ik_strict_settings.dart';
+import 'package:mconnect/video_app/lx_source/lx_source.dart';
 import 'package:mconnect/video_app/multi_source/multi_source_player.dart';
+import 'package:mconnect/video_app/ui/source_manager_page.dart';
+import 'package:mconnect/video_app/ui/video_shell.dart';
 import 'package:mconnect/video_app/video_app.dart';
 import 'package:mconnect/video_app/video_preferences.dart';
 import 'package:mconnect/video_app/windows/windows_appearance.dart';
 import 'package:mconnect/video_app/windows/windows_music_preferences.dart';
 import 'package:mconnect/video_app/windows/windows_player_page.dart';
 import 'package:mconnect/video_app/windows/windows_window_controller.dart';
-import 'package:mconnect/video_app/ui/catalog_pages.dart' show videoSongKey;
+import 'package:mconnect/video_app/ui/catalog_pages.dart'
+    show videoPlatformLabel, videoSongKey;
 import 'package:mconnect/video_app/ui/video_theme.dart';
 
 import 'support/content_page_fakes.dart';
@@ -99,7 +125,7 @@ const _track = Song(
 void main() {
   final binding = _SemanticsBinding();
   late Directory scratch;
-  late AppDatabase suiteDb;
+  late _SemanticsDatabase suiteDb;
   late Box<dynamic> settings;
   late Zone ioZone;
   final lyricsCalls = <MethodCall>[];
@@ -113,7 +139,7 @@ void main() {
     for (final name in ['local_music', 'listening_stats', 'smart_playlists']) {
       await Hive.openBox<dynamic>(name);
     }
-    suiteDb = AppDatabase.forTesting(NativeDatabase.memory());
+    suiteDb = _SemanticsDatabase(ioZone);
     initializeApplicationDatabase(suiteDb);
     await suiteDb.customSelect('SELECT 1').get();
     final messenger = binding.defaultBinaryMessenger;
@@ -142,11 +168,15 @@ void main() {
       await Hive.box<dynamic>(name).clear();
     }
     // 数据库单例仅初始化一次；每个场景清空本门真实内存SQLite的全部表。
-    await suiteDb.transaction(() async {
-      for (final table in suiteDb.allTables.toList().reversed) {
-        await suiteDb.delete(table).go();
-      }
-    });
+    // 历史 DAO 的写队列会记住注册回调的测试时钟，不能跨场景复用。
+    suiteDb.scenarioHistory = HistoryDao(suiteDb);
+    await suiteDb
+        .transaction(() async {
+          for (final table in suiteDb.allTables.toList().reversed) {
+            await suiteDb.delete(table).go();
+          }
+        })
+        .timeout(const Duration(seconds: 8));
     await settings.put('video.cacheInitialized', true);
     for (final platform in PlatformType.musicServices) {
       PlatformRegistry.register(_Content(platform));
@@ -260,13 +290,21 @@ void main() {
     Size? viewport,
     Future<void> Function(Map<String, dynamic>)? audioWrite,
     _Catalog? catalogOverride,
+    _Recommendations? recommendationsOverride,
     bool realDiscovery = false,
     bool interactionIo = false,
+    bool pageInteractionRefinements = false,
+    bool workspacePageRefinements = false,
+    bool quickExperienceRefinements = false,
+    bool withSourceManager = false,
   }) async {
     await _size(tester);
     if (viewport != null) tester.view.physicalSize = viewport;
     final db = suiteDb;
     final preferences = VideoPreferences(settings);
+    final sourceSettings = withSourceManager
+        ? (IkManagedSourceSettings(preferences)..load())
+        : null;
     final unified = WindowsMusicPreferences(
       preferences,
       write: (values) => ioZone.run(() async {
@@ -280,7 +318,8 @@ void main() {
       window: const _Window(),
     );
     await tester.runAsync(appearance.initialize);
-    final recommendations = _Recommendations(realLoading: realDiscovery);
+    final recommendations =
+        recommendationsOverride ?? _Recommendations(realLoading: realDiscovery);
     if (!recommendationsLoading) {
       recommendations.show(
         RecommendationsState(
@@ -294,6 +333,25 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         authProvider.overrideWith((_) => _Auth()),
+        if (sourceSettings != null)
+          ikSourceCatalogProvider.overrideWith((ref) {
+            final coordinator = IkSourceCatalogCoordinator(
+              catalog: IkSourceCatalog.fromJson(
+                jsonDecode(
+                  File('assets/source-catalog/pdone-v1.json')
+                      .readAsStringSync(),
+                ) as Map<String, dynamic>,
+              ),
+              settings: sourceSettings,
+              runtimeId: 'windows-lx3',
+              importer: IkFixedSourceImporter(engine: _UnusedSourceEngine()),
+            );
+            ref.onDispose(() {
+              coordinator.dispose();
+              sourceSettings.dispose();
+            });
+            return coordinator;
+          }),
         playerProvider.overrideWith(
           (_) => _Player(
             hasSong: hasSong,
@@ -373,6 +431,7 @@ void main() {
         ),
       ],
     );
+    ioZone.run(() => container.read(historyProvider));
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
@@ -380,6 +439,11 @@ void main() {
           redesign: true,
           workspace: true,
           alignToDesign: true,
+          pageInteractionRefinements: pageInteractionRefinements,
+          workspacePageRefinements: workspacePageRefinements,
+          quickExperienceRefinements: quickExperienceRefinements,
+          sourceSettings: sourceSettings,
+          sourceEngine: withSourceManager ? _UnusedSourceEngine() : null,
           expandedPlatforms: true,
           preferences: preferences,
           unifiedPreferences: unified,
@@ -786,7 +850,8 @@ void main() {
               await tester.runAsync(
                 () => app.container
                     .read(historyProvider.notifier)
-                    .recordListen(_track),
+                    .recordListen(_track)
+                    .timeout(const Duration(seconds: 8)),
               );
               await _rootDrain(tester, binding.trace);
             }
@@ -1149,6 +1214,1417 @@ void main() {
       expect(data.hasAction(SemanticsAction.decrease), isTrue);
       expect(tester.widget<Slider>(progress).max, 180000);
       binding.trace.expectValid();
+    } finally {
+      handle.dispose();
+      await tester.pumpWidget(const SizedBox.shrink());
+      app.container.dispose();
+      app.appearance.dispose();
+      app.unified.dispose();
+      await tester.pump();
+    }
+  });
+
+  _testWindows('E09 新交互开启真实根搜索分类与歌词自动恢复连续AX', (tester) async {
+    final longLyrics = [
+      for (var line = 0; line < 60; line++)
+        '[${(line * 3 ~/ 60).toString().padLeft(2, '0')}:'
+            '${(line * 3 % 60).toString().padLeft(2, '0')}.00]'
+            'E09歌词第$line句',
+    ].join('\n');
+    for (final platform in PlatformType.musicServices) {
+      PlatformRegistry.register(_Content(platform, lyrics: longLyrics));
+    }
+    final app = await mountRoot(
+      tester,
+      hasSong: true,
+      recommendationsLoading: false,
+      interactionIo: true,
+      pageInteractionRefinements: true,
+      restoredState: const PlayerState(
+        currentSong: _track,
+        duration: Duration(minutes: 3),
+        position: Duration(seconds: 90),
+        playlist: [_track],
+      ),
+      viewport: const Size(1186, 793),
+    );
+    app.recommendations.show(
+      RecommendationsState(
+        songsByPlatform: {
+          for (final platform in PlatformType.musicServices)
+            platform: [
+              for (var index = 1; index <= 31; index++)
+                Song(
+                  id: 'e09-${platform.name}-$index',
+                  name:
+                      'AX${platform.name}推荐${index.toString().padLeft(2, '0')}',
+                  platform: platform,
+                  artists: _track.artists,
+                  duration: const Duration(minutes: 3),
+                ),
+            ],
+        },
+        sourceByPlatform: {
+          for (final platform in PlatformType.musicServices)
+            platform: _R10Content(platform).source,
+        },
+      ),
+    );
+    final trace = binding.trace;
+    await _rootDrain(tester, trace);
+    expect(binding.renderViews.single.owner!.semanticsOwner, isNull);
+    trace.onIssue = () => _dumpMarkers(tester, trace);
+    trace.step = 'E09真实根已加载三平台完整推荐后迟启语义';
+    final handle = tester.ensureSemantics();
+    Future<void> tap(Finder target, String stage) =>
+        _r10Tap(tester, trace, target, stage);
+    Future<void> pump([Duration duration = Duration.zero]) =>
+        _pumpAndCheck(tester, trace, duration);
+    try {
+      await _rootDrain(tester, trace);
+      trace.expectValid();
+      await tap(
+        find.byKey(const ValueKey('ik-workspace-nav-1')),
+        'E09进入新版完整推荐',
+      );
+      final searchPage = find.byType(IkSearchWorkspace);
+      expect(
+        tester.widget<IkSearchWorkspace>(searchPage).fullRecommendations,
+        isTrue,
+      );
+      expect(find.text('查看全部推荐'), findsNothing);
+      final selector = find.descendant(
+        of: searchPage,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is IkSelect<PlatformType>,
+        ),
+      );
+      for (final platform in PlatformType.musicServices) {
+        trace.step = 'E09返回推荐平台选择器';
+        await tester.scrollUntilVisible(
+          selector,
+          -400,
+          scrollable: _verticalScrolls(searchPage).single,
+        );
+        await _rootDrain(tester, trace);
+        await tap(selector, 'E09打开推荐平台菜单');
+        await tap(
+          find.widgetWithText(MenuItemButton, videoPlatformLabel(platform)),
+          'E09切换${platform.name}',
+        );
+        expect(find.text('共 31 首'), findsOneWidget);
+        expect(find.text('播放全部').hitTestable(), findsOneWidget);
+        trace.step = 'E09${platform.name}完整推荐滚动至31首';
+        final lastSong = find.descendant(
+          of: searchPage,
+          matching: find.text('AX${platform.name}推荐31'),
+        );
+        await tester.scrollUntilVisible(
+          lastSong,
+          400,
+          scrollable: _verticalScrolls(searchPage).single,
+        );
+        await _rootDrain(tester, trace);
+        expect(lastSong.hitTestable(), findsOneWidget);
+      }
+      for (final query in ['E09查询', '']) {
+        trace.step = query.isEmpty ? 'E09清空查询恢复完整推荐' : 'E09提交查询重建结果列表';
+        await tester.enterText(
+          find.byKey(const ValueKey('ik-workspace-search')),
+          query,
+        );
+        await tester.testTextInput.receiveAction(TextInputAction.search);
+        await _rootDrain(tester, trace);
+        final search = tester.widget<IkSearchWorkspace>(searchPage).search;
+        expect(search.query, query);
+        if (query.isEmpty) {
+          expect(search.groups, isEmpty);
+          expect(find.text('AXkugou推荐31').hitTestable(), findsOneWidget);
+        } else {
+          for (final platform in PlatformType.musicServices) {
+            expect(search.groups[platform]!.songs, hasLength(3));
+          }
+        }
+      }
+      await tap(find.byKey(const ValueKey('ik-workspace-nav-2')), 'E09进入固定分类');
+      expect(
+        tester
+            .widget<IkLibraryWorkspace>(find.byType(IkLibraryWorkspace))
+            .stableCategoryTabs,
+        isTrue,
+      );
+      for (final category in [
+        'likes',
+        'playlists',
+        'local',
+        'downloads',
+        'smart',
+        'likes',
+      ]) {
+        final tab = find.byKey(ValueKey('ik-library-category-$category'));
+        await tap(tab, 'E09分类$category');
+        expect(
+          tester.getSemantics(tab).flagsCollection.isSelected,
+          Tristate.isTrue,
+        );
+      }
+      await tap(
+        find
+            .descendant(
+              of: find.byType(IkPlaybackBar),
+              matching: find.text(_track.name),
+            )
+            .hitTestable(),
+        'E09进入三秒跟随详情',
+      );
+      final playerPage = find.byType(WindowsPlayerPage);
+      final page = tester.widget<WindowsPlayerPage>(playerPage);
+      expect(page.lyricsAutoResumeDelay, const Duration(seconds: 3));
+      expect(page.lyrics, hasLength(60));
+      final before = app.container.read(playerProvider);
+      final lyricsScroll = find.byKey(const ValueKey('windows-lyrics-scroll'));
+      final lyricsController = tester
+          .widget<SingleChildScrollView>(lyricsScroll)
+          .controller!;
+      final currentLine = find.descendant(
+        of: lyricsScroll,
+        matching: find.text('E09歌词第30句'),
+      );
+      expect(
+        tester.getRect(lyricsScroll).contains(tester.getCenter(currentLine)),
+        isTrue,
+      );
+      trace.step = 'E09实际滚轮浏览歌词并记录三秒恢复语义';
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          kind: PointerDeviceKind.mouse,
+          position: tester.getCenter(lyricsScroll),
+          scrollDelta: const Offset(0, -600),
+        ),
+      );
+      await pump();
+      final browsedOffset = lyricsController.offset;
+      expect(find.text(IkPlayerAlignmentStrings.browsing), findsOneWidget);
+      await pump(const Duration(milliseconds: 2900));
+      expect(lyricsController.offset, closeTo(browsedOffset, .001));
+      expect(find.text(IkPlayerAlignmentStrings.browsing), findsOneWidget);
+      await pump(const Duration(milliseconds: 100));
+      expect(find.text(IkPlayerAlignmentStrings.following), findsOneWidget);
+      // 三秒回位在帧尾启动动画；先建立动画首帧，再推进其250毫秒时长。
+      await pump();
+      await pump();
+      await pump(const Duration(milliseconds: 250));
+      await pump();
+      expect(find.text(IkPlayerAlignmentStrings.following), findsOneWidget);
+      expect(
+        tester.getRect(lyricsScroll).contains(tester.getCenter(currentLine)),
+        isTrue,
+      );
+      expect(lyricsController.offset, greaterThan(browsedOffset + 200));
+      await tap(
+        find.descendant(
+          of: playerPage,
+          matching: find.text(WindowsMusicStrings.back),
+        ),
+        'E09歌词自动恢复后返回音乐库',
+      );
+      expect(find.byType(WindowsPlayerPage), findsNothing);
+      expect(find.byType(IkDesktopWorkspace), findsOneWidget);
+      final after = app.container.read(playerProvider);
+      expect(after.currentSong, before.currentSong);
+      expect(after.position, before.position);
+      expect(after.isPlaying, before.isPlaying);
+      trace.expectValid();
+    } finally {
+      handle.dispose();
+      await tester.pumpWidget(const SizedBox.shrink());
+      app.container.dispose();
+      app.appearance.dispose();
+      app.unified.dispose();
+      await tester.pump();
+    }
+  });
+
+  for (final hasSong in [true, false]) {
+    for (final anchor in ['搜索导航', '无悬停', '导航', '播放栏上一首']) {
+      _testWindows('E23 新正文框架真实鼠标迟启于$anchor/有歌$hasSong', (tester) async {
+        final app = await mountRoot(
+          tester,
+          hasSong: hasSong,
+          recommendationsLoading: false,
+          pageInteractionRefinements: true,
+          workspacePageRefinements: true,
+          viewport: const Size(1920, 1032),
+          catalogOverride: _Catalog(
+            hotTerms: [for (var i = 0; i < 30; i++) 'E23热词$i'],
+          ),
+        );
+        final trace = binding.trace;
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: const Offset(1918, 1));
+        final initialTarget = switch (anchor) {
+          '搜索导航' => find.byKey(const ValueKey('ik-workspace-nav-1')),
+          '导航' => find.byKey(const ValueKey('ik-workspace-nav-0')),
+          '播放栏上一首' => find.byTooltip(VideoStrings.previousSong),
+          _ => null,
+        };
+        if (initialTarget != null) {
+          await _hover(tester, mouse, initialTarget, trace);
+        }
+        expect(binding.renderViews.single.owner!.semanticsOwner, isNull);
+        trace.onIssue = () => _dumpMarkers(tester, trace);
+        trace.step = 'E23新正文框架鼠标停于$anchor后迟启语义';
+        final handle = tester.ensureSemantics();
+        Future<void> frames(String stage, int count) async {
+          trace.step = stage;
+          for (var frame = 0; frame < count; frame++) {
+            await _pumpAndCheck(
+              tester,
+              trace,
+              const Duration(milliseconds: 16),
+            );
+          }
+        }
+
+        Future<void> mouseClick(Finder target, String stage) async {
+          expect(target.hitTestable(), findsOneWidget);
+          final point = tester.getCenter(target.hitTestable());
+          await mouse.moveTo(point);
+          await frames('$stage 鼠标移入并显示提示', 70);
+          await mouse.down(point);
+          await frames('$stage 鼠标按下', 1);
+          await mouse.up();
+          await frames('$stage 鼠标释放与页面切换', 24);
+          await mouse.moveTo(const Offset(1918, 1));
+          await frames('$stage 鼠标离开与提示退场', 40);
+          trace.expectValid();
+        }
+
+        try {
+          await frames('E23迟启语义初始逐帧', 4);
+          trace.expectValid();
+          for (final page in [1, 0, 2]) {
+            await mouseClick(
+              find.byKey(ValueKey('ik-workspace-nav-$page')),
+              'E23真实鼠标切主区$page',
+            );
+          }
+          await mouseClick(
+            find.byKey(const ValueKey('ik-library-category-playlists')),
+            'E23真实鼠标进入我的歌单',
+          );
+          final source = find.descendant(
+            of: find.byType(PlatformPlaylistsPage),
+            matching: find.byType(IkSelect<PlatformType>),
+          );
+          await mouseClick(source, 'E23实际歌单来源菜单展开');
+          expect(find.byType(MenuItemButton).hitTestable(), findsWidgets);
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await frames('E23歌单来源菜单单次Esc退出', 40);
+          expect(find.byType(MenuItemButton), findsNothing);
+          trace.expectValid();
+        } finally {
+          handle.dispose();
+          await mouse.removePointer();
+          await tester.pumpWidget(const SizedBox.shrink());
+          app.container.dispose();
+          app.appearance.dispose();
+          app.unified.dispose();
+          await tester.pump();
+        }
+      });
+    }
+  }
+
+  _testWindows('E24 真实30热词展开后鼠标跨主区内嵌下载和独立播放器', (tester) async {
+    final terms = [for (var i = 0; i < 30; i++) 'E24热词$i'];
+    final app = await mountRoot(
+      tester,
+      hasSong: true,
+      recommendationsLoading: false,
+      pageInteractionRefinements: true,
+      workspacePageRefinements: true,
+      viewport: const Size(1920, 1032),
+      catalogOverride: _Catalog(hotTerms: terms),
+    );
+    final trace = binding.trace;
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(1918, 1));
+    trace.onIssue = () => _dumpMarkers(tester, trace);
+    trace.step = 'E24真实根迟启语义';
+    final handle = tester.ensureSemantics();
+    Future<void> hover(Finder target, String stage) =>
+        _axMouseHover(tester, mouse, trace, target, stage);
+    Future<void> click(Finder target, String stage, {bool leave = true}) =>
+        _axMouseClick(tester, mouse, trace, target, stage, leave: leave);
+    final search = find.byType(IkSearchWorkspace);
+    final searchNav = find.byKey(const ValueKey('ik-workspace-nav-1'));
+    final seek = find.byKey(const ValueKey('ik-bar-seek'));
+    void expectAllTerms() {
+      expect(
+        find.descendant(of: search, matching: find.byType(ActionChip)),
+        findsNWidgets(30),
+      );
+      for (final term in terms) {
+        expect(
+          find.descendant(of: search, matching: find.text(term)).hitTestable(),
+          findsOneWidget,
+          reason: 'E24全部30项必须实际显示，不能抽样',
+        );
+      }
+    }
+
+    try {
+      await _axFrames(tester, trace, 'E24迟启初始逐帧', 4);
+      await click(searchNav, 'E24鼠标进入搜索');
+      expect(
+        find.descendant(of: search, matching: find.byType(ActionChip)),
+        findsNWidgets(10),
+      );
+      await click(
+        find.text(IkLibraryRevisionStrings.expandHotSearch),
+        'E24实际展开全部热词',
+      );
+      expectAllTerms();
+      await hover(find.text(terms.last), 'E24第30项热词悬停');
+      await hover(
+        find.byKey(const ValueKey('ik-workspace-search')),
+        'E24共享搜索输入悬停',
+      );
+      await hover(searchNav, 'E24搜索导航提示显示后切主区');
+      await click(
+        find.byKey(const ValueKey('ik-workspace-nav-0')),
+        'E24鼠标离开展开搜索进入发现',
+        leave: false,
+      );
+      await click(searchNav, 'E24鼠标回到展开搜索', leave: false);
+      expectAllTerms();
+      final router = GoRouter.of(tester.element(search));
+      await hover(seek, 'E24进度滑块悬停后进入内嵌正文');
+      trace.step = 'E24保持滑块悬停push内嵌下载';
+      unawaited(router.push<void>('/downloads'));
+      await _axFrames(tester, trace, 'E24下载正文逐帧', 40);
+      expect(find.byType(IkDownloadsWorkspace).hitTestable(), findsOneWidget);
+      await hover(seek, 'E24内嵌下载进度滑块悬停');
+      await click(
+        find.descendant(
+          of: find.byType(IkPlaybackBar),
+          matching: find.text(_track.name),
+        ),
+        'E24真实鼠标从内嵌下载打开独立播放器',
+        leave: false,
+      );
+      expect(find.byType(WindowsPlayerPage).hitTestable(), findsOneWidget);
+      expect(
+        tester
+            .widget<IkDesktopWorkspace>(find.byType(IkDesktopWorkspace))
+            .fullPage,
+        isTrue,
+      );
+      await hover(
+        find.byKey(const ValueKey('ik-bar-volume')),
+        'E24独立播放器音量滑块悬停',
+      );
+      await hover(seek, 'E24独立播放器进度滑块悬停');
+      trace.step = 'E24保持进度滑块悬停push内嵌queue';
+      unawaited(router.push<void>('/queue'));
+      await _axFrames(tester, trace, 'E24queue正文逐帧', 40);
+      expect(find.byType(QueuePage).hitTestable(), findsOneWidget);
+      await click(find.byType(BackButton).hitTestable(), 'E24鼠标返回独立播放器');
+      expect(find.byType(WindowsPlayerPage).hitTestable(), findsOneWidget);
+      await click(
+        find.descendant(
+          of: find.byType(WindowsPlayerPage),
+          matching: find.text(WindowsMusicStrings.back),
+        ),
+        'E24鼠标返回内嵌下载',
+      );
+      expect(find.byType(IkDownloadsWorkspace).hitTestable(), findsOneWidget);
+      await click(find.byType(BackButton).hitTestable(), 'E24鼠标返回已展开搜索');
+      expectAllTerms();
+      trace.expectValid();
+    } finally {
+      handle.dispose();
+      await mouse.removePointer();
+      await tester.pumpWidget(const SizedBox.shrink());
+      app.container.dispose();
+      app.appearance.dispose();
+      app.unified.dispose();
+      await tester.pump();
+    }
+  });
+
+  _testWindows('H03-ENTRY 新Windows真实悬停跨主壳独立播放页与返回连续AX', (tester) async {
+    final app = await mountRoot(
+      tester,
+      hasSong: true,
+      recommendationsLoading: false,
+      pageInteractionRefinements: true,
+      workspacePageRefinements: true,
+      quickExperienceRefinements: true,
+      viewport: const Size(1920, 1032),
+      restoredState: const PlayerState(
+        currentSong: _track,
+        playlist: [_track],
+        currentIndex: 0,
+        duration: Duration(minutes: 3),
+        position: Duration(seconds: 17),
+      ),
+    );
+    final trace = binding.trace;
+    final player = app.container.read(playerProvider.notifier) as _Player;
+    final before = app.container.read(playerProvider);
+    final seek = find.byKey(const ValueKey('ik-bar-seek'));
+    final preview = find.byKey(const ValueKey('ik-bar-seek-preview'));
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(1918, 1));
+    trace.onIssue = () => _dumpMarkers(tester, trace);
+    final handle = tester.ensureSemantics();
+    void expectSession() {
+      expect(app.container.read(playerProvider.notifier), same(player));
+      expect(
+        app.container.read(playerProvider).currentSong,
+        before.currentSong,
+      );
+      expect(app.container.read(playerProvider).position, before.position);
+      expect(app.container.read(playerProvider).playlist, before.playlist);
+      expect(player.seekRequests, isEmpty);
+    }
+
+    Future<void> previewHere(String stage) async {
+      await _axMouseHover(tester, mouse, trace, seek, stage);
+      expect(seek.hitTestable(), findsOneWidget);
+      expect(preview, findsOneWidget);
+      expect(
+        find.descendant(of: preview, matching: find.text('1:30')),
+        findsOneWidget,
+      );
+      expect(preview.hitTestable(), findsNothing);
+      final bounds = tester.getRect(preview);
+      expect(bounds.left, greaterThanOrEqualTo(0));
+      expect(bounds.right, lessThanOrEqualTo(1920));
+      expect(bounds.top, greaterThanOrEqualTo(0));
+      expect(bounds.bottom, lessThanOrEqualTo(1032));
+      expectSession();
+      trace.expectValid();
+    }
+
+    try {
+      await _axFrames(tester, trace, 'H03-ENTRY迟启语义', 4);
+      await previewHere('H03-ENTRY主壳进度');
+      await _axMouseClick(
+        tester,
+        mouse,
+        trace,
+        find.descendant(
+          of: find.byType(IkPlaybackBar),
+          matching: find.text(_track.name),
+        ),
+        'H03-ENTRY歌曲入口打开独立播放页',
+      );
+      expect(find.byType(WindowsPlayerPage).hitTestable(), findsOneWidget);
+      expect(preview, findsNothing);
+      await previewHere('H03-ENTRY独立播放页进度');
+      final router = GoRouter.of(
+        tester.element(find.byType(WindowsPlayerPage)),
+      );
+      trace.step = 'H03-ENTRY保持hover压入队列';
+      unawaited(router.push<void>('/queue'));
+      await _axFrames(tester, trace, 'H03-ENTRY队列路由重挂', 40);
+      expect(find.byType(QueuePage).hitTestable(), findsOneWidget);
+      expect(preview.evaluate().length, lessThanOrEqualTo(1));
+      expectSession();
+      await mouse.moveTo(const Offset(1918, 1));
+      await _axFrames(tester, trace, 'H03-ENTRY移出清除旧提示', 4);
+      expect(preview, findsNothing);
+      await _axMouseClick(
+        tester,
+        mouse,
+        trace,
+        find.byType(BackButton).hitTestable(),
+        'H03-ENTRY返回独立播放器',
+      );
+      expect(find.byType(WindowsPlayerPage).hitTestable(), findsOneWidget);
+      await previewHere('H03-ENTRY回返独立播放页进度');
+      await _axMouseClick(
+        tester,
+        mouse,
+        trace,
+        find.descendant(
+          of: find.byType(WindowsPlayerPage),
+          matching: find.text(WindowsMusicStrings.back),
+        ),
+        'H03-ENTRY返回主壳',
+      );
+      expect(find.byType(WindowsPlayerPage).hitTestable(), findsNothing);
+      await previewHere('H03-ENTRY返回主壳进度');
+      await mouse.moveTo(const Offset(1918, 1));
+      await _axFrames(tester, trace, 'H03-ENTRY最后移出', 4);
+      expect(preview, findsNothing);
+      expectSession();
+      trace.expectValid();
+    } finally {
+      handle.dispose();
+      await mouse.removePointer();
+      await tester.pumpWidget(const SizedBox.shrink());
+      app.container.dispose();
+      app.appearance.dispose();
+      app.unified.dispose();
+      await tester.pump();
+    }
+  });
+
+  _testWindows('E25 语义完全关闭重启后鼠标继续操作新正文', (tester) async {
+    final app = await mountRoot(
+      tester,
+      hasSong: true,
+      recommendationsLoading: false,
+      pageInteractionRefinements: true,
+      workspacePageRefinements: true,
+      viewport: const Size(1920, 1032),
+      catalogOverride: _Catalog(
+        hotTerms: [for (var i = 0; i < 30; i++) 'E25热词$i'],
+      ),
+    );
+    final trace = binding.trace;
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(1918, 1));
+    trace.onIssue = () => _dumpMarkers(tester, trace);
+    trace.step = 'E25第一代迟启语义';
+    SemanticsHandle? handle = tester.ensureSemantics();
+    Future<void> click(Finder target, String stage) =>
+        _axMouseClick(tester, mouse, trace, target, stage);
+    try {
+      await _axFrames(tester, trace, 'E25第一代初始逐帧', 4);
+      await click(
+        find.byKey(const ValueKey('ik-workspace-nav-1')),
+        'E25第一代进入搜索',
+      );
+      await click(
+        find.text(IkLibraryRevisionStrings.expandHotSearch),
+        'E25第一代实际展开30热词',
+      );
+      for (final anchor in ['搜索导航', '进度滑块']) {
+        final target = find.byKey(
+          ValueKey(anchor == '搜索导航' ? 'ik-workspace-nav-1' : 'ik-bar-seek'),
+        );
+        await _axMouseHover(tester, mouse, trace, target, 'E25关闭前鼠标停于$anchor');
+        trace.expectValid();
+        final oldOwner = binding.renderViews.single.owner!.semanticsOwner;
+        expect(oldOwner, isNotNull);
+        expect(binding.debugOutstandingSemanticsHandles, 1);
+        final oldBatchCount = trace.batches.length;
+        trace.step = 'E25$anchor释放唯一handle并等待语义所有者销毁';
+        handle!.dispose();
+        handle = null;
+        await _axFrames(tester, trace, 'E25$anchor关闭期间逐帧', 4);
+        expect(binding.debugOutstandingSemanticsHandles, 0);
+        expect(binding.semanticsEnabled, isFalse);
+        expect(binding.renderViews.single.owner!.semanticsOwner, isNull);
+        expect(trace.batches.length, oldBatchCount, reason: '语义关闭后不得产生新批次');
+        trace.expectValid();
+        trace.finishDiagnostics(completed: true);
+        // 当前Windows view在false时销毁bridge，true时新建bridge。
+        // 仅在旧代完整有效且owner确已销毁之后重置；不清除活动树问题。
+        trace.clear();
+        trace.onIssue = () => _dumpMarkers(tester, trace);
+        trace.step = 'E25$anchor重建语义bridge对应的新代';
+        handle = tester.ensureSemantics();
+        await _axFrames(tester, trace, 'E25$anchor重启初始完整批次', 4);
+        expect(binding.debugOutstandingSemanticsHandles, 1);
+        expect(binding.semanticsEnabled, isTrue);
+        expect(
+          binding.renderViews.single.owner!.semanticsOwner,
+          isNot(same(oldOwner)),
+        );
+        expect(trace.batches, isNotEmpty);
+        expect(
+          trace.batches.first.any((node) => node.id == 0),
+          isTrue,
+          reason: 'bridge重建后首批必须初始化根0',
+        );
+        trace.expectValid();
+        await click(
+          find.byKey(const ValueKey('ik-workspace-nav-0')),
+          'E25$anchor重启后鼠标进入发现',
+        );
+        await click(
+          find.byKey(const ValueKey('ik-workspace-nav-1')),
+          'E25$anchor重启后鼠标返回搜索',
+        );
+        expect(
+          find.descendant(
+            of: find.byType(IkSearchWorkspace),
+            matching: find.byType(ActionChip),
+          ),
+          findsNWidgets(30),
+        );
+      }
+      await click(
+        find.byKey(const ValueKey('ik-workspace-nav-2')),
+        'E25重启后鼠标进入音乐库',
+      );
+      await click(
+        find.byKey(const ValueKey('ik-library-category-playlists')),
+        'E25重启后鼠标进入我的歌单',
+      );
+      await click(
+        find.descendant(
+          of: find.byType(PlatformPlaylistsPage),
+          matching: find.byType(IkSelect<PlatformType>),
+        ),
+        'E25重启后鼠标打开来源菜单',
+      );
+      expect(find.byType(MenuItemButton).hitTestable(), findsWidgets);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _axFrames(tester, trace, 'E25重启后来源菜单Esc退场', 40);
+      expect(find.byType(MenuItemButton), findsNothing);
+      trace.expectValid();
+    } finally {
+      handle?.dispose();
+      await mouse.removePointer();
+      await tester.pumpWidget(const SizedBox.shrink());
+      app.container.dispose();
+      app.appearance.dispose();
+      app.unified.dispose();
+      await tester.pump();
+    }
+  });
+
+  for (final route in ['/downloads', '/player']) {
+    _testWindows('E26 主区隐藏于$route时真实热词推荐迟返', (tester) async {
+      final terms = [for (var i = 0; i < 30; i++) 'E26热词$i'];
+      final catalog = _PendingCatalog(hotTerms: terms);
+      final platforms = {
+        for (final platform in PlatformType.musicServices)
+          platform: _PendingContent(platform),
+      };
+      for (final platform in platforms.values) {
+        PlatformRegistry.register(platform);
+      }
+      final app = await mountRoot(
+        tester,
+        hasSong: true,
+        pageInteractionRefinements: true,
+        workspacePageRefinements: true,
+        viewport: const Size(1920, 1032),
+        catalogOverride: catalog,
+        recommendationsOverride: _PendingRecommendations(),
+      );
+      final trace = binding.trace;
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(1918, 1));
+      trace.onIssue = () => _dumpMarkers(tester, trace);
+      trace.step = 'E26$route两类真实加载等待期间迟启语义';
+      final handle = tester.ensureSemantics();
+      Future<void> click(Finder target, String stage) =>
+          _axMouseClick(tester, mouse, trace, target, stage);
+      try {
+        await _axFrames(tester, trace, 'E26$route初始逐帧', 4);
+        expect(catalog.hotLoads, 1);
+        expect(app.container.read(recommendationsProvider).isLoading, isTrue);
+        for (final platform in platforms.values) {
+          expect(platform.recommendationLoads, 1);
+        }
+        await click(
+          find.byKey(const ValueKey('ik-workspace-nav-1')),
+          'E26$route等待期间鼠标进入搜索',
+        );
+        final search = find.byType(IkSearchWorkspace);
+        expect(tester.widget<IkSearchWorkspace>(search).hotLoading, isTrue);
+        expect(tester.widget<IkSearchWorkspace>(search).hotTerms, isEmpty);
+        await _axMouseHover(
+          tester,
+          mouse,
+          trace,
+          find.byKey(const ValueKey('ik-workspace-nav-1')),
+          'E26$route隐藏主区前搜索导航悬停',
+        );
+        final router = GoRouter.of(tester.element(search));
+        trace.step = 'E26$route真实请求未完成时隐藏主区';
+        unawaited(router.push<void>(route));
+        await _axFrames(tester, trace, 'E26$route进入逐帧', 40);
+        final body = route == '/player'
+            ? find.byType(WindowsPlayerPage)
+            : find.byType(IkDownloadsWorkspace);
+        expect(body.hitTestable(), findsOneWidget);
+        expect(search.hitTestable(), findsNothing);
+        await _axMouseHover(
+          tester,
+          mouse,
+          trace,
+          find.byKey(const ValueKey('ik-bar-seek')),
+          'E26$route返回前进度滑块悬停',
+        );
+        expect(app.container.read(recommendationsProvider).isLoading, isTrue);
+        trace.step = 'E26$route主区隐藏时热词Future真实返回';
+        catalog.release();
+        await _axFrames(tester, trace, 'E26$route热词返回逐帧', 4);
+        final hiddenSearch = find.byType(
+          IkSearchWorkspace,
+          skipOffstage: false,
+        );
+        expect(tester.widget<IkSearchWorkspace>(hiddenSearch).hotTerms, terms);
+        expect(
+          tester.widget<IkSearchWorkspace>(hiddenSearch).hotLoading,
+          isFalse,
+        );
+        for (final entry in platforms.entries) {
+          trace.step = 'E26$route主区隐藏时${entry.key.name}推荐Future真实返回';
+          entry.value.release();
+          await _axFrames(tester, trace, 'E26$route${entry.key.name}推荐返回逐帧', 4);
+          final state = app.container.read(recommendationsProvider);
+          expect(state.songsForPlatform(entry.key), [
+            entry.value.recommendedSong,
+          ]);
+          expect(
+            state.sourceForPlatform(entry.key)?.kind,
+            entry.value.source.kind,
+          );
+          expect(body.hitTestable(), findsOneWidget);
+          expect(
+            trace.nodes.values.any(
+              (node) => node.label.contains(entry.value.recommendedSong.name),
+            ),
+            isFalse,
+            reason: '隐藏发现页迟到推荐不得泄漏到当前可见AX树',
+          );
+        }
+        expect(app.container.read(recommendationsProvider).isLoading, isFalse);
+        expect(app.container.read(recommendationsProvider).totalCount, 3);
+        for (final term in terms) {
+          expect(
+            trace.nodes.values.any((node) => node.label == term),
+            isFalse,
+            reason: '隐藏搜索页迟到热词不得泄漏到当前可见AX树',
+          );
+        }
+        await click(
+          route == '/player'
+              ? find.descendant(
+                  of: body,
+                  matching: find.text(WindowsMusicStrings.back),
+                )
+              : find.byType(BackButton).hitTestable(),
+          'E26$route鼠标返回迟到热词已加载的搜索',
+        );
+        expect(search.hitTestable(), findsOneWidget);
+        expect(tester.widget<IkSearchWorkspace>(search).hotLoading, isFalse);
+        await click(
+          find.text(IkLibraryRevisionStrings.expandHotSearch),
+          'E26$route返回后实际展开全部30热词',
+        );
+        expect(
+          find.descendant(of: search, matching: find.byType(ActionChip)),
+          findsNWidgets(30),
+        );
+        for (final term in terms) {
+          expect(
+            find
+                .descendant(of: search, matching: find.text(term))
+                .hitTestable(),
+            findsOneWidget,
+          );
+        }
+        await click(
+          find.byKey(const ValueKey('ik-workspace-nav-0')),
+          'E26$route鼠标返回迟到推荐已加载的发现',
+        );
+        final home = find.byType(IkHomePage);
+        for (final platform in [PlatformType.qq, PlatformType.kugou]) {
+          final song = find.descendant(
+            of: home,
+            matching: find.text(platforms[platform]!.recommendedSong.name),
+          );
+          await tester.scrollUntilVisible(
+            song,
+            240,
+            scrollable: _verticalScrolls(home).single,
+          );
+          await _axFrames(tester, trace, 'E26$route${platform.name}推荐显示', 4);
+          expect(song.hitTestable(), findsOneWidget);
+        }
+        expect(
+          find.descendant(
+            of: home,
+            matching: find.text(
+              platforms[PlatformType.netease]!.recommendedSong.name,
+            ),
+          ),
+          findsNothing,
+          reason: '个性每日推荐不会重回公共发现列表',
+        );
+        trace.expectValid();
+      } finally {
+        handle.dispose();
+        catalog.release();
+        for (final platform in platforms.values) {
+          platform.release();
+        }
+        await mouse.removePointer();
+        await tester.pumpWidget(const SizedBox.shrink());
+        app.container.dispose();
+        app.appearance.dispose();
+        app.unified.dispose();
+        await tester.pump();
+      }
+    });
+  }
+
+  for (final viewport in [const Size(1920, 1032), const Size(390, 844)]) {
+    for (final newWorkspace in [false, true]) {
+      for (final trigger in ['无提示push', '提示可见push', '提示退场鼠标点击']) {
+        _testWindows(
+          'E27 ${viewport.width.toInt()}宽新正文$newWorkspace所有加载完成后$trigger进入独立播放器',
+          (tester) async {
+            final app = await mountRoot(
+              tester,
+              hasSong: true,
+              recommendationsLoading: false,
+              pageInteractionRefinements: true,
+              workspacePageRefinements: newWorkspace,
+              viewport: viewport,
+            );
+            final trace = binding.trace;
+            final mouse = await tester.createGesture(
+              kind: PointerDeviceKind.mouse,
+            );
+            await mouse.addPointer(location: const Offset(1918, 1));
+            trace.onIssue = () => _dumpMarkers(tester, trace);
+            trace.step = 'E27所有加载完成后迟启语义';
+            final handle = tester.ensureSemantics();
+            try {
+              await _axFrames(tester, trace, 'E27初始逐帧', 4);
+              final searchNav = find.byKey(
+                const ValueKey('ik-workspace-nav-1'),
+              );
+              await _axMouseClick(
+                tester,
+                mouse,
+                trace,
+                searchNav,
+                'E27实际鼠标进入搜索后离开',
+              );
+              if (trigger != '无提示push') {
+                await _axMouseHover(
+                  tester,
+                  mouse,
+                  trace,
+                  searchNav,
+                  'E27搜索导航悬停直至提示显示',
+                );
+              }
+              trace.step = 'E27新正文$newWorkspace通过$trigger进入独立播放器';
+              if (trigger == '提示退场鼠标点击') {
+                final song = find
+                    .descendant(
+                      of: find.byType(IkPlaybackBar),
+                      matching: find.text(_track.name),
+                    )
+                    .hitTestable();
+                expect(song, findsOneWidget);
+                final point = tester.getCenter(song);
+                await mouse.moveTo(point);
+                await _axFrames(tester, trace, 'E27鼠标离开导航提示尚在退场', 1);
+                await mouse.down(point);
+                await _axFrames(tester, trace, 'E27真实鼠标按下歌曲', 1);
+                await mouse.up();
+              } else {
+                final router = GoRouter.of(
+                  tester.element(find.byType(IkSearchWorkspace)),
+                );
+                unawaited(router.push<void>('/player'));
+              }
+              await _axFrames(
+                tester,
+                trace,
+                'E27新正文$newWorkspace$trigger播放器进入逐帧',
+                40,
+              );
+              expect(
+                find.byType(WindowsPlayerPage).hitTestable(),
+                findsOneWidget,
+              );
+              trace.expectValid();
+            } finally {
+              handle.dispose();
+              await mouse.removePointer();
+              await tester.pumpWidget(const SizedBox.shrink());
+              app.container.dispose();
+              app.appearance.dispose();
+              app.unified.dispose();
+              await tester.pump();
+            }
+          },
+        );
+      }
+    }
+  }
+
+  _testWindows('E16 全开真实根五主区、连续内嵌路由、独立播放器与音源草稿完整AX', (tester) async {
+    PlatformRegistry.register(_E16Content());
+    final app = await mountRoot(
+      tester,
+      hasSong: true,
+      recommendationsLoading: false,
+      interactionIo: true,
+      pageInteractionRefinements: true,
+      workspacePageRefinements: true,
+      withSourceManager: true,
+      viewport: const Size(1186, 793),
+      catalogOverride: _Catalog(hotTerms: const ['E16热门搜索']),
+      restoredState: const PlayerState(
+        currentSong: _track,
+        duration: Duration(minutes: 3),
+        position: Duration(seconds: 30),
+        playlist: [_track],
+      ),
+    );
+    final counts = {
+      PlatformType.netease: 2,
+      PlatformType.qq: 9,
+      PlatformType.kugou: 3,
+    };
+    app.recommendations.show(
+      RecommendationsState(
+        songsByPlatform: {
+          for (final entry in counts.entries)
+            entry.key: [
+              for (var index = 0; index < entry.value; index++)
+                Song(
+                  id: 'e16-${entry.key.name}-$index',
+                  name: 'E16${entry.key.name}推荐$index',
+                  platform: entry.key,
+                  artists: _track.artists,
+                ),
+            ],
+        },
+        sourceByPlatform: {
+          for (final platform in counts.keys)
+            platform: _R10Content(platform).source,
+        },
+      ),
+    );
+    await tester.runAsync(() async {
+      await app.container.read(likesProvider.notifier).toggleLike(_track);
+      await app.container.read(historyProvider.notifier).recordListen(_track);
+    });
+    final trace = binding.trace;
+    await _rootDrain(tester, trace);
+    expect(binding.renderViews.single.owner!.semanticsOwner, isNull);
+    trace.onIssue = () => _dumpMarkers(tester, trace);
+    trace.step = 'E16实际新页面已装配，迟启语义后连续记录全部原始批次';
+    final handle = tester.ensureSemantics();
+    Future<void> tap(Finder target, String stage) =>
+        _r10Tap(tester, trace, target, stage);
+    final workspace = find.byType(IkDesktopWorkspace);
+    final search = find.byType(IkSearchWorkspace);
+    final home = find.byType(IkHomePage);
+    final manager = find.byType(SourceManagerPage);
+    void expectFrame({bool player = false}) {
+      expect(workspace, findsOneWidget);
+      expect(tester.widget<IkDesktopWorkspace>(workspace).fullPage, player);
+      expect(
+        find.text('IK Music').hitTestable(),
+        player ? findsNothing : findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('ik-workspace-search')).hitTestable(),
+        player ? findsNothing : findsOneWidget,
+      );
+      expect(find.byType(IkPlaybackBar).hitTestable(), findsOneWidget);
+    }
+
+    try {
+      await _rootDrain(tester, trace);
+      trace.expectValid();
+      final root = tester.widget<VideoMusicApp>(find.byType(VideoMusicApp));
+      expect(root.workspacePageRefinements, isTrue);
+      expect(root.pageInteractionRefinements, isTrue);
+      final retained = {
+        for (var page = 0; page < 5; page++)
+          page: find
+              .byKey(
+                ValueKey('ik-workspace-page-overlay-$page'),
+                skipOffstage: false,
+              )
+              .evaluate()
+              .single,
+      };
+      final mainPages = [
+        IkHomePage,
+        IkSearchWorkspace,
+        IkLibraryWorkspace,
+        IkRecentPage,
+        IkSettingsWorkspace,
+      ];
+      for (var page = 0; page < mainPages.length; page++) {
+        final nav = find.byKey(ValueKey('ik-workspace-nav-$page'));
+        await tap(nav, 'E16五主区逐一进入$page');
+        expectFrame();
+        expect(find.byType(mainPages[page]).hitTestable(), findsOneWidget);
+        expect(
+          tester.getSemantics(nav).flagsCollection.isSelected,
+          Tristate.isTrue,
+        );
+        for (final entry in retained.entries) {
+          expect(
+            find
+                .byKey(
+                  ValueKey('ik-workspace-page-overlay-${entry.key}'),
+                  skipOffstage: false,
+                )
+                .evaluate()
+                .single,
+            same(entry.value),
+            reason: 'E16主区${entry.key}在新正文导航中仍须保留Element',
+          );
+        }
+        if (page == 0) {
+          expect(
+            tester.widget<IkHomePage>(home).recommendationsInDiscovery,
+            isTrue,
+          );
+          expect(
+            find.byKey(const Key('ik-personal-daily-entry')).hitTestable(),
+            findsOneWidget,
+          );
+          // SliverLayoutBuilder仅布局抵达的网格；逐首实际滚动后核验各平台，
+          // 不能把首屏未构造的酷狗网格当作缺失，也不能只检查首屏QQ样本。
+          final renderedCounts = <PlatformType, int?>{};
+          final inspectedRows = <String>{};
+          for (final platform in [PlatformType.qq, PlatformType.kugou]) {
+            for (var index = 0; index < counts[platform]!; index++) {
+              trace.step = 'E16逐首可见核验${platform.name}公共推荐$index';
+              final row = find.byKey(
+                ValueKey('ik-discovery-song-${platform.name}-$index'),
+              );
+              await tester.scrollUntilVisible(
+                row,
+                300,
+                scrollable: _verticalScrolls(home).single,
+              );
+              await _rootDrain(tester, trace);
+              expect(row.hitTestable(), findsOneWidget);
+              final grid = tester.widget<SliverGrid>(
+                find.ancestor(of: row, matching: find.byType(SliverGrid)),
+              );
+              expect(
+                grid.delegate.estimatedChildCount,
+                counts[platform],
+                reason: '${platform.name}实际网格必须完整呈现该平台全部公共推荐',
+              );
+              renderedCounts[platform] = grid.delegate.estimatedChildCount;
+              expect(
+                find.descendant(
+                  of: row,
+                  matching: find.text('E16${platform.name}推荐$index'),
+                ),
+                findsOneWidget,
+              );
+              inspectedRows.add('${platform.name}-$index');
+              for (
+                var personal = 0;
+                personal < counts[PlatformType.netease]!;
+                personal++
+              ) {
+                expect(find.text('E16netease推荐$personal'), findsNothing);
+              }
+            }
+          }
+          expect(renderedCounts, {PlatformType.qq: 9, PlatformType.kugou: 3});
+          expect(
+            inspectedRows,
+            unorderedEquals([
+              for (final platform in [PlatformType.qq, PlatformType.kugou])
+                for (var index = 0; index < counts[platform]!; index++)
+                  '${platform.name}-$index',
+            ]),
+            reason: '两平台全部12首均须在滚动后实际可见，不允许截断或抽样',
+          );
+          trace.step = 'E16发现完整遍历后回到顶部';
+          final position = tester
+              .state<ScrollableState>(_verticalScrolls(home).single)
+              .position;
+          position.jumpTo(position.minScrollExtent);
+          await _rootDrain(tester, trace);
+        } else if (page == 1) {
+          expect(
+            tester.widget<IkSearchWorkspace>(search).recommendationsInDiscovery,
+            isTrue,
+          );
+          expect(
+            find.byKey(const ValueKey('ik-search-hot-terms')).hitTestable(),
+            findsOneWidget,
+          );
+          expect(find.text('E16热门搜索').hitTestable(), findsOneWidget);
+          expect(
+            find.byKey(const ValueKey('ik-search-recommendations')),
+            findsNothing,
+          );
+          expect(find.textContaining('E16qq推荐'), findsNothing);
+          expect(find.text('查看全部推荐'), findsNothing);
+        } else if (page == 2) {
+          expect(
+            tester
+                .widget<IkLibraryWorkspace>(find.byType(IkLibraryWorkspace))
+                .stableCategoryTabs,
+            isTrue,
+          );
+          expect(
+            find
+                .byKey(const ValueKey('ik-library-content-likes'))
+                .hitTestable(),
+            findsOneWidget,
+          );
+        }
+        trace.expectValid();
+      }
+
+      await tap(
+        find.byKey(const ValueKey('ik-workspace-nav-1')),
+        'E16准备搜索状态，随后连续跨正文与独立页',
+      );
+      trace.step = 'E16实际提交共享搜索框';
+      await tester.enterText(
+        find.byKey(const ValueKey('ik-workspace-search')),
+        'E16连续导航',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await _rootDrain(tester, trace);
+      final searchState = tester.state(search);
+      final beforePlayer = app.container.read(playerProvider);
+      final router = GoRouter.of(tester.element(workspace));
+      trace.step = 'E16普通下载正文进入：保留侧栏、搜索和播放栏';
+      unawaited(router.push<void>('/downloads'));
+      await _rootDrain(tester, trace);
+      expect(find.byType(IkDownloadsWorkspace).hitTestable(), findsOneWidget);
+      expectFrame();
+      await tap(
+        find.descendant(
+          of: find.byType(IkPlaybackBar),
+          matching: find.text(_track.name),
+        ),
+        'E16由正文播放栏实际进入独立紧凑播放器',
+      );
+      expectFrame(player: true);
+      final playerPage = find.byType(WindowsPlayerPage);
+      expect(
+        tester.widget<WindowsPlayerPage>(playerPage).compactLayout,
+        isTrue,
+      );
+      expect(find.byKey(const ValueKey('ik-player-divider')), findsNothing);
+      final information = find.byKey(const ValueKey('ik-player-information'));
+      final lyricsPane = find.byKey(const ValueKey('ik-player-lyrics-pane'));
+      expect(information.hitTestable(), findsOneWidget);
+      expect(lyricsPane.hitTestable(), findsOneWidget);
+      final informationRect = tester.getRect(information);
+      final lyricsRect = tester.getRect(lyricsPane);
+      expect(lyricsRect.left - informationRect.right, inInclusiveRange(24, 40));
+      expect(informationRect.top, closeTo(lyricsRect.top, .01));
+      expect(
+        tester
+            .widget<VideoCover>(
+              find.descendant(
+                of: information,
+                matching: find.byType(VideoCover),
+              ),
+            )
+            .size,
+        greaterThan(330),
+        reason: '实际紧凑宽屏封面需使用新布局空间，不能只有compact参数为真',
+      );
+      await tap(find.byKey(const ValueKey('ik-bar-queue')), 'E16播放器实际待播放浮层展开');
+      expect(find.byType(IkQueuePanel).hitTestable(), findsOneWidget);
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(IkQueuePanel),
+          matching: find.text(_track.name),
+        ),
+        findsOneWidget,
+      );
+      await tap(find.byTooltip(IkStrings.close).hitTestable(), 'E16播放器待播放浮层关闭');
+      expect(find.byType(IkQueuePanel), findsNothing);
+      expectFrame(player: true);
+      trace.step = 'E16播放器之上继续进入内嵌queue路由';
+      unawaited(router.push<void>('/queue'));
+      await _rootDrain(tester, trace);
+      expect(find.byType(QueuePage).hitTestable(), findsOneWidget);
+      expectFrame();
+      trace.step = 'E16queue之上继续进入真实专辑正文';
+      unawaited(router.push<void>('/album/qq/semantics-album'));
+      await _rootDrain(tester, trace);
+      final album = find.byType(AlbumPage);
+      expect(album.hitTestable(), findsOneWidget);
+      expect(
+        find.descendant(of: album, matching: find.text(_track.name)),
+        findsOneWidget,
+      );
+      expectFrame();
+      for (final back in [
+        (leaving: AlbumPage, arriving: QueuePage, player: false),
+        (leaving: QueuePage, arriving: WindowsPlayerPage, player: true),
+        (
+          leaving: WindowsPlayerPage,
+          arriving: IkDownloadsWorkspace,
+          player: false,
+        ),
+        (
+          leaving: IkDownloadsWorkspace,
+          arriving: IkSearchWorkspace,
+          player: false,
+        ),
+      ]) {
+        final target = back.leaving == WindowsPlayerPage
+            ? find.descendant(
+                of: find.byType(WindowsPlayerPage),
+                matching: find.text(WindowsMusicStrings.back),
+              )
+            : find.byType(BackButton).hitTestable();
+        await tap(target, 'E16连续返回${back.leaving}→${back.arriving}');
+        expect(find.byType(back.arriving).hitTestable(), findsOneWidget);
+        expectFrame(player: back.player);
+        trace.expectValid();
+      }
+      expect(tester.state(search), same(searchState));
+      expect(tester.widget<IkSearchWorkspace>(search).search.query, 'E16连续导航');
+
+      await tap(find.byKey(const ValueKey('ik-workspace-nav-4')), 'E16进入实际设置');
+      await tap(
+        find.byKey(const ValueKey('ik-settings-sources')),
+        'E16进入音源设置区',
+      );
+      await tap(
+        find.descendant(
+          of: find.byType(IkSettingsWorkspace),
+          matching: find.text(IkSourceCatalogStrings.manage),
+        ),
+        'E16实际进入音源管理正文',
+      );
+      expect(manager.hitTestable(), findsOneWidget);
+      expect(
+        tester.widget<SourceManagerPage>(manager).modernPolicyMenu,
+        isTrue,
+      );
+      expect(IkWorkspaceNavigation.maybeOf(tester.element(manager)), isNotNull);
+      expectFrame();
+      expect(
+        find.descendant(of: manager, matching: find.byType(ExpansionTile)),
+        findsNothing,
+      );
+      final sourceSettings = app.container
+          .read(ikSourceCatalogProvider)!
+          .settings;
+      final savedPolicy = sourceSettings.value.toJson();
+      final managerState = tester.state(manager);
+      final trigger = find.byKey(const ValueKey('manager-policy-trigger'));
+      final option = find.byKey(const ValueKey('manager-policy-option-false'));
+      trace.step = 'E16策略菜单展开前定位新触发框';
+      await tester.ensureVisible(trigger);
+      await _pumpAndCheck(tester, trace);
+      final listRect = tester.getRect(
+        find.byKey(const ValueKey('manager-search')),
+      );
+      trace.step = 'E16实际新下拉展开并检查可见尺寸与不透明背景';
+      await tester.tap(trigger.hitTestable());
+      await _rootDrain(tester, trace);
+      expect(find.byType(MenuItemButton).hitTestable(), findsNWidgets(2));
+      final anchor = tester.widget<MenuAnchor>(
+        find.descendant(of: manager, matching: find.byType(MenuAnchor)),
+      );
+      final menu = find
+          .ancestor(of: option, matching: find.byType(Material))
+          .first;
+      expect(anchor.crossAxisUnconstrained, isFalse);
+      expect(anchor.style!.backgroundColor!.resolve({})!.a, 1);
+      expect(
+        tester.getSize(menu).width,
+        closeTo(tester.getSize(trigger).width, 1),
+      );
+      expect(
+        tester.getRect(find.byKey(const ValueKey('manager-search'))),
+        listRect,
+      );
+      expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+      trace.step = 'E16音源新菜单Esc关闭，仍停在正文';
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _rootDrain(tester, trace);
+      expect(find.byType(MenuItemButton), findsNothing);
+      expect(manager.hitTestable(), findsOneWidget);
+      await tap(trigger, 'E16音源新菜单再次展开');
+      await tap(
+        find.byKey(const ValueKey('manager-policy-option-true')),
+        'E16选择备用音源优先，形成真实未保存草稿',
+      );
+      expect(find.byType(MenuItemButton), findsNothing);
+      final auto = find.byKey(const ValueKey('manager-auto-switch'));
+      await tap(auto, 'E16修改独立自动切换策略');
+      expect(tester.widget<SwitchListTile>(auto).value, isTrue);
+      expect(sourceSettings.value.toJson(), savedPolicy);
+      await tap(
+        find.byKey(const ValueKey('ik-workspace-nav-1')),
+        'E16草稿主导航离开弹出保护提示',
+      );
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(
+        find.widgetWithText(AlertDialog, ExpandedStrings.dirty),
+        findsOneWidget,
+      );
+      await tap(find.text(ExpandedStrings.keepEditing), 'E16取消离开保留策略草稿');
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(tester.state(manager), same(managerState));
+      expect(
+        find.descendant(
+          of: trigger,
+          matching: find.text(SourceStrings.customFirst),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.widget<SwitchListTile>(auto).value, isTrue);
+      expectFrame();
+      await tap(
+        find.byKey(const ValueKey('ik-workspace-nav-1')),
+        'E16再次请求离开音源草稿',
+      );
+      await tap(find.text(ExpandedStrings.discard), 'E16放弃草稿返回原搜索状态');
+      expect(manager, findsNothing);
+      expect(search.hitTestable(), findsOneWidget);
+      expect(tester.state(search), same(searchState));
+      expect(tester.widget<IkSearchWorkspace>(search).search.query, 'E16连续导航');
+      expect(sourceSettings.value.toJson(), savedPolicy);
+      await tap(
+        find.byKey(const ValueKey('ik-workspace-nav-4')),
+        'E16返回保留的音源设置区',
+      );
+      await tap(
+        find.descendant(
+          of: find.byType(IkSettingsWorkspace),
+          matching: find.text(IkSourceCatalogStrings.manage),
+        ),
+        'E16重开音源正文确认放弃未落盘',
+      );
+      expect(tester.widget<SwitchListTile>(auto).value, isFalse);
+      expect(
+        find.descendant(
+          of: trigger,
+          matching: find.text(ExpandedStrings.officialFirst),
+        ),
+        findsOneWidget,
+      );
+      await tap(
+        find.descendant(of: manager, matching: find.byType(BackButton)),
+        'E16无草稿页内返回设置，连续AX收尾',
+      );
+      expect(find.byType(IkSettingsWorkspace).hitTestable(), findsOneWidget);
+      expect(manager, findsNothing);
+      expectFrame();
+      final afterPlayer = app.container.read(playerProvider);
+      expect(afterPlayer.currentSong, beforePlayer.currentSong);
+      expect(afterPlayer.position, beforePlayer.position);
+      expect(afterPlayer.isPlaying, beforePlayer.isPlaying);
+      expect(afterPlayer.playlist, beforePlayer.playlist);
+      trace.expectValid();
     } finally {
       handle.dispose();
       await tester.pumpWidget(const SizedBox.shrink());
@@ -2502,6 +3978,50 @@ Future<void> _rootDrain(WidgetTester tester, _TreeTrace trace) async {
   await _pumpAndCheck(tester, trace);
 }
 
+Future<void> _axFrames(
+  WidgetTester tester,
+  _TreeTrace trace,
+  String stage,
+  int count,
+) async {
+  trace.step = stage;
+  for (var frame = 0; frame < count; frame++) {
+    await _pumpAndCheck(tester, trace, const Duration(milliseconds: 16));
+  }
+}
+
+Future<void> _axMouseHover(
+  WidgetTester tester,
+  TestGesture mouse,
+  _TreeTrace trace,
+  Finder target,
+  String stage,
+) async {
+  expect(target.hitTestable(), findsOneWidget);
+  await mouse.moveTo(tester.getCenter(target.hitTestable()));
+  await _axFrames(tester, trace, '$stage 鼠标移入并显示提示', 70);
+}
+
+Future<void> _axMouseClick(
+  WidgetTester tester,
+  TestGesture mouse,
+  _TreeTrace trace,
+  Finder target,
+  String stage, {
+  bool leave = true,
+}) async {
+  await _axMouseHover(tester, mouse, trace, target, stage);
+  await mouse.down(tester.getCenter(target.hitTestable()));
+  await _axFrames(tester, trace, '$stage 鼠标按下', 1);
+  await mouse.up();
+  await _axFrames(tester, trace, '$stage 鼠标释放与页面切换', 24);
+  if (leave) {
+    await mouse.moveTo(const Offset(1918, 1));
+    await _axFrames(tester, trace, '$stage 鼠标离开与提示退场', 40);
+  }
+  trace.expectValid();
+}
+
 Future<void> _allTooltips(
   WidgetTester tester,
   TestGesture mouse,
@@ -2801,6 +4321,35 @@ void _dumpMarkers(WidgetTester tester, _TreeTrace trace) {
   );
 }
 
+class _SemanticsDatabase extends AppDatabase {
+  _SemanticsDatabase(Zone ioZone)
+    : super.forTesting(
+        NativeDatabase.memory().interceptWith(_StorageClock(ioZone)),
+      );
+
+  late HistoryDao scenarioHistory;
+  @override
+  HistoryDao get historyDao => scenarioHistory;
+}
+
+// 连接和事务锁由跨场景的真实时钟释放；语句、事务回调和界面仍使用原上下文。
+class _StorageClock extends QueryInterceptor {
+  _StorageClock(this.io);
+  final Zone io;
+  @override
+  TransactionExecutor beginTransaction(QueryExecutor parent) =>
+      io.run(parent.beginTransaction);
+  @override
+  Future<bool> ensureOpen(QueryExecutor executor, QueryExecutorUser user) =>
+      io.run(() => executor.ensureOpen(user));
+  @override
+  Future<void> commitTransaction(TransactionExecutor executor) =>
+      io.run(executor.send);
+  @override
+  Future<void> rollbackTransaction(TransactionExecutor executor) =>
+      io.run(executor.rollback);
+}
+
 class _RootHarness {
   const _RootHarness(
     this.container,
@@ -2829,6 +4378,20 @@ class _Window extends WindowsWindowController {
 class _Auth extends AuthNotifier {
   @override
   Future<void> init() async {}
+}
+
+class _UnusedSourceEngine extends Fake implements LxSourceEngine {}
+
+class _E16Content extends FakeContentPlatform {
+  _E16Content()
+    : super(
+        type: PlatformType.qq,
+        album: _track.album,
+        albumSongs: const [_track],
+      );
+  @override
+  Future<String?> getLyrics(String songId) async =>
+      '[00:00.00]E16连续路由歌词\n[00:30.00]E16当前播放歌词';
 }
 
 class _Content extends FakeContentPlatform {
@@ -2983,6 +4546,39 @@ class _Catalog extends ExpandedVideoCatalog {
   }
 }
 
+class _PendingCatalog extends _Catalog {
+  _PendingCatalog({required super.hotTerms});
+  final _pending = Completer<List<String>>();
+  int hotLoads = 0;
+  @override
+  Future<List<String>> hotSearch() {
+    hotLoads++;
+    return _pending.future;
+  }
+
+  void release() {
+    if (!_pending.isCompleted) _pending.complete(hotTerms);
+  }
+}
+
+class _PendingContent extends _R10Content {
+  _PendingContent(super.platform);
+  final _pending = Completer<RecommendationResult>();
+  @override
+  Future<RecommendationResult> getDailyRecommendation() {
+    recommendationLoads++;
+    return _pending.future;
+  }
+
+  void release() {
+    if (!_pending.isCompleted) {
+      _pending.complete(
+        RecommendationResult(songs: [recommendedSong], source: source),
+      );
+    }
+  }
+}
+
 class _Recommendations extends RecommendationsNotifier {
   _Recommendations({this.realLoading = false})
     : super(supportedTypes: realLoading ? PlatformType.musicServices : null) {
@@ -2995,6 +4591,12 @@ class _Recommendations extends RecommendationsNotifier {
   }
 
   void show(RecommendationsState next) => state = next;
+}
+
+class _PendingRecommendations extends _Recommendations {
+  _PendingRecommendations() : super(realLoading: true);
+  @override
+  Future<void> loadRecommendations() => loadLatestRecommendations();
 }
 
 /// 按生产IkStrictAudioSettings的真实写队列停在落盘前，验收可见busy帧。
@@ -3049,6 +4651,14 @@ class _Player extends PlayerNotifier {
 
   void reportDuration(Duration duration) {
     state = state.copyWith(duration: duration);
+  }
+
+  final seekRequests = <Duration>[];
+
+  @override
+  Future<void> seek(Duration position) {
+    seekRequests.add(position);
+    return super.seek(position);
   }
 }
 

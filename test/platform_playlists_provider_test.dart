@@ -1,17 +1,74 @@
 import 'dart:async';
 
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mconnect/core/network/api_exception.dart';
 import 'package:mconnect/core/storage/session_storage.dart';
 import 'package:mconnect/features/library/presentation/providers/platform_playlists_provider.dart';
+import 'package:mconnect/features/library/presentation/pages/playlist_detail_page.dart';
 import 'package:mconnect/models/audio_quality.dart';
 import 'package:mconnect/models/platform_type.dart';
 import 'package:mconnect/models/playlist.dart';
 import 'package:mconnect/models/song.dart';
 import 'package:mconnect/models/user.dart';
 import 'package:mconnect/platform/base/music_platform.dart';
+import 'package:mconnect/platform/base/platform_registry.dart';
+import 'package:mconnect/platform/kugou/kugou_api.dart';
+import 'package:mconnect/platform/kugou/kugou_platform.dart';
 
 void main() {
+  test('实际酷狗平台入口读云目录并保留listid，失败给页面明确错误', () async {
+    final api = _CloudApi()..setUserId('fixture');
+    final platform = _CloudPlatform(api: api);
+    final notifier = PlatformPlaylistsNotifier(
+      supportedTypes: const [PlatformType.kugou],
+      platformResolver: (_) => platform,
+    );
+    addTearDown(notifier.dispose);
+    await notifier.load();
+    final playlist = notifier.state.playlistsFor(PlatformType.kugou).single;
+    expect(playlist.id, 'global');
+    expect(playlist.editId, 'private-list');
+    expect(notifier.state.errorsByPlatform, isEmpty);
+    final songs = await notifier.loadSongs(playlist);
+    expect(songs.single.name, '云端歌曲');
+    expect(api.requestedListId, 'private-list');
+    api.fail = true;
+    await notifier.load();
+    expect(notifier.state.errorsByPlatform[PlatformType.kugou], isNotEmpty);
+  });
+
+  testWidgets('云歌单详情使用目录listid，错误页重试后展示真实空态', (tester) async {
+    final api = _CloudApi()
+      ..setUserId('fixture')
+      ..fail = true;
+    PlatformRegistry.register(_CloudPlatform(api: api));
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(
+          home: PlaylistDetailPage(
+            platform: PlatformType.kugou,
+            playlistId: 'global',
+            cloudListId: 'private-list',
+            playlistName: '我喜欢',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(api.requestedListId, 'private-list');
+    expect(find.text('加载歌单失败'), findsOneWidget);
+    expect(find.text('歌单暂无歌曲'), findsNothing);
+    api.fail = false;
+    api.empty = true;
+    await tester.tap(find.text('重试'));
+    await tester.pumpAndSettle();
+    expect(find.text('加载歌单失败'), findsNothing);
+    expect(find.text('歌单暂无歌曲'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   test('playlist loading publishes fast platforms while another platform is still pending', () async {
     final hangingLoad = Completer<List<Playlist>>();
     final notifier = PlatformPlaylistsNotifier(
@@ -132,6 +189,60 @@ void main() {
       expect(notifier.state.errorsByPlatform[PlatformType.qq], '登录已过期，请重新登录');
     });
   });
+}
+
+class _CloudPlatform extends KugouPlatform {
+  _CloudPlatform({required super.api});
+
+  @override
+  bool get isLoggedIn => true;
+}
+
+class _CloudApi extends KugouApi {
+  bool fail = false;
+  bool empty = false;
+  String? requestedListId;
+
+  @override
+  Future<Map<String, dynamic>> getUserPlaylists({
+    int page = 1,
+    int limit = 50,
+  }) async => fail
+      ? {'status': 0, 'error_code': 20010}
+      : {
+          'status': 1,
+          'data': {
+            'list_create_list': [
+              {
+                'global_collection_id': 'global',
+                'listid': 'private-list',
+                'listname': '我喜欢',
+              },
+            ],
+          },
+        };
+
+  @override
+  Future<Map<String, dynamic>> getCloudPlaylistSongPage(
+    String listid, {
+    int page = 1,
+    int limit = 100,
+  }) async {
+    requestedListId = listid;
+    return fail
+        ? {'status': 0, 'error_code': 20010}
+        : {
+            'status': 1,
+            'data': {
+              'count': empty ? 0 : 1,
+              'info': empty
+                  ? []
+                  : [
+                      {'hash': 'cloud-song', 'filename': '歌手 - 云端歌曲'},
+                    ],
+            },
+          };
+  }
 }
 
 /// A platform whose playlist call always fails with [error].

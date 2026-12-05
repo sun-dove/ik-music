@@ -8,6 +8,19 @@ import 'package:mconnect/lyrics/models/lyrics_line.dart';
 /// 这里用自建的小样本（不含任何真实歌词正文）。
 void main() {
   group('yrc parser', () {
+    test('原始绝对词时间只使用一次，并保留词间停顿', () {
+      const raw =
+          '[24170,3060](24170,430,0)甲(25020,100,0)乙\n'
+          '[28000,1200](28100,300,0)丙(28700,400,0)丁';
+      final lines = LyricsDocument.parse(raw, LyricsFormat.yrc).lines;
+      expect(
+        lines
+            .expand((line) => line.words!)
+            .map((word) => word.start.inMilliseconds),
+        [24170, 25020, 28100, 28700],
+      );
+    });
+
     // `[行起始,行长](chunk 相对起始,chunk 时长,flags)文本`
     const yrc =
         '[0,232](0,232,0)制作人\n'

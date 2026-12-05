@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../l10n/ik_workspace_strings.dart';
+import 'mobile/ik_mobile_scope.dart';
 
 class IkSelect<T> extends StatefulWidget {
   const IkSelect({
@@ -41,7 +42,12 @@ class _IkSelectState<T> extends State<IkSelect<T>> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final backMenu = widget.dismissOnSystemBack ? _backMenuController : null;
+    final refined =
+        IkMobileScope.of(context)?.refinedPages == true &&
+        context.findAncestorWidgetOfExactType<IkSettingRow>() != null;
+    final backMenu = widget.dismissOnSystemBack || refined
+        ? _backMenuController
+        : null;
     final menu = MenuAnchor(
       controller: backMenu,
       onOpen: backMenu == null ? null : _refreshMenuBack,
@@ -74,7 +80,7 @@ class _IkSelectState<T> extends State<IkSelect<T>> {
                   )
                 : const SizedBox(width: 18),
             style: ButtonStyle(
-              minimumSize: const WidgetStatePropertyAll(Size(180, 42)),
+              minimumSize: WidgetStatePropertyAll(Size(180, refined ? 48 : 42)),
               backgroundColor: item.key == widget.value
                   ? WidgetStatePropertyAll(
                       theme.colorScheme.primary.withValues(alpha: .09),
@@ -107,7 +113,7 @@ class _IkSelectState<T> extends State<IkSelect<T>> {
               : () =>
                     controller.isOpen ? controller.close() : controller.open(),
           style: OutlinedButton.styleFrom(
-            minimumSize: const Size(140, 40),
+            minimumSize: refined ? const Size(64, 48) : const Size(140, 40),
             maximumSize: const Size(280, double.infinity),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             foregroundColor: theme.colorScheme.onSurface,
@@ -136,7 +142,7 @@ class _IkSelectState<T> extends State<IkSelect<T>> {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              const SizedBox(width: 16),
+              SizedBox(width: refined ? 8 : 16),
               Icon(
                 controller.isOpen
                     ? Icons.keyboard_arrow_up
@@ -167,51 +173,202 @@ class IkSettingRow extends StatelessWidget {
     this.description,
     this.status,
     this.alignToDesign = false,
-  });
+  }) : _mobile = false,
+       _fullWidthControl = false,
+       _trailingValue = null,
+       _leading = null;
+
+  const IkSettingRow.mobile({
+    super.key,
+    required this.title,
+    required this.control,
+    this.description,
+    this.status,
+    this._fullWidthControl = false,
+    this._trailingValue,
+    this._leading,
+  }) : _mobile = true,
+       alignToDesign = false;
+
   final String title;
   final String? description, status;
   final Widget control;
   final bool alignToDesign;
+  final bool _mobile, _fullWidthControl;
+  final String? _trailingValue;
+  final Widget? _leading;
+
+  Widget _mobileLayout(
+    BuildContext context,
+    double width,
+    Widget titleText,
+    List<Widget> details,
+  ) {
+    const horizontalPadding = 12.0;
+    final available = width - horizontalPadding * 2;
+    final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    final leading = _leading;
+    if (IkMobileScope.of(context)?.refinedPages == true) {
+      final value = _trailingValue;
+      if (value != null ||
+          (leading == null &&
+              !_fullWidthControl &&
+              (control is Switch || control is IkSelect))) {
+        return Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: horizontalPadding,
+            vertical: 3,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              OverflowBar(
+                alignment: MainAxisAlignment.spaceBetween,
+                overflowAlignment: OverflowBarAlignment.start,
+                spacing: 8,
+                children: [
+                  titleText,
+                  if (value == null)
+                    control
+                  else
+                    Text(value, style: Theme.of(context).textTheme.bodySmall),
+                ],
+              ),
+              if (value != null) control,
+              ...details,
+            ],
+          ),
+        );
+      }
+      final label = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [titleText, ...details],
+      );
+      final heading = leading == null
+          ? label
+          : Row(
+              children: [
+                leading,
+                const SizedBox(width: 8),
+                Expanded(child: label),
+              ],
+            );
+      final inline =
+          !_fullWidthControl && (control is Switch || available >= 220 * scale);
+      return Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: horizontalPadding,
+          vertical: 3,
+        ),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: inline
+              ? Row(
+                  children: [
+                    Expanded(child: heading),
+                    const SizedBox(width: 8),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: available * .53),
+                      child: control,
+                    ),
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [heading, control],
+                ),
+        ),
+      );
+    }
+    final inline =
+        !_fullWidthControl && (control is Switch || available >= 250 * scale);
+    final heading = leading == null
+        ? titleText
+        : Row(
+            children: [
+              leading,
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [titleText, ...details],
+                ),
+              ),
+            ],
+          );
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: horizontalPadding,
+        vertical: 6,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (inline)
+            Row(
+              children: [
+                Expanded(child: heading),
+                const SizedBox(width: 8),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: available * .58),
+                  child: control,
+                ),
+              ],
+            )
+          else
+            heading,
+          if (leading == null) ...details,
+          if (!inline) ...[const SizedBox(height: 2), control],
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, size) {
       final compact =
           size.maxWidth < (alignToDesign ? 460 : 560) ||
           MediaQuery.textScalerOf(context).scale(14) > 19;
+      final titleText = Text(
+        title,
+        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+      );
+      final details = <Widget>[
+        if (description != null)
+          Padding(
+            padding: EdgeInsets.only(top: _mobile ? 2 : 5),
+            child: Text(
+              description!,
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.5,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        if (status != null)
+          Padding(
+            padding: EdgeInsets.only(top: _mobile ? 2 : 5),
+            child: Text(
+              status!,
+              style: TextStyle(
+                fontSize: 12,
+                color: status == IkWorkspaceStrings.failed
+                    ? Theme.of(context).colorScheme.error
+                    : Theme.of(context).colorScheme.primary,
+              ),
+            ),
+          ),
+      ];
+      if (_mobile) {
+        return _mobileLayout(context, size.maxWidth, titleText, details);
+      }
       final label = Column(
         mainAxisSize: alignToDesign ? MainAxisSize.min : MainAxisSize.max,
         crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
-          ),
-          if (description != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 5),
-              child: Text(
-                description!,
-                style: TextStyle(
-                  fontSize: 12,
-                  height: 1.5,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-          if (status != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 5),
-              child: Text(
-                status!,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: status == IkWorkspaceStrings.failed
-                      ? Theme.of(context).colorScheme.error
-                      : Theme.of(context).colorScheme.primary,
-                ),
-              ),
-            ),
-        ],
+        children: [titleText, ...details],
       );
       return Padding(
         padding: EdgeInsets.symmetric(
@@ -253,7 +410,9 @@ class IkSettingCard extends StatelessWidget {
   final List<Widget> children;
   @override
   Widget build(BuildContext context) => Container(
-    margin: const EdgeInsets.only(bottom: 18),
+    margin: EdgeInsets.only(
+      bottom: IkMobileScope.of(context)?.refinedPages == true ? 8 : 18,
+    ),
     decoration: BoxDecoration(
       color: Theme.of(context).colorScheme.surface,
       borderRadius: BorderRadius.circular(12),

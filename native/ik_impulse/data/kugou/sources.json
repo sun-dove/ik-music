@@ -1,0 +1,96 @@
+{
+  "observedDate": "2026-12-03",
+  "listUrl": "http://mobilecdn.kugou.com/api/v3/sound/list",
+  "query": "plat=0&version=22079&apiver=2&tag=-1&sort=3&page=1..2&pagesize=100&rel_id=0",
+  "scope": "用户个人试听预览，来源元数据按请求时结果保存",
+  "presets": [
+    {
+      "id": 35,
+      "name": "SRS 3D音效",
+      "author": "蝰蛇音效",
+      "file": "effect-35.irs",
+      "url": "http://downmobile.kugou.com/upload/custom_sound/524accaf218f085fcaa29b59819df304.irs",
+      "bytes": 131108,
+      "sha256": "8d40845be8f10e84ea64354ab209a28927104ae5a4083e9ccc852ebc3227aa17",
+      "privilege": 0,
+      "vpf": ""
+    },
+    {
+      "id": 109,
+      "name": "TruStadio Pro环绕音效",
+      "author": "蝰蛇音效",
+      "file": "effect-109.irs",
+      "url": "http://downmobile.kugou.com/upload/custom_sound/c0d29ae4870e1311ae0866e621a42acf.irs",
+      "bytes": 65624,
+      "sha256": "0ede8c7f790c7ce3bb912b9af8be19215fd40af567aec81c3c14651f31448de8",
+      "privilege": 0,
+      "vpf": ""
+    },
+    {
+      "id": 211,
+      "name": "酷狗M1耳机音效",
+      "author": "蝰蛇音效",
+      "file": "effect-211.irs",
+      "url": "http://downmobile.kugou.com/upload/custom_sound/48/48e1cd15adf5478975893e293747232f.irs",
+      "bytes": 130956,
+      "sha256": "3654fa603762e126ec39385b9575f3af7ca4be98207cd1621405e7379dd01980",
+      "privilege": 0,
+      "vpf": ""
+    },
+    {
+      "id": 255,
+      "name": "XHIFI音效Pro",
+      "author": "Archy",
+      "file": "effect-255.irs",
+      "url": "http://downmobile.kugou.com/upload/custom_sound/68/680c2fc1d10810f8f05596443ebef033.irs",
+      "bytes": 136500,
+      "sha256": "6352d74b9b19048d2c73982ede94effaf3d276039790896364d5ec98aa8c6fae",
+      "privilege": 0,
+      "vpf": ""
+    },
+    {
+      "id": 4371,
+      "name": "麒麟音效·中华有为",
+      "author": "超声巨无霸",
+      "file": "effect-4371.irs",
+      "url": "http://downmobile.kugou.com/upload/custom_sound/2e/2e2b0abbe0a06c431d73304a1ad2be99.irs",
+      "bytes": 138404,
+      "sha256": "dc97c244d1c02e017f1773dba6ae1028d5fef1fe630dd930627c9a6dd88b7a2b",
+      "privilege": 0,
+      "vpf": ""
+    },
+    {
+      "id": 5741,
+      "name": "全景Sound™临场影院",
+      "author": "帐号已注销",
+      "file": "effect-5741.wav",
+      "url": "http://sound.bssdlbig.kugou.com/ae566c305c8541323f4e95e8807d5bc4.wav",
+      "bytes": 109328,
+      "sha256": "d9bc3a2528f2bac8fbe36832a2805d357f34c3237458b1b3652c62a0e3e0a4b6",
+      "privilege": 0,
+      "vpf": ""
+    },
+    {
+      "id": 5895,
+      "name": "然音-原声HiFi",
+      "author": "超声巨无霸",
+      "file": "effect-5895.irs",
+      "url": "http://sound.bssdlbig.kugou.com/55e497ff1524f09c49b503a6bde19467.irs",
+      "bytes": 1149902,
+      "sha256": "2515f74f2a758bb7baa3e9bda1b9cbba6e1455aedc51c9096b220da5eff126cc",
+      "privilege": 0,
+      "vpf": ""
+    },
+    {
+      "id": 6347,
+      "name": "疯狂HiFi",
+      "author": "魔客",
+      "file": "effect-6347.wav",
+      "url": "http://sound.bssdlbig.kugou.com/53e8b16600e4b8ecd2b3430e78a888a7.wav",
+      "bytes": 105906,
+      "sha256": "88a4e02f508b81d5854c4e5a90efe55b192a15c4775a88155d444448c5a40322",
+      "privilege": 0,
+      "vpf": ""
+    }
+  ]
+}

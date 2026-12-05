@@ -11,9 +11,17 @@ import '../../features/player/presentation/providers/player_provider.dart';
 import '../../l10n/video_strings.dart';
 import '../../l10n/ik_lyrics_action_strings.dart';
 import 'ik_floating_lyrics.dart';
+import 'ik_desktop_lyrics_style.dart';
+import 'ik_playback_clock.dart';
+import 'ik_precise_floating_lyrics.dart';
+import 'ik_single_font_preview.dart';
 
 final ikLyricsActionProvider = StateNotifierProvider<IkLyricsAction, bool>(
   (ref) => IkLyricsAction(ref),
+  dependencies: [
+    ikPreciseFloatingLyricsServiceProvider,
+    ikPreciseFloatingSyncProvider,
+  ],
 );
 final ikLyricsIssueProvider = StateProvider<String?>((ref) => null);
 
@@ -33,7 +41,26 @@ final ikLyricsCapabilityProvider = Provider<IkLyricsCapability>(
 class IkStrictFloatingLyricsNotifier extends FloatingLyricsNotifier {
   IkStrictFloatingLyricsNotifier({
     Future<void> Function(FloatingLyricsSettings)? save,
-  }) : _write = save ?? _saveSettings;
+    String? defaultFontFamily,
+    String? defaultNativeFontFile,
+  }) : _write = save ?? _saveSettings {
+    if (ikSingleFontPreview) {
+      state = state
+          .copyWith(resetFont: true)
+          .copyWith(
+            fontFamily: ikSingleFontFamily,
+            nativeFontFile: defaultNativeFontFile,
+          );
+      return;
+    }
+    if (defaultFontFamily != null &&
+        (state.fontFamily == null || state.fontFamily == defaultFontFamily)) {
+      state = state.copyWith(
+        fontFamily: defaultFontFamily,
+        nativeFontFile: defaultNativeFontFile,
+      );
+    }
+  }
   final Future<void> Function(FloatingLyricsSettings) _write;
   static Future<void> _saveSettings(FloatingLyricsSettings value) async {
     final box = await Hive.openBox('settings');
@@ -63,7 +90,12 @@ class IkLyricsAction extends StateNotifier<bool> {
       return;
     }
     state = true;
-    final service = FloatingLyricsService.instance;
+    final precise = ref.read(ikPlaybackClockProvider) != null;
+    final service = precise
+        ? _preciseServiceActions(
+            ref.read(ikPreciseFloatingLyricsServiceProvider),
+          )
+        : _legacyServiceActions(ref.read(ikFloatingLyricsServiceProvider));
     final previous = ref.read(floatingLyricsProvider);
     var nativeChanged = false;
     var issue = enabled
@@ -113,7 +145,11 @@ class IkLyricsAction extends StateNotifier<bool> {
       nativeChanged = false;
       if (enabled) {
         issue = IkLyricsActionStrings.syncFailed;
-        await ref.read(ikFloatingSyncProvider).sync();
+        if (precise) {
+          await ref.read(ikPreciseFloatingSyncProvider).sync();
+        } else {
+          await ref.read(ikFloatingSyncProvider).sync();
+        }
         if (ref.read(ikFloatingFailureProvider)) {
           ref.read(ikLyricsIssueProvider.notifier).state = issue;
         }
@@ -139,3 +175,26 @@ class IkLyricsAction extends StateNotifier<bool> {
     }
   }
 }
+
+typedef _LyricsServiceActions = ({
+  Future<bool> Function() canDrawOverlays,
+  Future<bool> Function() openOverlaySettings,
+  Future<bool> Function(FloatingLyricsPayload, FloatingLyricsSettings) show,
+  Future<bool> Function() hide,
+});
+
+_LyricsServiceActions _preciseServiceActions(
+  IkPreciseFloatingLyricsService service,
+) => (
+  canDrawOverlays: service.canDrawOverlays,
+  openOverlaySettings: service.openOverlaySettings,
+  show: service.show,
+  hide: service.hide,
+);
+
+_LyricsServiceActions _legacyServiceActions(FloatingLyricsService service) => (
+  canDrawOverlays: service.canDrawOverlays,
+  openOverlaySettings: service.openOverlaySettings,
+  show: service.show,
+  hide: service.hide,
+);

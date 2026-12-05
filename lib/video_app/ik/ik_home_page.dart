@@ -12,10 +12,16 @@ import '../../l10n/ik_personal_daily_strings.dart';
 import '../../l10n/ik_strings.dart';
 import '../../l10n/ik_workspace_strings.dart';
 import '../../l10n/video_strings.dart';
+import '../../models/recommendation_source.dart';
 import '../../models/song.dart';
+import '../data/ik_public_recommendations.dart';
 import '../ui/catalog_pages.dart';
 import '../ui/video_shell.dart';
+import '../ui/video_theme.dart';
 import 'ik_catalog_pages.dart';
+import 'ik_discovery_catalog_page.dart';
+import 'ik_song_table.dart';
+import 'mobile/ik_mobile_scope.dart';
 
 /// 仅由独立入口覆盖 provider，旧产品继续使用原刷新行为。
 class IkRecommendationsNotifier extends RecommendationsNotifier {
@@ -33,6 +39,9 @@ class IkHomePage extends ConsumerStatefulWidget {
     this.onMoreWithContext,
     this.workspace = false,
     this.alignToDesign = false,
+    this.recommendationsInDiscovery = false,
+    this.refinedRecommendations = false,
+    this.radioDiscovery = false,
   });
   final ValueChanged<String> onNavigate;
   final VoidCallback onPlayer;
@@ -41,6 +50,9 @@ class IkHomePage extends ConsumerStatefulWidget {
   final void Function(BuildContext, Song)? onMoreWithContext;
   final bool workspace;
   final bool alignToDesign;
+  final bool recommendationsInDiscovery;
+  final bool refinedRecommendations;
+  final bool radioDiscovery;
   @override
   ConsumerState<IkHomePage> createState() => _IkHomePageState();
 }
@@ -51,13 +63,13 @@ class _IkHomePageState extends ConsumerState<IkHomePage> {
     super.initState();
     ref.listenManual(authProvider.select((state) => state.loggedUsers), (_, _) {
       Future.microtask(() {
-        if (mounted) {
+        if (mounted && !widget.refinedRecommendations) {
           ref.read(recommendationsProvider.notifier).loadRecommendations();
         }
       });
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
+      if (mounted && !widget.refinedRecommendations) {
         ref.read(recommendationsProvider.notifier).loadRecommendations();
       }
     });
@@ -65,14 +77,54 @@ class _IkHomePageState extends ConsumerState<IkHomePage> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.refinedRecommendations) {
+      final player = widget.radioDiscovery ? null : ref.watch(playerProvider);
+      return IkDiscoveryCatalogPage(
+        onNavigate: widget.onNavigate,
+        compactPlatformSelector: true,
+        spaciousDesktopCards: widget.radioDiscovery,
+        header: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _DiscoveryHeading(
+              onNavigate: widget.onNavigate,
+              showEyebrow: !widget.radioDiscovery,
+            ),
+            const SizedBox(height: 16),
+            _DiscoveryHero(onExplore: () => widget.onNavigate('/new-songs')),
+            if (widget.radioDiscovery) ...[
+              const SizedBox(height: 24),
+              IkDiscoveryRadios(onPlay: widget.onPlay, onMore: widget.onMore),
+            ] else if (player?.currentSong case final song?) ...[
+              const SizedBox(height: 12),
+              _ContinueCard(
+                song: song,
+                playing: player!.isPlaying,
+                onOpen: widget.onPlayer,
+                onToggle: ref.read(playerProvider.notifier).togglePlay,
+              ),
+            ],
+          ],
+        ),
+      );
+    }
     final aligned = widget.workspace && widget.alignToDesign;
+    final publicRecommendations = aligned && widget.recommendationsInDiscovery;
     final player = ref.watch(playerProvider);
     final auth = ref.watch(authProvider);
     final recommendations = ref.watch(recommendationsProvider);
-    final platforms = {
+    final allPlatforms = {
       ...recommendations.songsByPlatform.keys,
       ...recommendations.errorsByPlatform.keys,
     };
+    final platforms = publicRecommendations
+        ? allPlatforms.where((platform) {
+            final source = recommendations.sourceForPlatform(platform);
+            return source?.platform == platform &&
+                (source?.kind == RecommendationKind.fallbackToplist ||
+                    source?.kind == RecommendationKind.fallbackHomepage);
+          }).toSet()
+        : allPlatforms;
     return RefreshIndicator(
       onRefresh: ref.read(recommendationsProvider.notifier).loadRecommendations,
       child: CustomScrollView(
@@ -208,43 +260,50 @@ class _IkHomePageState extends ConsumerState<IkHomePage> {
                       ],
                     ),
                   SizedBox(height: aligned ? 0 : 24),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          aligned
-                              ? IkDiscoveryRevisionStrings.recommendations
-                              : IkStrings.recommendations,
-                          style: aligned
-                              ? const TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w600,
-                                )
-                              : Theme.of(context).textTheme.titleLarge,
+                  if (!publicRecommendations ||
+                      platforms.isNotEmpty ||
+                      recommendations.isLoading)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            aligned
+                                ? IkDiscoveryRevisionStrings.recommendations
+                                : IkStrings.recommendations,
+                            style: aligned
+                                ? const TextStyle(
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w600,
+                                  )
+                                : Theme.of(context).textTheme.titleLarge,
+                          ),
                         ),
-                      ),
-                      if (aligned)
-                        TextButton(
-                          onPressed: () =>
-                              widget.onNavigate('/recommendations'),
-                          child: const Text(IkStrings.browse),
+                        if (aligned && !publicRecommendations)
+                          TextButton(
+                            onPressed: () =>
+                                widget.onNavigate('/recommendations'),
+                            child: const Text(IkStrings.browse),
+                          ),
+                        IconButton(
+                          tooltip: VideoStrings.retry,
+                          onPressed: recommendations.isLoading
+                              ? null
+                              : ref
+                                    .read(recommendationsProvider.notifier)
+                                    .loadRecommendations,
+                          icon: const Icon(Icons.refresh),
                         ),
-                      IconButton(
-                        tooltip: VideoStrings.retry,
-                        onPressed: recommendations.isLoading
-                            ? null
-                            : ref
-                                  .read(recommendationsProvider.notifier)
-                                  .loadRecommendations,
-                        icon: const Icon(Icons.refresh),
-                      ),
-                    ],
-                  ),
+                      ],
+                    ),
                   if (recommendations.isLoading)
                     const LinearProgressIndicator(),
-                  if (recommendations.error != null && platforms.isEmpty)
+                  if (!publicRecommendations &&
+                      recommendations.error != null &&
+                      platforms.isEmpty)
                     Text(recommendations.error!),
-                  if (!recommendations.isLoading && platforms.isEmpty) ...[
+                  if (!publicRecommendations &&
+                      !recommendations.isLoading &&
+                      platforms.isEmpty) ...[
                     if (recommendations.error == null)
                       const Text(IkStrings.noRecommendations),
                     if (!aligned)
@@ -295,6 +354,7 @@ class _IkHomePageState extends ConsumerState<IkHomePage> {
                                 IkStrings.recommendations,
                     ),
                     if (widget.workspace &&
+                        !publicRecommendations &&
                         recommendations.songsForPlatform(platform).length > 6)
                       Text(IkWorkspaceStrings.previewTracks(6)),
                     if ((aligned
@@ -371,6 +431,7 @@ class _IkHomePageState extends ConsumerState<IkHomePage> {
                 recommendations.songsForPlatform(platform).isNotEmpty)
               _DiscoverySongGrid(
                 songs: recommendations.songsForPlatform(platform),
+                fullList: publicRecommendations,
                 onPlay: widget.onPlay,
                 onMore: widget.onMore,
                 onMoreWithContext: widget.onMoreWithContext,
@@ -390,7 +451,8 @@ class _IkHomePageState extends ConsumerState<IkHomePage> {
                   );
                 },
               ),
-            if (recommendations.songsForPlatform(platform).isNotEmpty)
+            if (!publicRecommendations &&
+                recommendations.songsForPlatform(platform).isNotEmpty)
               SliverToBoxAdapter(
                 child: TextButton(
                   onPressed: () => widget.onNavigate('/recommendations'),
@@ -407,24 +469,26 @@ class _IkHomePageState extends ConsumerState<IkHomePage> {
 }
 
 class _DiscoveryHeading extends StatelessWidget {
-  const _DiscoveryHeading({required this.onNavigate});
+  const _DiscoveryHeading({required this.onNavigate, this.showEyebrow = true});
   final ValueChanged<String> onNavigate;
+  final bool showEyebrow;
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
     final title = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          IkAlignmentShellStrings.discoveryEyebrow,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: colors.primary,
+        if (showEyebrow) ...[
+          Text(
+            IkAlignmentShellStrings.discoveryEyebrow,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: VideoTheme.textAccent(context),
+            ),
           ),
-        ),
-        const SizedBox(height: 7),
+          const SizedBox(height: 7),
+        ],
         const Text(
           IkWorkspaceStrings.discoveryTitle,
           style: TextStyle(
@@ -570,6 +634,327 @@ class _DiscoveryHero extends StatelessWidget {
   }
 }
 
+class IkDiscoveryRadios extends ConsumerWidget {
+  const IkDiscoveryRadios({
+    super.key,
+    required this.onPlay,
+    required this.onMore,
+  });
+  final void Function(Song, List<Song>) onPlay;
+  final ValueChanged<Song> onMore;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final mobile = IkMobileScope.of(context)?.refinedPages == true;
+    return _RadioList(
+      stations: ref.watch(ikDiscoveryRadiosProvider),
+      mobile: mobile,
+      retry: () => ref.invalidate(ikDiscoveryRadiosProvider),
+      onOpen: (station) => mobile
+          ? showModalBottomSheet<void>(
+              context: context,
+              useRootNavigator: true,
+              useSafeArea: true,
+              isScrollControlled: true,
+              showDragHandle: true,
+              builder: (context) => SizedBox(
+                height: MediaQuery.sizeOf(context).height * .8,
+                child: _RadioPrograms(
+                  station: station,
+                  onPlay: onPlay,
+                  onMore: onMore,
+                  mobile: true,
+                ),
+              ),
+            )
+          : showDialog<void>(
+              context: context,
+              builder: (context) => _RadioPrograms(
+                station: station,
+                onPlay: onPlay,
+                onMore: onMore,
+              ),
+            ),
+    );
+  }
+}
+
+class _RadioList extends StatefulWidget {
+  const _RadioList({
+    required this.stations,
+    required this.mobile,
+    required this.retry,
+    required this.onOpen,
+  });
+  final AsyncValue<List<IkRadioStation>> stations;
+  final bool mobile;
+  final VoidCallback retry;
+  final ValueChanged<IkRadioStation> onOpen;
+
+  @override
+  State<_RadioList> createState() => _RadioListState();
+}
+
+class _RadioListState extends State<_RadioList> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final radios = widget.stations;
+    final mobile = widget.mobile;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final columns = constraints.maxWidth >= 840 * scale
+            ? 3
+            : constraints.maxWidth >= (mobile ? 328 : 490) * scale
+            ? 2
+            : 1;
+        final visibleCount = columns == 1 ? 3 : 6;
+        final total = radios.asData?.value.length ?? 0;
+        final gap = mobile ? 8.0 : 12.0;
+        final width = (constraints.maxWidth - gap * (columns - 1)) / columns;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              children: [
+                Text(
+                  '推荐电台',
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontSize: 18, fontWeight: FontWeight.w700),
+                ),
+                if (total > visibleCount)
+                  TextButton.icon(
+                    key: const ValueKey('ik-discovery-radio-expand'),
+                    onPressed: () => setState(() => _expanded = !_expanded),
+                    iconAlignment: IconAlignment.end,
+                    icon: Icon(
+                      _expanded ? Icons.expand_less : Icons.expand_more,
+                      size: 18,
+                    ),
+                    label: Text(_expanded ? '收起' : '全部电台'),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            radios.when(
+              loading: () => const LinearProgressIndicator(minHeight: 2),
+              error: (_, _) => Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: widget.retry,
+                  icon: const Icon(Icons.refresh, size: 16),
+                  label: const Text('电台加载失败，重试'),
+                ),
+              ),
+              data: (stations) => stations.isEmpty
+                  ? const Text('暂无推荐电台')
+                  : Wrap(
+                      key: mobile
+                          ? const ValueKey('ik-mobile-radio-list')
+                          : null,
+                      spacing: gap,
+                      runSpacing: 6,
+                      children: [
+                        for (final station
+                            in _expanded
+                                ? stations
+                                : stations.take(visibleCount))
+                          SizedBox(
+                            width: width,
+                            child: _stationCard(
+                              context,
+                              station,
+                              mobile: mobile,
+                              compact: mobile && columns > 1,
+                            ),
+                          ),
+                      ],
+                    ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _stationCard(
+    BuildContext context,
+    IkRadioStation station, {
+    required bool mobile,
+    required bool compact,
+  }) => Material(
+    color: Theme.of(context).colorScheme.surfaceContainerLow,
+    borderRadius: BorderRadius.circular(8),
+    child: InkWell(
+      key: ValueKey('ik-discovery-radio-${station.id}'),
+      borderRadius: BorderRadius.circular(8),
+      onTap: () => widget.onOpen(station),
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: compact ? 8 : 10,
+          vertical: 5,
+        ),
+        child: Row(
+          children: [
+            VideoCover(
+              url: station.cover,
+              size: compact
+                  ? 38
+                  : mobile
+                  ? 42
+                  : 48,
+              radius: 6,
+              neteaseImageCompatibility: true,
+            ),
+            SizedBox(width: compact ? 8 : 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: compact
+                          ? 2 * 1.3 * MediaQuery.textScalerOf(context).scale(14)
+                          : 0,
+                    ),
+                    child: Text(
+                      station.name,
+                      maxLines: mobile ? 2 : 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        height: 1.3,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    station.category.isEmpty ? '网易云电台' : station.category,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (!compact) ...[
+              const SizedBox(width: 8),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 18,
+                color: Theme.of(context).colorScheme.outline,
+              ),
+            ],
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class _RadioPrograms extends ConsumerWidget {
+  const _RadioPrograms({
+    required this.station,
+    required this.onPlay,
+    required this.onMore,
+    this.mobile = false,
+  });
+  final IkRadioStation station;
+  final void Function(Song, List<Song>) onPlay;
+  final ValueChanged<Song> onMore;
+  final bool mobile;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final provider = ikRadioProgramsProvider(station);
+    final current = ref.watch(
+      playerProvider.select((state) => state.currentSong),
+    );
+    final title = Row(
+      children: [
+        Expanded(
+          child: Text(
+            station.name,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        IconButton(
+          tooltip: '关闭',
+          onPressed: () => Navigator.pop(context),
+          icon: const Icon(Icons.close),
+        ),
+      ],
+    );
+    final content = ref
+        .watch(provider)
+        .when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (_, _) => Center(
+            child: TextButton(
+              onPressed: () => ref.invalidate(provider),
+              child: const Text('节目加载失败，重试'),
+            ),
+          ),
+          data: (songs) => songs.isEmpty
+              ? const Center(child: Text('暂无节目'))
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('最近 ${songs.length} 期'),
+                    Expanded(
+                      child: IkFilterableTrackList(
+                        songs: songs,
+                        builder: (matches) => ListView.builder(
+                          itemCount: matches?.length ?? songs.length,
+                          itemBuilder: (context, index) {
+                            final original = matches?[index] ?? index;
+                            final song = songs[original];
+                            return IkSongTableRow(
+                              song: song,
+                              index: original,
+                              playing: song == current,
+                              onPlay: () => onPlay(song, songs),
+                              onMore: () => onMore(song),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+        );
+    if (mobile) {
+      return SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          child: Column(
+            children: [
+              title,
+              const SizedBox(height: 8),
+              Expanded(child: content),
+            ],
+          ),
+        ),
+      );
+    }
+    return AlertDialog(
+      title: title,
+      content: SizedBox(width: 680, height: 390, child: content),
+    );
+  }
+}
+
 class _ContinueCard extends StatelessWidget {
   const _ContinueCard({
     required this.song,
@@ -603,7 +988,10 @@ class _ContinueCard extends StatelessWidget {
                   children: [
                     Text(
                       IkStrings.continuePlaying,
-                      style: TextStyle(fontSize: 12, color: colors.primary),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: VideoTheme.textAccent(context),
+                      ),
                     ),
                     const SizedBox(height: 4),
                     Text(
@@ -650,11 +1038,13 @@ class _DiscoverySongGrid extends StatelessWidget {
     required this.onPlay,
     required this.onMore,
     this.onMoreWithContext,
+    this.fullList = false,
   });
   final List<Song> songs;
   final void Function(Song, List<Song>) onPlay;
   final ValueChanged<Song> onMore;
   final void Function(BuildContext, Song)? onMoreWithContext;
+  final bool fullList;
 
   @override
   Widget build(BuildContext context) {
@@ -678,7 +1068,7 @@ class _DiscoverySongGrid extends StatelessWidget {
               mainAxisSpacing: 20,
               mainAxisExtent: coverHeight + 66 * scale + 22,
             ),
-            itemCount: songs.length.clamp(0, 6),
+            itemCount: fullList ? songs.length : songs.length.clamp(0, 6),
             itemBuilder: (context, index) {
               final song = songs[index];
               final identity = '${song.platform.name}-$index';

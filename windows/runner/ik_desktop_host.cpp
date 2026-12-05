@@ -101,6 +101,7 @@ IkDesktopHost::~IkDesktopHost() {
   ReleaseMedia();
   auto data = TrayData(window_);
   if (tray_available_) Shell_NotifyIconW(NIM_DELETE, &data);
+  if (tray_menu_owner_) DestroyWindow(tray_menu_owner_);
   RemovePropW(window_, WindowProperty());
 }
 
@@ -132,6 +133,30 @@ void IkDesktopHost::ShowInitial() {
   ShowWindow(window_, start_maximized_ ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
   shown_ = true;
   SaveWindowState();
+}
+
+bool IkDesktopHost::ConfigureBackground(bool tray_only) {
+  return ConfigureTrayMode(tray_only, false);
+}
+
+bool IkDesktopHost::ConfigureCloseToTray() {
+  return ConfigureTrayMode(true, true);
+}
+
+bool IkDesktopHost::ConfigureTrayMode(bool tray_only, bool close_only) {
+  if (tray_only && !tray_menu_owner_) {
+    tray_menu_owner_ = CreateWindowExW(
+        WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"IK Music tray menu",
+        WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (!tray_menu_owner_) return false;
+  }
+  tray_only_background_ = tray_only;
+  close_only_ = close_only;
+  if (!tray_only && !IsWindowVisible(window_)) ShowWindowNow();
+  if (!close_only_ && tray_only_background_ && tray_available_ && IsIconic(window_)) {
+    ShowWindow(window_, SW_HIDE);
+  }
+  return tray_available_;
 }
 
 RECT IkDesktopHost::ClampBounds(RECT bounds, const RECT& work, UINT dpi) {
@@ -240,7 +265,10 @@ void IkDesktopHost::UpdateTrayIcon() {
   data.uFlags = NIF_TIP;
   const std::wstring tooltip = title_.empty() ? L"IK Music" : L"IK Music · " + title_;
   wcsncpy_s(data.szTip, tooltip.c_str(), _TRUNCATE);
-  if (!Shell_NotifyIconW(NIM_MODIFY, &data)) tray_available_ = false;
+  if (!Shell_NotifyIconW(NIM_MODIFY, &data)) {
+    tray_available_ = false;
+    if (tray_only_background_ && !IsWindowVisible(window_)) ShowWindowNow();
+  }
 }
 
 void IkDesktopHost::ShowTrayMenu() {
@@ -257,11 +285,13 @@ void IkDesktopHost::ShowTrayMenu() {
   AppendMenuW(menu, MF_STRING, static_cast<UINT_PTR>(Command::kExit), L"退出 IK Music");
   POINT point{};
   GetCursorPos(&point);
-  SetForegroundWindow(window_);
+  const HWND menu_owner = tray_only_background_ && tray_menu_owner_
+                              ? tray_menu_owner_ : window_;
+  SetForegroundWindow(menu_owner);
   const auto selected = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                                       point.x, point.y, 0, window_, nullptr);
+                                       point.x, point.y, 0, menu_owner, nullptr);
   DestroyMenu(menu);
-  PostMessageW(window_, WM_NULL, 0, 0);
+  PostMessageW(menu_owner, WM_NULL, 0, 0);
   if (selected != 0) DispatchCommand(static_cast<Command>(selected));
 }
 
@@ -296,6 +326,9 @@ std::optional<LRESULT> IkDesktopHost::HandleMessage(UINT message, WPARAM wparam,
   if (message == kTaskbarCreated) {
     tray_available_ = false;
     AddTrayIcon();
+    if (tray_only_background_ && !tray_available_ && !IsWindowVisible(window_)) {
+      ShowWindowNow();
+    }
     return 0;
   }
   if (message == kTrayMessage) {
@@ -309,6 +342,11 @@ std::optional<LRESULT> IkDesktopHost::HandleMessage(UINT message, WPARAM wparam,
   if (message == kMediaMessage) {
     DispatchCommand(static_cast<Command>(wparam));
     return 0;
+  }
+  if (message == WM_SIZE && wparam == SIZE_MINIMIZED &&
+      !close_only_ && tray_only_background_ && tray_available_) {
+    SaveWindowState();
+    ShowWindow(window_, SW_HIDE);
   }
   if (message == WM_GETMINMAXINFO) {
     RECT bounds{};

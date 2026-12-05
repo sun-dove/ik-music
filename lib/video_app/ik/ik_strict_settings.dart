@@ -71,6 +71,9 @@ class IkStrictAudioSettings extends AudioEffectsSettingsNotifier {
   Future<void> setEqualizerEnabled(bool enabled) =>
       _commit((s) => s.copyWith(equalizerEnabled: enabled));
   @override
+  Future<void> setQuickEqualizerPreset(QuickEqualizerPreset? preset) =>
+      _commit((s) => s.withQuickPreset(preset));
+  @override
   Future<void> setEqualizerPreset(EqualizerPreset preset) => _commit(
     (s) => s.copyWith(
       equalizerPreset: preset,

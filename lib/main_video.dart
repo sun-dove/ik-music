@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:dio/dio.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'core/diagnostics/diagnostics_service.dart';
 import 'core/network/platform_http.dart';
@@ -37,14 +38,24 @@ import 'core/platform/platform_utils.dart';
 import 'core/share/share_service.dart';
 import 'video_app/ik/ik_share.dart';
 import 'video_app/ik/ik_spatial_runtime.dart';
+import 'video_app/ik/ik_impulse_runtime.dart';
 import 'video_app/ik/ik_lyrics_action.dart';
+import 'video_app/ik/ik_playback_clock.dart';
+import 'video_app/ik/ik_desktop_lyrics_style.dart';
 import 'video_app/ik/ik_strict_settings.dart';
 import 'video_app/ik/ik_user_gain.dart';
+import 'video_app/ik/ik_windows_preview.dart';
+import 'video_app/ik/ik_single_font_preview.dart';
+import 'video_app/ik/mobile/ik_mobile_scope.dart';
+import 'video_app/ik/mobile/ik_mobile_preview.dart';
+import 'video_app/ik/mobile/ik_mobile_lyric_fonts.dart';
+import 'models/audio_quality.dart';
 import 'models/platform_type.dart';
 import 'models/song.dart';
 import 'l10n/video_strings.dart';
 import 'video_app/data/video_auth_notifier.dart';
-import 'video_app/data/video_qq_playback_api.dart';
+import 'video_app/data/ik_qq_authenticated_playback_api.dart';
+import 'video_app/data/ik_qq_guest_standard_recovery.dart';
 import 'video_app/data/video_session_http.dart';
 import 'video_app/data/video_kugou_catalog.dart';
 import 'video_app/data/video_windows_storage.dart';
@@ -57,6 +68,7 @@ import 'video_app/lx_source/lx_runtime.dart';
 import 'video_app/lx_source/lx_runtime_v3.dart';
 import 'video_app/multi_source/source_coordinator.dart';
 import 'video_app/multi_source/source_service.dart';
+import 'video_app/multi_source/quick_source_transport.dart';
 import 'video_app/multi_source/multi_source_player.dart';
 import 'video_app/built_in/catalog.dart';
 import 'video_app/built_in/catalog_coordinator.dart';
@@ -64,11 +76,16 @@ import 'video_app/built_in/catalog_player.dart';
 import 'video_app/built_in/catalog_sandbox.dart';
 import 'video_app/built_in/fixed_importer.dart';
 import 'video_app/built_in/managed_settings.dart';
+import 'video_app/built_in/source_updater.dart';
+import 'video_app/built_in/local_lx_source_bridge.dart';
 import 'video_app/multi_source/source_candidates_v3.dart';
+import 'video_app/multi_source/balanced_source_planner.dart';
 import 'video_app/playback/video_platforms.dart';
 import 'video_app/playback/video_stream_state.dart';
 import 'video_app/video_app.dart';
 import 'video_app/video_preferences.dart';
+import 'video_app/windows/ik_serialized_windows_lx_sandbox.dart';
+import 'video_app/windows/ik_prewarmed_windows_lx_sandbox.dart';
 import 'video_app/windows/managed_windows_lx_sandbox.dart';
 import 'video_app/windows/windows_appearance.dart';
 import 'video_app/windows/windows_window_controller.dart';
@@ -82,6 +99,23 @@ Future<void> main() async {
     yield LicenseEntryWithLineBreaks([
       'pako 2.1.0',
     ], await rootBundle.loadString('assets/lx-runtime/pako-LICENSE'));
+    yield LicenseEntryWithLineBreaks([
+      'Android Open Source Project · 经典均衡器预设',
+    ], await rootBundle.loadString('assets/audio-effects/AOSP-LICENSE'));
+    if (ikClearImpulsePreviewEnabled) {
+      yield LicenseEntryWithLineBreaks(
+        ['Sakura · Clear· 公开脉冲'],
+        await rootBundle.loadString(
+          'assets/audio-effects/Clear-impulse-NOTICE',
+        ),
+      );
+      yield LicenseEntryWithLineBreaks(
+        ['FFTConvolver · HiFi-LoFi'],
+        await rootBundle.loadString(
+          'assets/audio-effects/FFTConvolver-LICENSE',
+        ),
+      );
+    }
   });
   final windowsStorage = PlatformUtils.isWindows
       ? await initializeWindowsVideoHive()
@@ -101,16 +135,47 @@ Future<void> main() async {
   final preferences = VideoPreferences(settings);
   await preferences.loadCustomSource();
   await preferences.loadLxSource();
-  final sourceSettings = IkManagedSourceSettings(preferences);
+  final useBalancedPlayback =
+      PlatformUtils.isWindows || PlatformUtils.isAndroid;
+  final balancedPlanner = useBalancedPlayback
+      ? BalancedSourcePlanner(rotateColdSources: true)
+      : null;
+  final sourceSettings = IkManagedSourceSettings(
+    preferences,
+    enableSmartBalanced: useBalancedPlayback,
+  );
   sourceSettings.load();
-  late VideoQqPlaybackApi qqApi;
+  if (balancedPlanner != null) {
+    const historyKey = 'ik.playback.sourceSuccess.v1';
+    Future<void> historyWrites = Future.value();
+    balancedPlanner.enablePersistentHistory(
+      settings.get(historyKey),
+      sourceSettings.value,
+      (snapshot) {
+        historyWrites = historyWrites.then((_) async {
+          try {
+            await settings.put(historyKey, snapshot);
+          } catch (_) {
+            // 保存失败只影响下次启动的来源顺序。
+          }
+        });
+      },
+    );
+  }
+  late IkQqAuthenticatedPlaybackApi qqApi;
+  late IkQqGuestStandardRecovery qqGuestRecovery;
   final kugouCatalog = VideoKugouCatalog();
   final catalog = ExpandedVideoCatalog(kugou: kugouCatalog);
   final windowsSandbox = PlatformUtils.isWindows
       ? ManagedWindowsLxSandbox()
       : null;
+  final prewarmedSandbox = windowsSandbox == null
+      ? null
+      : IkPrewarmedWindowsLxSandbox(windowsSandbox);
   final sourceEngine = LxSourceRuntimeV3(
-    sandbox: windowsSandbox == null ? null : IkCatalogSandbox(windowsSandbox),
+    sandbox: prewarmedSandbox == null
+        ? null
+        : IkCatalogSandbox(IkSerializedWindowsLxSandbox(prewarmedSandbox)),
     environment: PlatformUtils.isDesktop ? 'desktop' : 'mobile',
     kugouInfo: kugouCatalog.musicInfo,
     qqInfoCancellable: (id, token) => qqApi.withCancellation(
@@ -118,6 +183,13 @@ Future<void> main() async {
       () async => (await qqApi.ensureMetadata(id))?.lxInfo ?? {},
     ),
   );
+  if (useBalancedPlayback) sourceEngine.enablePlaybackHttpClassification();
+  if (const bool.fromEnvironment('IK_SOURCE_TIMING')) {
+    sourceEngine.enablePlaybackTiming(
+      (event, fields) =>
+          diagnostics.record('source_timing', event, data: fields),
+    );
+  }
   late final ProviderContainer container;
   final sourceCatalog = await IkSourceCatalog.load();
   final catalogCoordinator = IkSourceCatalogCoordinator(
@@ -130,6 +202,45 @@ Future<void> main() async {
       return state.currentSong != null || state.isTransitioning;
     },
   );
+  IkLocalLxSourceBridge? localSourceBridge;
+  final sourceUpdater = PlatformUtils.isWindows
+      ? IkSourceUpdater(
+          coordinator: catalogCoordinator,
+          engine: sourceEngine,
+          isResolving: () => container.read(playerProvider).isTransitioning,
+          isLocalImportBusy: () => localSourceBridge?.busy == true,
+        )
+      : null;
+  Directory? mobileSourceDirectory;
+  if (ikAndroidPagePreviewEnabled) {
+    try {
+      mobileSourceDirectory = await getExternalStorageDirectory();
+    } catch (_) {
+      // 迁移目录暂不可用时，继续加载手机已有的音源与页面。
+    }
+  }
+  if (PlatformUtils.isWindows || mobileSourceDirectory != null) {
+    localSourceBridge = IkLocalLxSourceBridge(
+      settings: sourceSettings,
+      engine: sourceEngine,
+      directory: Directory(
+        '${mobileSourceDirectory?.path ?? File(Platform.resolvedExecutable).parent.path}/local-lx-sources',
+      ),
+      runtimeId: '${Platform.operatingSystem}-lx3',
+      isSourceWorkBusy: () =>
+          catalogCoordinator.busy ||
+          sourceUpdater?.busy == true ||
+          container.read(playerProvider).isTransitioning,
+    );
+  }
+  final previewFont =
+      ikSingleFontPreview ||
+      ikWindowsPagePreviewEnabled ||
+      ikAndroidPagePreviewEnabled;
+  final lyricFonts = IkMobileLyricFonts(settings);
+  final defaultNativeFont = previewFont
+      ? await lyricFonts.nativeFile(IkMobileLyricFonts.pingFangFamily)
+      : null;
   final windowsAppearance = windowsStorage == null
       ? null
       : WindowsAppearance(
@@ -138,14 +249,29 @@ Future<void> main() async {
             sources: sourceSettings,
           )..load(),
           directory: Directory('${windowsStorage.path}/appearance'),
+          useBundledPingFang: ikWindowsPagePreviewEnabled,
           window: WindowsWindowController(
             beforeExit: () async {
+              localSourceBridge?.dispose();
+              sourceUpdater?.dispose();
               catalogCoordinator.dispose();
+              await prewarmedSandbox?.shutdown();
               await windowsSandbox!.shutdown();
             },
           ),
         );
   if (windowsAppearance != null) await windowsAppearance.initialize();
+  final floatingStyle = settings.get('floating_lyrics_settings');
+  final floatingFamily = floatingStyle is Map
+      ? floatingStyle['fontFamily']
+      : null;
+  if (floatingFamily is String && lyricFonts.manages(floatingFamily)) {
+    try {
+      await lyricFonts.ensure(floatingFamily);
+    } catch (_) {
+      // 字体文件缺失时由系统回退，设置页提供重新导入入口。
+    }
+  }
   final unifiedPreferences =
       windowsAppearance?.preferences ??
       (IkManagedMusicPreferences(preferences, sources: sourceSettings)..load());
@@ -153,8 +279,11 @@ Future<void> main() async {
   final sourceRouter = PreparedSourceRouter(
     platformResolver: PlatformRegistry.get,
     fixedQuality: effectiveQuality,
-  );
+  )..enableWindowsProgressConfirmedPlay();
+  if (PlatformUtils.isWindows) sourceRouter.enableWindowsPlaybackClock();
+  if (ikAndroidPagePreviewEnabled) sourceRouter.enableAndroidLyricClock();
   final streamInfos = <String, VideoStreamInfo>{};
+  final balancedEvidenceKey = Object();
   final sourceService = MultiSourceService(
     platformResolver: PlatformRegistry.get,
     engine: sourceEngine,
@@ -162,14 +291,23 @@ Future<void> main() async {
       Future<String> request() =>
           PlatformRegistry.get(song.platform)
               .getSongUrl(song.id, quality: candidate.quality);
-      return song.platform == PlatformType.qq
-          ? qqApi.withCancellation(token, request)
-          : request();
+      if (song.platform != PlatformType.qq) return request();
+      if (useBalancedPlayback &&
+          candidate.quality == AudioLevel.low &&
+          Zone.current[balancedEvidenceKey] != null) {
+        return qqApi.withPublicStandardPlayback(token, request);
+      }
+      return qqApi.withCancellation(token, request);
     },
-    streamInfo: (song) => streamInfos['${song.platform.name}:${song.id}'],
+    streamInfo: (song) =>
+        ((Zone.current[balancedEvidenceKey] as Map<String, VideoStreamInfo>?) ??
+        streamInfos)['${song.platform.name}:${song.id}'],
   );
   const customSourceCredentials = SecureCustomSourceCredentialStore();
   final customSourceDio = Dio();
+  if (PlatformUtils.isWindows || PlatformUtils.isAndroid) {
+    QuickSourceTransport.install(customSourceDio);
+  }
   void Function(Song, CustomSourceResult)? customSourceResolved;
   final customSourceResolver = _PreferenceCustomSourceResolver(
     preferences: preferences,
@@ -188,9 +326,29 @@ Future<void> main() async {
   );
   container = ProviderContainer(
     overrides: [
+      ikCompactMobileDetailsProvider.overrideWithValue(PlatformUtils.isAndroid),
+      ikMobileGramophoneProvider.overrideWithValue(PlatformUtils.isAndroid),
+      ikMobileVinylPlayerProvider.overrideWithValue(PlatformUtils.isAndroid),
+      ikPlayerLyricBrowseTimeProvider.overrideWithValue(
+        PlatformUtils.isAndroid || PlatformUtils.isWindows,
+      ),
+      ikCompactLyricsEnabledProvider.overrideWithValue(PlatformUtils.isWindows),
+      if (PlatformUtils.isWindows)
+        ikPlaybackClockProvider.overrideWithValue(sourceRouter.playbackClock),
+      if (ikAndroidPagePreviewEnabled)
+        ikAndroidLyricClockProvider.overrideWithValue(
+          sourceRouter.playbackClock,
+        ),
       ikSourceCatalogProvider.overrideWithValue(catalogCoordinator),
+      ikSourceUpdaterProvider.overrideWithValue(sourceUpdater),
+      ikLocalLxSourceBridgeProvider.overrideWithValue(localSourceBridge),
       floatingLyricsProvider.overrideWith(
-        (ref) => IkStrictFloatingLyricsNotifier(),
+        (ref) => IkStrictFloatingLyricsNotifier(
+          defaultFontFamily: previewFont
+              ? IkMobileLyricFonts.pingFangFamily
+              : null,
+          defaultNativeFontFile: defaultNativeFont?.path,
+        ),
       ),
       audioEffectsSettingsProvider.overrideWith(
         (ref) => IkStrictAudioSettings(),
@@ -277,35 +435,106 @@ Future<void> main() async {
           policy: () => ref.read(offlineCacheSettingsProvider).toQueuePolicy(),
         ),
       ),
-      playerProvider.overrideWith(
-        (ref) => IkCatalogPlayerNotifier(
-          userGain: ref.read(ikUserGainProvider.notifier),
-          catalogCoordinator: catalogCoordinator,
-          settings: sourceSettings,
-          router: sourceRouter,
-          resolve: sourceService.resolve,
-          onProgress: (value) =>
-              ref.read(sourcePlaybackViewProvider.notifier).state = value,
-          legacyFallback: playbackCustomSourceFallback,
-          playbackMemoryStore: HivePlayerPlaybackMemoryStore(),
-          isOfflineModeEnabled: () =>
-              ref.read(offlineCacheSettingsProvider).offlineMode,
-          offlineFilePathResolver: (song) =>
-              ref.read(downloadProvider.notifier).localFilePathFor(song),
-        ),
-      ),
+      playerProvider.overrideWith((ref) {
+        final player =
+            IkCatalogPlayerNotifier(
+                balancedPlanner: balancedPlanner,
+                smartBalancedEnabled: () => sourceSettings.smartBalanced,
+                preservePlaybackOnSettingsChange: PlatformUtils.isWindows,
+                quickSourceRecovery:
+                    PlatformUtils.isWindows || PlatformUtils.isAndroid,
+                quickResolveTimeout: const Duration(seconds: 5),
+                quickLoadTimeout: const Duration(seconds: 5),
+                quickBudget: const Duration(seconds: 15),
+                userGain: ref.read(ikUserGainProvider.notifier),
+                catalogCoordinator: catalogCoordinator,
+                settings: sourceSettings,
+                router: sourceRouter,
+                resolve: (song, candidate, token) =>
+                    sourceSettings.smartBalanced && candidate.official
+                    ? runZoned(
+                        () => qqApi.withAuthenticatedStandardPlayback(
+                          song,
+                          candidate,
+                          token,
+                          () => qqGuestRecovery.resolveStandard(
+                            song,
+                            candidate,
+                            token,
+                            windows: PlatformUtils.isWindows,
+                            smartBalanced: sourceSettings.smartBalanced,
+                          ),
+                          windows: PlatformUtils.isWindows,
+                          smartBalanced: sourceSettings.smartBalanced,
+                        ),
+                        zoneValues: {
+                          balancedEvidenceKey: <String, VideoStreamInfo>{},
+                        },
+                      )
+                    : sourceService.resolve(song, candidate, token),
+                onProgress: (value) =>
+                    ref.read(sourcePlaybackViewProvider.notifier).state = value,
+                legacyFallback: playbackCustomSourceFallback,
+                playbackMemoryStore: HivePlayerPlaybackMemoryStore(),
+                isOfflineModeEnabled: () =>
+                    ref.read(offlineCacheSettingsProvider).offlineMode,
+                offlineFilePathResolver: (song) =>
+                    ref.read(downloadProvider.notifier).localFilePathFor(song),
+              )
+              ..enableOfficialStandardOnTimeout()
+              ..enableResilientBalancedRecovery()
+              ..enableIncompleteMediaRecovery()
+              ..enableAndroidStableMediaResume();
+        if (useBalancedPlayback) {
+          player
+            ..enableAutomaticSourcePlayback()
+            ..enableAdaptiveSourceHedging();
+        }
+        if (ikAndroidPagePreviewEnabled) {
+          player.enableQueueTransportForNotifications();
+        }
+        if (const bool.fromEnvironment('IK_SOURCE_TIMING')) {
+          player.enableSourceTiming(
+            (event, fields) =>
+                diagnostics.record('source_timing', event, data: fields),
+          );
+        }
+        return player;
+      }),
     ],
   );
   void onResolved(VideoStreamInfo info) {
-    streamInfos['${info.platform.name}:${info.songId}'] = info;
-    container
-        .read(videoStreamInfoProvider.notifier)
-        .update(
-          (values) => {...values, '${info.platform.name}:${info.songId}': info},
-        );
+    final key = '${info.platform.name}:${info.songId}';
+    final evidence =
+        Zone.current[balancedEvidenceKey] as Map<String, VideoStreamInfo>?;
+    evidence?[key] = info;
+    qqApi.publishAuthenticatedResolution(() {
+      streamInfos[key] = info;
+      container
+          .read(videoStreamInfoProvider.notifier)
+          .update(
+            (values) => {
+              ...values,
+              '${info.platform.name}:${info.songId}': info,
+            },
+          );
+    });
   }
 
   final auth = container.read(authProvider.notifier) as VideoAuthNotifier;
+  if (balancedPlanner != null) {
+    auth.personalDailyAuthChanges.addListener(balancedPlanner.clear);
+    container.listen(authProvider, (previous, next) {
+      if (PlatformType.musicServices.any(
+        (platform) =>
+            previous?.userFor(platform)?.id != next.userFor(platform)?.id &&
+            (auth.sessionEpoch(platform) > 0 ||
+                previous?.userFor(platform) != null),
+      )) {
+        balancedPlanner.clear();
+      }
+    });
+  }
   customSourceResolved = (song, result) => container
       .read(videoStreamInfoProvider.notifier)
       .update(
@@ -349,9 +578,49 @@ Future<void> main() async {
   attachVideoSessionGuard(qqDio, PlatformType.qq, auth);
   attachVideoSessionGuard(neteaseDio, PlatformType.netease, auth);
   attachVideoSessionGuard(kugouDio, PlatformType.kugou, auth);
-  qqApi = VideoQqPlaybackApi(dio: qqDio);
+  if (PlatformUtils.isWindows || PlatformUtils.isAndroid) {
+    for (final dio in [qqDio, neteaseDio, kugouDio, sourceEngine.dio]) {
+      QuickSourceTransport.install(dio);
+    }
+  }
+  qqApi = IkQqAuthenticatedPlaybackApi(
+    dio: qqDio,
+    session: () {
+      final state = container.read(authProvider);
+      return IkQqGuestSession(
+        authenticated: state.isLoggedIn(PlatformType.qq),
+        complete: qqApi.hasCompleteMusicSession,
+        busy:
+            state.isLoading ||
+            auth.isPersonalDailyAuthChanging(PlatformType.qq),
+        epoch: auth.sessionEpoch(PlatformType.qq),
+        revision: qqApi.personalDailySessionChanges.value,
+      );
+    },
+  );
+  qqGuestRecovery = IkQqGuestStandardRecovery(
+    resolve: (song, candidate, token) =>
+        sourceService.resolve(song, candidate, token),
+    session: () {
+      final state = container.read(authProvider);
+      return IkQqGuestSession(
+        authenticated: state.isLoggedIn(PlatformType.qq),
+        complete: qqApi.hasCompleteMusicSession,
+        busy:
+            state.isLoading ||
+            auth.isPersonalDailyAuthChanging(PlatformType.qq),
+        epoch: auth.sessionEpoch(PlatformType.qq),
+        revision: qqApi.personalDailySessionChanges.value,
+      );
+    },
+    onResolved: onResolved,
+  );
   PlatformRegistry.register(
-    VideoQqPlatform(api: qqApi, onResolved: onResolved),
+    VideoQqPlatform(
+      api: qqApi,
+      onResolved: onResolved,
+      dailyThirtyRecommendations: PlatformUtils.isWindows,
+    ),
   );
   PlatformRegistry.register(
     VideoNeteasePlatform(
@@ -361,33 +630,45 @@ Future<void> main() async {
   );
   PlatformRegistry.register(KugouPlatform(api: KugouApi(dio: kugouDio)));
   container.read(ikSpatialRuntimeProvider);
+  if (ikClearImpulsePreviewEnabled) {
+    container.read(ikImpulseRuntimeProvider);
+  }
   runApp(
     UncontrolledProviderScope(
       container: container,
-      child: VideoMusicApp(
-        redesign: true,
-        workspace: true,
-        alignToDesign: true,
-        mobileKeyboardLayout: !PlatformUtils.isDesktop,
-        dismissSourceMenuOnBack: !PlatformUtils.isDesktop,
-        expandedPlatforms: true,
-        catalog: catalog,
-        preferences: preferences,
-        customSourceCredentials: customSourceCredentials,
-        customSourceDio: customSourceDio,
-        sourceSettings: sourceSettings,
-        sourceEngine: sourceEngine,
-        windowsAppearance: windowsAppearance,
-        unifiedPreferences: unifiedPreferences,
-        onCustomSourceChanged: () {
-          playbackCustomSourceFallback.cancel();
-          downloadCustomSourceFallback.cancel();
-        },
-      ),
+      child:
+          (PlatformUtils.isAndroid ? VideoMusicApp.mobile : VideoMusicApp.new)(
+            redesign: true,
+            workspace: true,
+            alignToDesign: true,
+            pageInteractionRefinements: true,
+            workspacePageRefinements: true,
+            quickExperienceRefinements: true,
+            mobileKeyboardLayout: !PlatformUtils.isDesktop,
+            dismissSourceMenuOnBack: !PlatformUtils.isDesktop,
+            expandedPlatforms: true,
+            catalog: catalog,
+            preferences: preferences,
+            customSourceCredentials: customSourceCredentials,
+            customSourceDio: customSourceDio,
+            sourceSettings: sourceSettings,
+            sourceEngine: sourceEngine,
+            windowsAppearance: windowsAppearance,
+            unifiedPreferences: unifiedPreferences,
+            onCustomSourceChanged: () {
+              playbackCustomSourceFallback.cancel();
+              downloadCustomSourceFallback.cancel();
+            },
+          ),
     ),
   );
   WidgetsBinding.instance.addPostFrameCallback((_) {
-    unawaited(catalogCoordinator.prepareOnce());
+    prewarmedSandbox?.warmUp();
+    unawaited(() async {
+      await localSourceBridge?.importOnce();
+      await catalogCoordinator.prepareOnce();
+      sourceUpdater?.start();
+    }());
   });
 }
 

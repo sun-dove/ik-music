@@ -20,7 +20,11 @@ class WindowsDesktopPolicy {
     PostMessage(window, WM_CLOSE, 0, 0);
   }
   std::optional<LRESULT> HandleMessage(HWND window, UINT message,
-                                     WPARAM wparam, LPARAM) {
+                                     WPARAM wparam, LPARAM lparam) {
+    return HandleMessageWithTray(window, message, wparam, lparam, false);
+  }
+  std::optional<LRESULT> HandleMessageWithTray(HWND window, UINT message,
+                                       WPARAM wparam, LPARAM, bool close_to_tray) {
     if (!active_) return std::nullopt;
     if (message == WM_QUERYENDSESSION) {
       ending_session_ = true;
@@ -33,7 +37,7 @@ class WindowsDesktopPolicy {
     }
     if (message != WM_CLOSE) return std::nullopt;
     if (minimize_ && !force_exit_ && !ending_session_) {
-      ShowWindow(window, SW_MINIMIZE);
+      ShowWindow(window, close_to_tray ? SW_HIDE : SW_MINIMIZE);
     } else {
       DestroyWindow(window);
     }
