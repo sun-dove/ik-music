@@ -104,7 +104,7 @@ class IkLyricsStylePanel extends StatelessWidget {
     const import = '\u0000import';
     final fonts = {'', ?fontFamily, ...systemFonts};
     final samples = {
-      if (loadFontSample != null)
+      if (!ikAndroidFontImport && loadFontSample != null)
         for (final font in fonts.where(
           (family) => fontLabels.containsKey(family),
         ))
@@ -209,7 +209,7 @@ class IkLyricsStylePanel extends StatelessWidget {
               wordPreviewControl!,
               const SizedBox(height: 8),
             ],
-            if (!ikSingleFontPreview && _mobile)
+            if (_mobile && !ikFixedFont)
               ListTile(
                 key: const ValueKey('ik-mobile-lyrics-font'),
                 contentPadding: EdgeInsets.zero,

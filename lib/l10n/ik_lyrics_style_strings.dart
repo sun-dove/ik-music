@@ -43,7 +43,7 @@ abstract final class IkLyricsStyleStrings {
       '${delayed ? '延后' : '提前'} ${seconds.toStringAsFixed(1)} 秒';
   static const sansChinese = '简体黑体';
   static const serifChinese = '简体宋体';
-  static const pingFang = '苹方';
+  static const pingFang = '内置默认';
   static const fontRecordInvalid = '字体记录无法识别';
   static const pickedFontUnavailable = '无法读取所选字体';
   static const fontCollectionUnsupported = '这是字体集合，请选择单字面的 TTF 或 OTF';

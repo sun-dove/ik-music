@@ -269,9 +269,14 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
       await action();
     } catch (error) {
       if (mounted) {
-        _errors[key] = error is DesktopConfigurationException
-            ? error.toString()
-            : IkWorkspaceStrings.failed;
+        _errors[key] = switch (error) {
+          DesktopConfigurationException() => error.toString(),
+          FormatException(:final message)
+              when ikAndroidFontImport &&
+                  (key == 'app-font' || key == 'lyric-style') =>
+            message,
+          _ => IkWorkspaceStrings.failed,
+        };
       }
     } finally {
       if (mounted) setState(() => _busy.remove(key));
@@ -1442,7 +1447,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
               ),
             ],
           ),
-        if (!ikSingleFontPreview)
+        if (!ikFixedFont)
           IkSettingCard(
             children: [
               if (mobileFontPicker) ...[
@@ -1454,12 +1459,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                     children: [
                       Builder(
                         builder: (context) {
-                          final saved = widget.preferences.box.get(
-                            ikMobileAppFontPreference,
-                            defaultValue: ikAndroidPagePreviewEnabled
-                                ? IkMobileLyricFonts.pingFangFamily
-                                : '',
-                          ) as String;
+                          final saved = mobileFonts.appFamily ?? '';
                           final items = <String, String>{
                             '': IkLyricsStyleStrings.systemFont,
                             ...mobileFonts.labels,
@@ -1471,6 +1471,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                             label: WindowsMusicStrings.font,
                             value: value,
                             items: items,
+                            enabled: !_busy.contains('app-font'),
                             onChanged: (family) => _run('app-font', () async {
                               if (family.isNotEmpty) {
                                 await mobileFonts.ensure(family);
@@ -1485,7 +1486,9 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                         },
                       ),
                       _button(
-                        WindowsMusicStrings.importFont,
+                        ikAndroidFontImport
+                            ? IkLyricsStyleStrings.importFont
+                            : WindowsMusicStrings.importFont,
                         _busy.contains('app-font')
                             ? null
                             : () => _run('app-font', () async {
@@ -1500,7 +1503,9 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                       ),
                     ],
                   ),
-                  description: IkWorkspaceStrings.fontHint,
+                  description: ikAndroidFontImport
+                      ? IkLyricsStyleStrings.selectFontFile
+                      : IkWorkspaceStrings.fontHint,
                   key: 'app-font',
                   mobileFullWidth: true,
                 ),
@@ -1509,12 +1514,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                   child: Text(
                     IkWorkspaceStrings.fontSample,
                     style: TextStyle(
-                      fontFamily: widget.preferences.box.get(
-                        ikMobileAppFontPreference,
-                        defaultValue: ikAndroidPagePreviewEnabled
-                            ? IkMobileLyricFonts.pingFangFamily
-                            : null,
-                      ) as String?,
+                      fontFamily: mobileFonts.appFamily,
                       fontSize: 18,
                     ),
                   ),
@@ -1845,9 +1845,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
             IkWorkspaceStrings.lyricsLine,
             textAlign: TextAlign.center,
             style: TextStyle(
-              fontFamily: ikSingleFontPreview
-                  ? ikSingleFontFamily
-                  : state.fontFamily,
+              fontFamily: ikFixedFont ? ikSingleFontFamily : state.fontFamily,
               color: state.highlightColor,
               fontSize: state.fontSize.clamp(14, 48),
               height: 1.5,
@@ -1858,9 +1856,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
               IkLyricsStyleStrings.previewNext,
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontFamily: ikSingleFontPreview
-                    ? ikSingleFontFamily
-                    : state.fontFamily,
+                fontFamily: ikFixedFont ? ikSingleFontFamily : state.fontFamily,
                 color: state.textColor,
                 fontSize: state.fontSize.clamp(14, 48) * .75,
                 height: 1.5,
@@ -1920,7 +1916,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
     return IkSettingCard(
       children: [
         ...visibility,
-        if (!ikSingleFontPreview) font,
+        if (!ikFixedFont) font,
         preview,
         ...style,
         lock,
@@ -1947,8 +1943,8 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
   );
 
   Future<void> _setFloatingFont(String? family) async {
-    if (ikSingleFontPreview) family = ikSingleFontFamily;
     final fonts = IkMobileLyricFonts(widget.preferences.box);
+    family = fonts.resolveFamily(family);
     var file = family != null && fonts.manages(family)
         ? await fonts.nativeFile(family)
         : null;

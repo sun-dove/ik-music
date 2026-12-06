@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../windows/windows_appearance.dart';
 import '../ik_single_font_preview.dart';
+import 'ik_mobile_preview.dart';
 
 const ikMobileAppFontPreference = 'ik.mobile.app.font';
 
@@ -33,17 +34,19 @@ class IkMobileLyricFonts {
   static final _id = RegExp(r'^YueyinLyric_([0-9a-f]{64})$');
   static final _registered = <String>{};
   static final _loading = <String, Future<void>>{};
+  static final _imports = <String, Future<void>>{};
 
   Map<String, String> get labels {
-    if (ikSingleFontPreview) {
+    if (ikFixedFont) {
       return const {pingFangFamily: IkLyricsStyleStrings.pingFang};
     }
     final saved = box?.get(_stored);
     return {
       for (final family in bundled.keys)
-        family: family == pingFangFamily
-            ? IkLyricsStyleStrings.pingFang
-            : family,
+        if (!ikSingleFontPreview || family == pingFangFamily)
+          family: family == pingFangFamily
+              ? IkLyricsStyleStrings.pingFang
+              : family,
       if (saved is Map)
         for (final entry in saved.entries)
           if (entry.key is String &&
@@ -53,12 +56,29 @@ class IkMobileLyricFonts {
     };
   }
 
-  bool isReady(String family) =>
-      _registered.contains(ikSingleFontPreview ? pingFangFamily : family);
+  String? resolveFamily(String? family) {
+    if (ikFixedFont) return pingFangFamily;
+    if (ikAndroidFontImport && family != null && bundled.containsKey(family)) {
+      return pingFangFamily;
+    }
+    return family;
+  }
+
+  String? get appFamily {
+    final saved = box?.get(ikMobileAppFontPreference);
+    final family = saved is String ? resolveFamily(saved) : null;
+    if (family != null &&
+        (!ikAndroidFontImport || family.isEmpty || manages(family))) {
+      return family;
+    }
+    return ikSingleFontPreview || ikAndroidPagePreviewEnabled
+        ? pingFangFamily
+        : null;
+  }
+
+  bool isReady(String family) => _registered.contains(resolveFamily(family));
   bool manages(String family) =>
-      ikSingleFontPreview ||
-      bundled.containsKey(family) ||
-      _id.hasMatch(family);
+      ikFixedFont || bundled.containsKey(family) || _id.hasMatch(family);
 
   Future<File> _file(String family) async {
     if (!_id.hasMatch(family)) {
@@ -75,7 +95,7 @@ class IkMobileLyricFonts {
   }
 
   Future<void> ensure(String family) {
-    if (ikSingleFontPreview) family = pingFangFamily;
+    family = resolveFamily(family)!;
     if (isReady(family)) return Future.value();
     return _loading.putIfAbsent(family, () async {
       try {
@@ -100,7 +120,7 @@ class IkMobileLyricFonts {
 
   /// 原生浮窗与 Flutter 使用同一份已验证的字体。
   Future<File> nativeFile(String family) async {
-    if (ikSingleFontPreview) family = pingFangFamily;
+    family = resolveFamily(family)!;
     await ensure(family);
     final asset = bundled[family];
     if (asset == null) return _file(family);
@@ -124,7 +144,26 @@ class IkMobileLyricFonts {
     if (picked.path == null) {
       throw const FormatException(IkLyricsStyleStrings.pickedFontUnavailable);
     }
-    return importFile(File(picked.path!), picked.name);
+    final source = File(picked.path!);
+    try {
+      return await importFile(source, picked.name);
+    } finally {
+      // 安卓文件选择器返回 cache/file_picker 下的临时副本。
+      if (ikAndroidFontImport && Platform.isAndroid) {
+        try {
+          final cache = await getTemporaryDirectory();
+          final pickerCache = p.join(
+            await cache.resolveSymbolicLinks(),
+            'file_picker',
+          );
+          if (p.isWithin(pickerCache, await source.resolveSymbolicLinks())) {
+            await source.delete();
+          }
+        } on FileSystemException {
+          // 系统可以提前清理临时副本。
+        }
+      }
+    }
   }
 
   Future<String> importFile(File source, String name) async {
@@ -148,6 +187,21 @@ class IkMobileLyricFonts {
       );
     }
     final family = 'YueyinLyric_${sha256.convert(bytes)}';
+    final pending = _imports.putIfAbsent(
+      family,
+      () => _storeImport(bytes, family, name),
+    );
+    try {
+      await pending;
+    } finally {
+      if (identical(_imports[family], pending)) {
+        unawaited(_imports.remove(family));
+      }
+    }
+    return family;
+  }
+
+  Future<void> _storeImport(Uint8List bytes, String family, String name) async {
     if (!isReady(family)) {
       await WindowsAppearance.registerFontBytes(bytes, family);
       _registered.add(family);
@@ -167,6 +221,5 @@ class IkMobileLyricFonts {
       ..removeWhere((key, _) => bundled.containsKey(key));
     imports[family] = p.basenameWithoutExtension(name);
     await box!.put(_stored, imports);
-    return family;
   }
 }

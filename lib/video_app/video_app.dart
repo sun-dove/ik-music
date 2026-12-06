@@ -31,7 +31,6 @@ import 'ik/ik_workspace_navigation.dart';
 import 'ik/ik_runtime.dart';
 import 'ik/ik_theme.dart';
 import 'ik/ik_windows_preview.dart';
-import 'ik/ik_single_font_preview.dart';
 import 'ik/ik_workspace.dart';
 import 'ik/ik_settings_workspace.dart';
 import 'ik/ik_playback_bar.dart';
@@ -245,16 +244,9 @@ class _VideoMusicAppState extends State<VideoMusicApp> {
 
   Future<void> _restoreMobileAppFont() async {
     if (!widget.mobileExperience || !PlatformUtils.isAndroid) return;
-    final family = ikSingleFontPreview
-        ? ikSingleFontFamily
-        : widget.preferences.box.get(
-            ikMobileAppFontPreference,
-            defaultValue: ikAndroidPagePreviewEnabled
-                ? IkMobileLyricFonts.pingFangFamily
-                : null,
-          );
-    if (family is! String || family.isEmpty) return;
     final fonts = IkMobileLyricFonts(widget.preferences.box);
+    final family = fonts.appFamily;
+    if (family == null || family.isEmpty) return;
     if (!fonts.manages(family)) return;
     try {
       await fonts.ensure(family);
@@ -501,17 +493,9 @@ class _VideoMusicAppState extends State<VideoMusicApp> {
 
   ThemeData _workspaceTheme(ThemeData base) {
     if (widget.mobileExperience && PlatformUtils.isAndroid) {
-      final family = ikSingleFontPreview
-          ? ikSingleFontFamily
-          : widget.preferences.box.get(
-              ikMobileAppFontPreference,
-              defaultValue: ikAndroidPagePreviewEnabled
-                  ? IkMobileLyricFonts.pingFangFamily
-                  : null,
-            );
-      if (family is String &&
-          family.isNotEmpty &&
-          IkMobileLyricFonts(widget.preferences.box).manages(family)) {
+      final fonts = IkMobileLyricFonts(widget.preferences.box);
+      final family = fonts.appFamily;
+      if (family != null && family.isNotEmpty && fonts.manages(family)) {
         base = base.copyWith(
           textTheme: base.textTheme.apply(fontFamily: family),
           primaryTextTheme: base.primaryTextTheme.apply(fontFamily: family),

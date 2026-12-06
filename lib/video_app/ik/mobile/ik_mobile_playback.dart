@@ -273,23 +273,23 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
       widget.lyricsPreferences?.value ?? _sessionLyricsStyle;
   IkPlayerLyricsStyle get _lyricsStyle {
     final style = _savedStyle;
-    if (ikSingleFontPreview) {
+    if (ikFixedFont) {
       return style.copyWith(fontFamily: ikSingleFontFamily);
     }
-    final family = style.fontFamily;
+    final family = _fontLibrary.resolveFamily(style.fontFamily);
     if (ikAndroidPagePreviewEnabled &&
         family != null &&
         !widget.systemFonts.contains(family) &&
         !_fontLibrary.isReady(family)) {
       return style.copyWith(clearFont: true);
     }
-    return style;
+    return family == style.fontFamily
+        ? style
+        : style.copyWith(fontFamily: family);
   }
 
   Future<void> _restoreFont() async {
-    final family = ikSingleFontPreview
-        ? ikSingleFontFamily
-        : _savedStyle.fontFamily;
+    final family = _fontLibrary.resolveFamily(_savedStyle.fontFamily);
     if ((!ikAndroidPagePreviewEnabled && !ikSingleFontPreview) ||
         family == null ||
         !_fontLibrary.manages(family)) {

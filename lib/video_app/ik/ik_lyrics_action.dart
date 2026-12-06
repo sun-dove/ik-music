@@ -15,6 +15,7 @@ import 'ik_desktop_lyrics_style.dart';
 import 'ik_playback_clock.dart';
 import 'ik_precise_floating_lyrics.dart';
 import 'ik_single_font_preview.dart';
+import 'mobile/ik_mobile_lyric_fonts.dart';
 
 final ikLyricsActionProvider = StateNotifierProvider<IkLyricsAction, bool>(
   (ref) => IkLyricsAction(ref),
@@ -44,7 +45,11 @@ class IkStrictFloatingLyricsNotifier extends FloatingLyricsNotifier {
     String? defaultFontFamily,
     String? defaultNativeFontFile,
   }) : _write = save ?? _saveSettings {
-    if (ikSingleFontPreview) {
+    final resolvedFont = ikAndroidFontImport
+        ? IkMobileLyricFonts(null).resolveFamily(state.fontFamily)
+        : state.fontFamily;
+    if (ikFixedFont ||
+        (ikAndroidFontImport && resolvedFont != state.fontFamily)) {
       state = state
           .copyWith(resetFont: true)
           .copyWith(

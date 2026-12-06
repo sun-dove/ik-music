@@ -196,7 +196,8 @@ jobs:
             --dart-define=IK_CLEAR_IMPULSE_PREVIEW=true \
             --dart-define=IK_WORD_LYRICS_PREVIEW=true \
             --dart-define=IK_COVER_THUMBNAIL_PREVIEW=true \
-            --dart-define=IK_SINGLE_FONT_PREVIEW=true
+            --dart-define=IK_SINGLE_FONT_PREVIEW=true \
+            --dart-define=IK_ANDROID_FONT_IMPORT=true
 
       - name: 核验签名、架构与运行资源
         run: |
