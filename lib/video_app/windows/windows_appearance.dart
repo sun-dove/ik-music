@@ -94,6 +94,11 @@ class WindowsAppearance extends ChangeNotifier {
               ? const Color(0xFF17171C)
               : const Color(0xFFF6F3F8))
           .withValues(alpha: brightness == Brightness.dark ? .80 : .82);
+  static Color mobileBackgroundOverlay(Brightness brightness) =>
+      (brightness == Brightness.dark
+              ? const Color(0xFF17171C)
+              : const Color(0xFFF6F3F8))
+          .withValues(alpha: .64);
   void _preferencesChanged() => notifyListeners();
 
   Future<void> initialize() async {
@@ -184,15 +189,29 @@ class WindowsAppearance extends ChangeNotifier {
   }
 
   ThemeData mobileBackgroundTheme(ThemeData base) {
-    if (backgroundFile == null) return base;
+    final hasBackground = backgroundFile != null;
+    final dark = base.brightness == Brightness.dark;
     return base.copyWith(
-      scaffoldBackgroundColor: Colors.transparent,
+      scaffoldBackgroundColor: hasBackground
+          ? Colors.transparent
+          : base.scaffoldBackgroundColor,
       appBarTheme: base.appBarTheme.copyWith(
-        backgroundColor: Colors.transparent,
+        backgroundColor: hasBackground
+            ? Colors.transparent
+            : base.appBarTheme.backgroundColor,
+        systemOverlayStyle:
+            (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
+                .copyWith(
+                  statusBarColor: Colors.transparent,
+                  systemNavigationBarColor: Colors.transparent,
+                  systemNavigationBarIconBrightness: dark
+                      ? Brightness.light
+                      : Brightness.dark,
+                ),
       ),
       extensions: [
         ...base.extensions.values,
-        const WindowsAppearanceTheme(hasBackground: true),
+        WindowsAppearanceTheme(hasBackground: hasBackground),
       ],
     );
   }
@@ -496,43 +515,64 @@ class WindowsBackground extends StatelessWidget {
     super.key,
     required this.appearance,
     required this.child,
+    this.mobile = false,
+    this.preview,
   });
   final WindowsAppearance appearance;
   final Widget child;
+  final bool mobile;
+  final BackgroundDraft? preview;
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final file = appearance.backgroundFile;
-    final soften = appearance.preferences.value.background?.soften ?? 8;
-    return Stack(
+    final savedSoften = preview == null
+        ? appearance.preferences.value.background?.soften ?? 8
+        : 8.0;
+    final soften = mobile ? savedSoften / 3 : savedSoften;
+    final background = Stack(
       fit: StackFit.expand,
       children: [
         ColoredBox(
           color: dark ? const Color(0xFF17171C) : VideoTheme.background,
         ),
-        if (file != null) ...[
+        if (file != null || preview != null) ...[
           ImageFiltered(
             imageFilter: ui.ImageFilter.blur(sigmaX: soften, sigmaY: soften),
-            child: Image.file(
-              file,
-              fit: BoxFit.cover,
-              cacheWidth: appearance.backgroundCacheWidth,
-              errorBuilder: (_, _, _) {
-                WidgetsBinding.instance.addPostFrameCallback(
-                  (_) => appearance.reportMissingBackground(),
-                );
-                return const SizedBox.shrink();
-              },
-            ),
+            child: preview != null
+                ? Image.memory(preview!.bytes, fit: BoxFit.cover)
+                : Image.file(
+                    file!,
+                    fit: BoxFit.cover,
+                    cacheWidth: appearance.backgroundCacheWidth,
+                    errorBuilder: (_, _, _) {
+                      WidgetsBinding.instance.addPostFrameCallback(
+                        (_) => appearance.reportMissingBackground(),
+                      );
+                      return const SizedBox.shrink();
+                    },
+                  ),
           ),
           ColoredBox(
-            color: WindowsAppearance.backgroundOverlay(
-              Theme.of(context).brightness,
-            ),
+            color: mobile
+                ? WindowsAppearance.mobileBackgroundOverlay(
+                    Theme.of(context).brightness,
+                  )
+                : WindowsAppearance.backgroundOverlay(
+                    Theme.of(context).brightness,
+                  ),
           ),
         ],
         child,
       ],
     );
+    return mobile
+        ? AnnotatedRegion<SystemUiOverlayStyle>(
+            value:
+                Theme.of(context).appBarTheme.systemOverlayStyle ??
+                (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark),
+            child: background,
+          )
+        : background;
   }
 }

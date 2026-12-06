@@ -1733,24 +1733,20 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                     ClipRRect(
                       borderRadius: BorderRadius.circular(9),
                       child: SizedBox(
-                        height: 200,
-                        width: double.infinity,
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            Image.memory(_background!.bytes, fit: BoxFit.cover),
-                            ColoredBox(
-                              color: WindowsAppearance.backgroundOverlay(
-                                Theme.of(context).brightness,
-                              ),
+                        height: widget.mobileSection ? 240 : 200,
+                        width: widget.mobileSection
+                            ? 240 * MediaQuery.sizeOf(context).aspectRatio
+                            : double.infinity,
+                        child: WindowsBackground(
+                          appearance: appearance!,
+                          preview: _background,
+                          mobile: widget.mobileSection,
+                          child: const Center(
+                            child: Text(
+                              IkWorkspaceStrings.fontSample,
+                              style: TextStyle(fontSize: 20),
                             ),
-                            const Center(
-                              child: Text(
-                                IkWorkspaceStrings.fontSample,
-                                style: TextStyle(fontSize: 20),
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
                       ),
                     ),
@@ -1763,7 +1759,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                           _busy.contains('background')
                               ? null
                               : () => _run('background', () async {
-                                  await appearance!.applyBackground(
+                                  await appearance.applyBackground(
                                     _background!,
                                   );
                                   _background = null;

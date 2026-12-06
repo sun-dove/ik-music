@@ -452,6 +452,7 @@ class _VideoMusicAppState extends State<VideoMusicApp> {
                           ? child!
                           : WindowsBackground(
                               appearance: widget.mobileAppearance!,
+                              mobile: true,
                               child: child!,
                             ),
                     )

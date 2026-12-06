@@ -11,6 +11,7 @@ import '../../../../models/platform_type.dart';
 import '../../../../models/song.dart';
 import '../../../../platform/base/music_platform.dart';
 import '../../../../video_app/ik/ik_song_table.dart';
+import '../../../../video_app/ik/mobile/ik_mobile_scope.dart';
 import '../../../download/presentation/widgets/download_button.dart';
 import '../../../player/presentation/providers/player_provider.dart';
 import '../providers/new_songs_provider.dart';
@@ -127,6 +128,7 @@ class _NewSongsPageState extends ConsumerState<NewSongsPage> {
   }
 
   Widget _buildAligned(BuildContext context, NewSongsState state) {
+    final mobile = IkMobileScope.of(context)?.refinedPages == true;
     final platform = _selectedPlatform;
     final songs = state.songsForPlatform(platform);
     final error = state.errorForPlatform(platform);
@@ -134,6 +136,21 @@ class _NewSongsPageState extends ConsumerState<NewSongsPage> {
     final currentSong = ref.watch(
       playerProvider.select((state) => state.currentSong),
     );
+    final regionChips = [
+      for (final region in NewSongRegionLabels.ordered)
+        ChoiceChip(
+          label: Text(newSongRegionLabels[region]!),
+          showCheckmark: mobile ? false : null,
+          labelPadding: mobile
+              ? const EdgeInsets.symmetric(horizontal: 4)
+              : null,
+          materialTapTargetSize: mobile ? MaterialTapTargetSize.padded : null,
+          selected: state.region == region,
+          onSelected: state.isLoading
+              ? null
+              : (_) => ref.read(newSongsProvider.notifier).load(region: region),
+        ),
+    ];
     final playbackActions = Wrap(
       spacing: 12,
       runSpacing: 8,
@@ -184,22 +201,12 @@ class _NewSongsPageState extends ConsumerState<NewSongsPage> {
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
             child: Align(
               alignment: Alignment.centerLeft,
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  for (final region in NewSongRegionLabels.ordered)
-                    ChoiceChip(
-                      label: Text(newSongRegionLabels[region]!),
-                      selected: state.region == region,
-                      onSelected: state.isLoading
-                          ? null
-                          : (_) => ref
-                                .read(newSongsProvider.notifier)
-                                .load(region: region),
-                    ),
-                ],
-              ),
+              child: mobile
+                  ? SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(spacing: 6, children: regionChips),
+                    )
+                  : Wrap(spacing: 8, runSpacing: 4, children: regionChips),
             ),
           ),
           const Divider(height: 1),
