@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/platform/platform_utils.dart';
@@ -59,6 +60,10 @@ import 'ik_workspace_navigation.dart';
 import 'mobile/ik_mobile_preview.dart';
 import 'mobile/ik_mobile_lyric_fonts.dart';
 import 'mobile/ik_mobile_scope.dart';
+
+const _androidGalleryPicker = MethodChannel(
+  'com.mconnect.mconnect/image_picker',
+);
 
 class IkSettingsWorkspace extends ConsumerStatefulWidget {
   const IkSettingsWorkspace({
@@ -1760,18 +1765,31 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                     : () => _run('background', () async {
                         final useImagePicker =
                             widget.mobileSection && PlatformUtils.isAndroid;
-                        final selection = await FilePicker.pickFiles(
-                          type: useImagePicker
-                              ? FileType.image
-                              : FileType.custom,
-                          allowedExtensions: useImagePicker
-                              ? null
-                              : ['png', 'jpg', 'jpeg', 'webp'],
-                        );
-                        if (selection?.files.single.path == null) return;
-                        final draft = await appearance.prepareBackground(
-                          File(selection!.files.single.path!),
-                        );
+                        final String? imagePath;
+                        if (useImagePicker) {
+                          imagePath = await _androidGalleryPicker
+                              .invokeMethod<String>('pickImage');
+                        } else {
+                          final selection = await FilePicker.pickFiles(
+                            type: FileType.custom,
+                            allowedExtensions: ['png', 'jpg', 'jpeg', 'webp'],
+                          );
+                          imagePath = selection?.files.single.path;
+                        }
+                        if (imagePath == null) return;
+                        final imageFile = File(imagePath);
+                        late final BackgroundDraft draft;
+                        try {
+                          draft = await appearance.prepareBackground(imageFile);
+                        } finally {
+                          if (useImagePicker) {
+                            try {
+                              await imageFile.delete();
+                            } on FileSystemException {
+                              // The image draft has already been read.
+                            }
+                          }
+                        }
                         if (mounted) {
                           setState(() {
                             _background = draft;

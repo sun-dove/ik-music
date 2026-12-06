@@ -94,12 +94,12 @@ class WindowsAppearance extends ChangeNotifier {
       (brightness == Brightness.dark
               ? const Color(0xFF17171C)
               : const Color(0xFFF6F3F8))
-          .withValues(alpha: brightness == Brightness.dark ? .80 : .82);
+          .withValues(alpha: .5);
   static Color mobileBackgroundOverlay(Brightness brightness) =>
       (brightness == Brightness.dark
               ? const Color(0xFF17171C)
               : const Color(0xFFF6F3F8))
-          .withValues(alpha: .72);
+          .withValues(alpha: .5);
   double imageOpacity(Brightness brightness, {bool mobile = false}) {
     final overlay = mobile
         ? mobileBackgroundOverlay(brightness)
@@ -559,18 +559,14 @@ class WindowsBackground extends StatelessWidget {
   final Widget child;
   final bool mobile;
   final BackgroundDraft? preview;
-  final double? previewOpacity, previewSoften;
+  final double? previewOpacity;
+  // 兼容已有调用参数，背景统一显示清晰图片。
+  final double? previewSoften;
   @override
   Widget build(BuildContext context) {
     final brightness = Theme.of(context).brightness;
     final dark = brightness == Brightness.dark;
     final file = appearance.backgroundFile;
-    final savedSoften = preview == null
-        ? appearance.preferences.value.background?.soften ?? 8
-        : previewSoften ?? 8.0;
-    // Android renders the image across a taller, denser surface. Keep the
-    // stored Windows value compatible while using a restrained mobile blur.
-    final soften = mobile ? savedSoften / 3 : savedSoften;
     final background = Stack(
       fit: StackFit.expand,
       children: [
@@ -578,22 +574,20 @@ class WindowsBackground extends StatelessWidget {
           color: dark ? const Color(0xFF17171C) : VideoTheme.background,
         ),
         if (file != null || preview != null) ...[
-          ImageFiltered(
-            imageFilter: ui.ImageFilter.blur(sigmaX: soften, sigmaY: soften),
-            child: preview != null
-                ? Image.memory(preview!.bytes, fit: BoxFit.cover)
-                : Image.file(
-                    file!,
-                    fit: BoxFit.cover,
-                    cacheWidth: appearance.backgroundCacheWidth,
-                    errorBuilder: (_, _, _) {
-                      WidgetsBinding.instance.addPostFrameCallback(
-                        (_) => appearance.reportMissingBackground(),
-                      );
-                      return const SizedBox.shrink();
-                    },
-                  ),
-          ),
+          if (preview != null)
+            Image.memory(preview!.bytes, fit: BoxFit.cover)
+          else
+            Image.file(
+              file!,
+              fit: BoxFit.cover,
+              cacheWidth: appearance.backgroundCacheWidth,
+              errorBuilder: (_, _, _) {
+                WidgetsBinding.instance.addPostFrameCallback(
+                  (_) => appearance.reportMissingBackground(),
+                );
+                return const SizedBox.shrink();
+              },
+            ),
           ValueListenableBuilder<double?>(
             valueListenable: appearance.backgroundOpacityPreview,
             builder: (context, dragging, _) {

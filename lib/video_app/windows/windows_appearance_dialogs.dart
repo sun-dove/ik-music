@@ -61,9 +61,6 @@ Future<void> showWindowsBackgroundPicker(
                             File(selection!.files.single.path!),
                           );
                           if (!context.mounted || !dialog.mounted) return;
-                          var soften =
-                              appearance.preferences.value.background?.soften ??
-                              8.0;
                           double? draftOpacity;
                           var applying = false;
                           String? previewError;
@@ -90,7 +87,6 @@ Future<void> showWindowsBackgroundPicker(
                                             child: WindowsBackground(
                                               appearance: appearance,
                                               preview: draft,
-                                              previewSoften: soften,
                                               previewOpacity: draftOpacity,
                                               child: const Center(
                                                 child: Padding(
@@ -127,18 +123,6 @@ Future<void> showWindowsBackgroundPicker(
                                                   .error,
                                             ),
                                           ),
-                                        const Text(WindowsMusicStrings.soften),
-                                        Slider(
-                                          value: soften,
-                                          max: 20,
-                                          divisions: 20,
-                                          label: soften.round().toString(),
-                                          onChanged: applying
-                                              ? null
-                                              : (value) => refresh(
-                                                  () => soften = value,
-                                                ),
-                                        ),
                                       ],
                                     ),
                                   ),
@@ -160,7 +144,13 @@ Future<void> showWindowsBackgroundPicker(
                                             try {
                                               await appearance.applyBackground(
                                                 draft,
-                                                soften: soften,
+                                                soften:
+                                                    appearance
+                                                        .preferences
+                                                        .value
+                                                        .background
+                                                        ?.soften ??
+                                                    8,
                                                 opacity: draftOpacity,
                                               );
                                               if (preview.mounted) {

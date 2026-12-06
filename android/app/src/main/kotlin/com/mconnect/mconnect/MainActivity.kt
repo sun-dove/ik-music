@@ -10,6 +10,7 @@ import android.media.audiofx.AudioEffect
 import android.net.Uri
 import android.os.StrictMode
 import android.os.Build
+import android.provider.MediaStore
 import android.util.Log
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
@@ -32,9 +33,11 @@ class MainActivity : AudioServiceActivity() {
     private val floatingLyricsChannel = "com.mconnect.mconnect/floating_lyrics"
     private val playbackKeepAliveChannel = "com.mconnect.mconnect/playback_keep_alive"
     private val localMusicRequestCode = 4108
+    private val backgroundImageRequestCode = 4110
     private var floatingLyricsController: FloatingLyricsController? = null
     private var playbackKeepAliveController: PlaybackKeepAliveController? = null
     private var pendingLocalMusicResult: MethodChannel.Result? = null
+    private var pendingBackgroundImageResult: MethodChannel.Result? = null
 
     /** The `local_music` channel, kept so the media observer can push events back. */
     private var localMusicMethodChannel: MethodChannel? = null
@@ -88,6 +91,16 @@ class MainActivity : AudioServiceActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.mconnect.mconnect/image_picker",
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "pickImage" -> pickBackgroundImage(result)
+                else -> result.notImplemented()
+            }
+        }
 
         // Stored rather than inlined: the media observer below pushes its
         // `mediaStoreChanged` event back to Dart over this same channel (a
@@ -184,6 +197,10 @@ class MainActivity : AudioServiceActivity() {
             pendingLocalMusicResult = null
             pending.error("ACTIVITY_DESTROYED", "目录选择已中断，请重试", null)
         }
+        pendingBackgroundImageResult?.let { pending ->
+            pendingBackgroundImageResult = null
+            pending.error("ACTIVITY_DESTROYED", "图片选择已中断，请重试", null)
+        }
         pendingKnownIndex = emptyMap()
         // Stops the media-store observer before the engine goes away: leaving it
         // registered would keep a callback into a dead channel, and a pending
@@ -215,6 +232,54 @@ class MainActivity : AudioServiceActivity() {
         // (SafDocumentTreeController.PICK_REQUEST_CODE), so it is asked first
         // and simply reports whether it handled the result.
         if (safDocumentTreeController?.onActivityResult(requestCode, resultCode, data) == true) {
+            return
+        }
+        if (requestCode == backgroundImageRequestCode) {
+            val result = pendingBackgroundImageResult ?: return
+            pendingBackgroundImageResult = null
+            if (resultCode != Activity.RESULT_OK) {
+                result.success(null)
+                return
+            }
+            val uri = data?.data
+            if (uri == null) {
+                result.success(null)
+                return
+            }
+            Thread {
+                var imageFile: File? = null
+                try {
+                    val extension = MimeTypeMap.getSingleton()
+                        .getExtensionFromMimeType(contentResolver.getType(uri))
+                        ?.lowercase()
+                    if (extension !in setOf("jpg", "jpeg", "png", "webp")) {
+                        throw IllegalArgumentException("请选择 JPG、PNG 或 WebP 格式的图片")
+                    }
+                    val selectedFile = File.createTempFile(
+                        "ik-background-",
+                        ".$extension",
+                        cacheDir,
+                    )
+                    imageFile = selectedFile
+                    val input = contentResolver.openInputStream(uri)
+                        ?: throw IllegalStateException("无法读取所选图片")
+                    input.use { source ->
+                        selectedFile.outputStream().use { destination ->
+                            source.copyTo(destination)
+                        }
+                    }
+                    runOnUiThread { result.success(selectedFile.absolutePath) }
+                } catch (error: Exception) {
+                    imageFile?.delete()
+                    runOnUiThread {
+                        result.error(
+                            "IMAGE_PICK_FAILED",
+                            error.message ?: "无法读取所选图片",
+                            null,
+                        )
+                    }
+                }
+            }.start()
             return
         }
         if (requestCode == localMusicRequestCode) {
@@ -279,6 +344,30 @@ class MainActivity : AudioServiceActivity() {
         } catch (e: Exception) {
             pendingLocalMusicResult = null
             result.error("PICKER_FAILED", e.message ?: "Unable to open folder picker", null)
+        }
+    }
+
+    private fun pickBackgroundImage(result: MethodChannel.Result) {
+        if (pendingBackgroundImageResult != null) {
+            result.error("PICKER_BUSY", "图片选择器已打开", null)
+            return
+        }
+        pendingBackgroundImageResult = result
+        val galleryIntent = Intent(Intent.ACTION_PICK).apply {
+            setDataAndType(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "image/*")
+        }
+        try {
+            startActivityForResult(galleryIntent, backgroundImageRequestCode)
+        } catch (_: Exception) {
+            val fallbackIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                type = "image/*"
+            }
+            try {
+                startActivityForResult(fallbackIntent, backgroundImageRequestCode)
+            } catch (error: Exception) {
+                pendingBackgroundImageResult = null
+                result.error("PICKER_FAILED", error.message ?: "无法打开图片选择器", null)
+            }
         }
     }
 
