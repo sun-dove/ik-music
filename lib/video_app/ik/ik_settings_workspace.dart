@@ -1405,6 +1405,28 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
     final selected = mobileFontPicker && ikAndroidFontImport
         ? _systemFont ?? mobileFonts.appFamily
         : _font?.selection.family ?? _systemFont ?? appearance?.fontFamily;
+    Widget? backgroundPreview;
+    if (_background != null && appearance != null) {
+      backgroundPreview = WindowsBackground(
+        appearance: appearance,
+        preview: _background,
+        mobile: widget.mobileSection,
+        child: const Center(
+          child: Text(
+            IkWorkspaceStrings.fontSample,
+            style: TextStyle(fontSize: 20),
+          ),
+        ),
+      );
+      if (widget.mobileSection) {
+        backgroundPreview = FittedBox(
+          child: SizedBox.fromSize(
+            size: MediaQuery.sizeOf(context),
+            child: backgroundPreview,
+          ),
+        );
+      }
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1737,17 +1759,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                         width: widget.mobileSection
                             ? 240 * MediaQuery.sizeOf(context).aspectRatio
                             : double.infinity,
-                        child: WindowsBackground(
-                          appearance: appearance!,
-                          preview: _background,
-                          mobile: widget.mobileSection,
-                          child: const Center(
-                            child: Text(
-                              IkWorkspaceStrings.fontSample,
-                              style: TextStyle(fontSize: 20),
-                            ),
-                          ),
-                        ),
+                        child: backgroundPreview,
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -1759,7 +1771,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                           _busy.contains('background')
                               ? null
                               : () => _run('background', () async {
-                                  await appearance.applyBackground(
+                                  await appearance!.applyBackground(
                                     _background!,
                                   );
                                   _background = null;

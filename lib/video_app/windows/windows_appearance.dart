@@ -98,7 +98,7 @@ class WindowsAppearance extends ChangeNotifier {
       (brightness == Brightness.dark
               ? const Color(0xFF17171C)
               : const Color(0xFFF6F3F8))
-          .withValues(alpha: .64);
+          .withValues(alpha: .72);
   void _preferencesChanged() => notifyListeners();
 
   Future<void> initialize() async {
@@ -529,7 +529,7 @@ class WindowsBackground extends StatelessWidget {
     final savedSoften = preview == null
         ? appearance.preferences.value.background?.soften ?? 8
         : 8.0;
-    final soften = mobile ? savedSoften / 3 : savedSoften;
+    final soften = mobile ? savedSoften * 2 : savedSoften;
     final background = Stack(
       fit: StackFit.expand,
       children: [
