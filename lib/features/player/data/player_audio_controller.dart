@@ -85,20 +85,30 @@ class JustAudioController
          loudnessEnhancer ?? createAndroidLoudnessEnhancerForPlatform(),
        );
 
+  JustAudioController.managedAudioFocus()
+    : this._(
+        null,
+        createAndroidEqualizerForPlatform(),
+        createAndroidLoudnessEnhancerForPlatform(),
+        handleAudioSessionActivation: false,
+      );
+
   JustAudioController._(
     AudioPlayer? player,
     AndroidEqualizer? equalizer,
-    AndroidLoudnessEnhancer? loudnessEnhancer,
-  ) : _equalizer = equalizer,
-      _loudnessEnhancer = loudnessEnhancer,
-      _player =
-          player ??
-          AudioPlayer(
-            audioPipeline: _androidAudioPipeline(
-              equalizer: equalizer,
-              loudnessEnhancer: loudnessEnhancer,
-            ),
-          );
+    AndroidLoudnessEnhancer? loudnessEnhancer, {
+    bool handleAudioSessionActivation = true,
+  }) : _equalizer = equalizer,
+       _loudnessEnhancer = loudnessEnhancer,
+       _player =
+           player ??
+           AudioPlayer(
+             handleAudioSessionActivation: handleAudioSessionActivation,
+             audioPipeline: _androidAudioPipeline(
+               equalizer: equalizer,
+               loudnessEnhancer: loudnessEnhancer,
+             ),
+           );
 
   AudioPlayer get player => _player;
 

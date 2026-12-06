@@ -15,6 +15,7 @@ import 'package:path_provider/path_provider.dart';
 import 'core/diagnostics/diagnostics_service.dart';
 import 'core/network/platform_http.dart';
 import 'features/player/data/background_audio_initializer.dart';
+import 'features/player/data/playback_notification_service.dart';
 import 'features/player/data/player_playback_memory_store.dart';
 import 'features/player/presentation/providers/player_provider.dart';
 import 'features/floating_lyrics/presentation/providers/floating_lyrics_provider.dart';
@@ -130,10 +131,15 @@ Future<void> main() async {
       ? DiagnosticsService.instance
       : DiagnosticsService(directoryProvider: () async => windowsStorage);
   await diagnostics.initialize();
+  final preferences = VideoPreferences(settings);
+  if (PlatformUtils.isAndroid) {
+    await AudioServicePlayerController.instance.setAllowConcurrentPlayback(
+      preferences.allowConcurrentPlayback,
+    );
+  }
   await BackgroundAudioInitializer.initializeVideoMusic(
     diagnostics: diagnostics,
   );
-  final preferences = VideoPreferences(settings);
   await preferences.loadCustomSource();
   await preferences.loadLxSource();
   final useBalancedPlayback =

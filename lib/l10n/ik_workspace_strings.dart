@@ -10,6 +10,7 @@ abstract final class IkWorkspaceStrings {
   static const connect = '连接账号';
   static const sync = '同步收藏';
   static const audio = '播放与音效';
+  static const allowConcurrentPlayback = '允许与其他应用同时播放';
   static const appearance = '外观';
   static const sources = '音源';
   static const downloads = '下载与缓存';

@@ -93,4 +93,9 @@ class VideoPreferences {
   );
   String get theme => box.get('video.theme', defaultValue: 'light') as String;
   Future<void> setTheme(String value) => box.put('video.theme', value);
+
+  bool get allowConcurrentPlayback =>
+      box.get('video.allowConcurrentPlayback') == true;
+  Future<void> setAllowConcurrentPlayback(bool value) =>
+      box.put('video.allowConcurrentPlayback', value);
 }

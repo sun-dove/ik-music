@@ -1,3 +1,6 @@
+// audio_session 0.1.25 将耳机等输出设备的强类型枚举标为实验性。
+// ignore_for_file: experimental_member_use
+
 import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
@@ -101,18 +104,16 @@ class AudioServicePlayerController
         ImpulsePresetCapable,
         ImpulseImportCapable,
         IkPlaybackClockBackend {
-  AudioServicePlayerController._({
-    MconnectAudioHandler? handler,
-    PlayerAudioController Function()? audioControllerFactory,
-  }) : _handler = handler ?? MconnectAudioHandler(),
-       _audioControllerFactory =
-           audioControllerFactory ?? (() => JustAudioController());
+  AudioServicePlayerController._();
 
   static final AudioServicePlayerController instance =
       AudioServicePlayerController._();
 
-  final MconnectAudioHandler _handler;
-  final PlayerAudioController Function() _audioControllerFactory;
+  final _handler = MconnectAudioHandler();
+  bool? _allowConcurrentPlayback;
+  Completer<void>? _pendingFocusChange;
+  int _playRequest = 0;
+  StreamSubscription<AudioDevicesChangedEvent>? _deviceChanges;
   PlayerAudioController? _audioController;
   AudioFocusDiagnosticsObserver? _focusObserver;
   bool _initialized = false;
@@ -220,12 +221,50 @@ class AudioServicePlayerController
   PlayerAudioController _ensureAudioController() {
     final existing = _audioController;
     if (existing != null) return existing;
-    final controller = _audioControllerFactory();
+    final controller = _allowConcurrentPlayback == null
+        ? JustAudioController()
+        : JustAudioController.managedAudioFocus();
     _audioController = controller;
     _handler.bindAudioController(controller);
     _observeSession(controller);
     return controller;
   }
+
+  Future<void> _withAudioFocus(Future<void> Function() action) async {
+    final previous = _pendingFocusChange;
+    final current = Completer<void>();
+    _pendingFocusChange = current;
+    try {
+      if (previous != null) await previous.future;
+      await action();
+    } finally {
+      if (identical(_pendingFocusChange, current)) _pendingFocusChange = null;
+      current.complete();
+    }
+  }
+
+  static Future<bool> _requestAudioFocus() async {
+    final session = await AudioSession.instance;
+    if (await session.setActive(true)) return true;
+    // audio_session 会缓存被拒绝的请求，先释放才能在下次播放时重试。
+    await session.setActive(false);
+    return false;
+  }
+
+  Future<void> setAllowConcurrentPlayback(bool allow) =>
+      _withAudioFocus(() async {
+        if (_allowConcurrentPlayback == allow) return;
+        final controller = _audioController;
+        if (controller != null) {
+          if (allow) {
+            final session = await AudioSession.instance;
+            if (!await session.setActive(false)) throw StateError('释放音频焦点失败');
+          } else if (controller.playing && !await _requestAudioFocus()) {
+            throw StateError('未获得音频焦点');
+          }
+        }
+        _allowConcurrentPlayback = allow;
+      });
 
   @override
   Future<void> initialize({DiagnosticsService? diagnostics}) =>
@@ -242,6 +281,18 @@ class AudioServicePlayerController
     try {
       final session = await AudioSession.instance;
       await session.configure(const AudioSessionConfiguration.music());
+      if (_allowConcurrentPlayback != null) {
+        // Android 仅在持有音频焦点时发送 audio_session 的拔耳机通知。
+        _deviceChanges ??= session.devicesChangedEventStream.listen((change) {
+          if (_allowConcurrentPlayback != true ||
+              _audioController?.playing != true) {
+            return;
+          }
+          if (change.devicesRemoved.any(_isPersonalAudioOutput)) {
+            unawaited(pause());
+          }
+        });
+      }
       _focusObserver = AudioFocusDiagnosticsObserver(
         interruptionStream: session.interruptionEventStream,
         becomingNoisyStream: session.becomingNoisyEventStream,
@@ -263,6 +314,19 @@ class AudioServicePlayerController
       debugPrint('PlaybackNotificationService initialize failed: $error');
       diagnostics?.recordError('audio_service_player.initialize', error, stack);
     }
+  }
+
+  static bool _isPersonalAudioOutput(AudioDevice device) {
+    // audio_session 0.1.25 的设备类型标为实验性，支持的类型按固定依赖枚举。
+    const personalOutputs = {
+      AudioDeviceType.wiredHeadset,
+      AudioDeviceType.wiredHeadphones,
+      AudioDeviceType.bluetoothA2dp,
+      AudioDeviceType.bluetoothLe,
+      AudioDeviceType.usbAudio,
+      AudioDeviceType.hearingAid,
+    };
+    return device.isOutput && personalOutputs.contains(device.type);
   }
 
   @override
@@ -320,16 +384,36 @@ class AudioServicePlayerController
       _ensureAudioController().playerStateStream;
 
   @override
-  Future<void> stop() => _ensureAudioController().stop();
+  Future<void> stop() {
+    _playRequest++;
+    return _ensureAudioController().stop();
+  }
 
   @override
   Future<void> setUrl(String url) => _ensureAudioController().setUrl(url);
 
   @override
-  Future<void> play() => _ensureAudioController().play();
+  Future<void> play() async {
+    final controller = _ensureAudioController();
+    if (_allowConcurrentPlayback == null) return controller.play();
+    final request = ++_playRequest;
+    Future<void>? playback;
+    await _withAudioFocus(() async {
+      if (request != _playRequest || controller.playing) return;
+      if (_allowConcurrentPlayback == false && !await _requestAudioFocus()) {
+        return;
+      }
+      if (request == _playRequest) playback = controller.play();
+    });
+    // just_audio 的 play 在暂停或结束时完成，不应阻塞后续焦点切换。
+    await playback;
+  }
 
   @override
-  Future<void> pause() => _ensureAudioController().pause();
+  Future<void> pause() {
+    _playRequest++;
+    return _ensureAudioController().pause();
+  }
 
   @override
   Future<void> seek(Duration position) =>
@@ -367,6 +451,7 @@ class AudioServicePlayerController
 
   @override
   Future<void> dispose() async {
+    _playRequest++;
     await _focusObserver?.dispose();
     _focusObserver = null;
     final controller = _audioController;

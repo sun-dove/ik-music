@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -65,6 +64,7 @@ Future<void> showWindowsBackgroundPicker(
                           var soften =
                               appearance.preferences.value.background?.soften ??
                               8.0;
+                          double? draftOpacity;
                           var applying = false;
                           String? previewError;
                           final applied = await showDialog<bool>(
@@ -87,47 +87,37 @@ Future<void> showWindowsBackgroundPicker(
                                           child: SizedBox(
                                             height: 240,
                                             width: 560,
-                                            child: Stack(
-                                              fit: StackFit.expand,
-                                              children: [
-                                                ImageFiltered(
-                                                  imageFilter:
-                                                      ui.ImageFilter.blur(
-                                                        sigmaX: soften,
-                                                        sigmaY: soften,
-                                                      ),
-                                                  child: Image.memory(
-                                                    draft.bytes,
-                                                    fit: BoxFit.cover,
-                                                  ),
-                                                ),
-                                                ColoredBox(
-                                                  color:
-                                                      WindowsAppearance.backgroundOverlay(
-                                                        Theme.of(preview)
-                                                            .brightness,
-                                                      ),
-                                                ),
-                                                const Center(
-                                                  child: Padding(
-                                                    padding: EdgeInsets.all(18),
-                                                    child: Text(
-                                                      WindowsMusicStrings
-                                                          .fontSample,
-                                                      textAlign:
-                                                          TextAlign.center,
-                                                      style: TextStyle(
-                                                        fontSize: 20,
-                                                        height: 1.6,
-                                                      ),
+                                            child: WindowsBackground(
+                                              appearance: appearance,
+                                              preview: draft,
+                                              previewSoften: soften,
+                                              previewOpacity: draftOpacity,
+                                              child: const Center(
+                                                child: Padding(
+                                                  padding: EdgeInsets.all(18),
+                                                  child: Text(
+                                                    WindowsMusicStrings
+                                                        .fontSample,
+                                                    textAlign: TextAlign.center,
+                                                    style: TextStyle(
+                                                      fontSize: 20,
+                                                      height: 1.6,
                                                     ),
                                                   ),
                                                 ),
-                                              ],
+                                              ),
                                             ),
                                           ),
                                         ),
                                         const SizedBox(height: 12),
+                                        BackgroundOpacitySlider(
+                                          appearance: appearance,
+                                          enabled: !applying,
+                                          draftValue: draftOpacity,
+                                          onDraftChanged: (value) => refresh(
+                                            () => draftOpacity = value,
+                                          ),
+                                        ),
                                         if (previewError != null)
                                           Text(
                                             previewError!,
@@ -171,6 +161,7 @@ Future<void> showWindowsBackgroundPicker(
                                               await appearance.applyBackground(
                                                 draft,
                                                 soften: soften,
+                                                opacity: draftOpacity,
                                               );
                                               if (preview.mounted) {
                                                 Navigator.pop(preview, true);
@@ -211,6 +202,21 @@ Future<void> showWindowsBackgroundPicker(
                 icon: const Icon(Icons.add_photo_alternate_outlined),
                 label: const Text(WindowsMusicStrings.chooseImage),
               ),
+              if (appearance.backgroundFile != null)
+                BackgroundOpacitySlider(
+                  appearance: appearance,
+                  enabled: !busy,
+                  onChangeEnd: (value) async {
+                    setState(() => busy = true);
+                    try {
+                      await appearance.setBackgroundOpacity(value);
+                    } catch (error) {
+                      if (dialog.mounted) _notice(messenger, error);
+                    } finally {
+                      if (dialog.mounted) setState(() => busy = false);
+                    }
+                  },
+                ),
               TextButton(
                 onPressed: busy
                     ? null

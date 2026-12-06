@@ -149,6 +149,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
   final _busy = <String>{};
   final _errors = <String, String>{};
   BackgroundDraft? _background;
+  double? _draftBackgroundOpacity;
   FontDraft? _font;
   String? _systemFont;
   String? _backupRaw, _backupStatus;
@@ -787,6 +788,29 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
     ];
     final playback = IkSettingCard(
       children: [
+        if (widget.mobileSection && PlatformUtils.isAndroid)
+          _row(
+            IkWorkspaceStrings.allowConcurrentPlayback,
+            Switch(
+              value: widget.preferences.allowConcurrentPlayback,
+              onChanged: _busy.contains('mixPlayback')
+                  ? null
+                  : (value) => _run('mixPlayback', () async {
+                      final audioService =
+                          AudioServicePlayerController.instance;
+                      await audioService.setAllowConcurrentPlayback(value);
+                      try {
+                        await widget.preferences.setAllowConcurrentPlayback(
+                          value,
+                        );
+                      } catch (_) {
+                        await audioService.setAllowConcurrentPlayback(!value);
+                        rethrow;
+                      }
+                    }),
+            ),
+            key: 'mixPlayback',
+          ),
         if (_refinedMobile && PlatformUtils.isAndroid)
           _row(
             IkImpulseStrings.systemEffects,
@@ -1410,6 +1434,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
       backgroundPreview = WindowsBackground(
         appearance: appearance,
         preview: _background,
+        previewOpacity: _draftBackgroundOpacity,
         mobile: widget.mobileSection,
         child: const Center(
           child: Text(
@@ -1741,12 +1766,32 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                         final draft = await appearance.prepareBackground(
                           File(selection!.files.single.path!),
                         );
-                        if (mounted) setState(() => _background = draft);
+                        if (mounted) {
+                          setState(() {
+                            _background = draft;
+                            _draftBackgroundOpacity = null;
+                          });
+                        }
                       }),
               ),
               description: IkWorkspaceStrings.backgroundHint,
               key: 'background',
             ),
+            if (appearance != null &&
+                (_background != null || appearance.backgroundFile != null))
+              BackgroundOpacitySlider(
+                appearance: appearance,
+                mobile: widget.mobileSection,
+                enabled: !_busy.contains('background'),
+                draftValue: _draftBackgroundOpacity,
+                onDraftChanged: _background == null
+                    ? null
+                    : (v) => setState(() => _draftBackgroundOpacity = v),
+                onChangeEnd: (v) => _run(
+                  'background',
+                  () => appearance.setBackgroundOpacity(v),
+                ),
+              ),
             if (_background != null)
               Padding(
                 padding: const EdgeInsets.all(20),
@@ -1773,6 +1818,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                               : () => _run('background', () async {
                                   await appearance!.applyBackground(
                                     _background!,
+                                    opacity: _draftBackgroundOpacity,
                                   );
                                   _background = null;
                                 }),

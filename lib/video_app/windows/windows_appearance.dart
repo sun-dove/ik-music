@@ -44,6 +44,7 @@ class WindowsAppearance extends ChangeNotifier {
   final int? backgroundCacheWidth;
   List<String> fonts = const [];
   File? backgroundFile;
+  final backgroundOpacityPreview = ValueNotifier<double?>(null);
   String? _fontFamily;
   DesktopFailure? backgroundError, fontError, nativeError;
   bool nativeAvailable = false;
@@ -99,6 +100,33 @@ class WindowsAppearance extends ChangeNotifier {
               ? const Color(0xFF17171C)
               : const Color(0xFFF6F3F8))
           .withValues(alpha: .72);
+  double imageOpacity(Brightness brightness, {bool mobile = false}) {
+    final overlay = mobile
+        ? mobileBackgroundOverlay(brightness)
+        : backgroundOverlay(brightness);
+    return preferences.value.background?.opacity ?? 1 - overlay.a;
+  }
+
+  Future<void> setBackgroundOpacity(double opacity) async {
+    final current = preferences.value.background;
+    try {
+      if (current == null || current.opacity == opacity) return;
+      await preferences.update(
+        preferences.value.copyWith(
+          background: BackgroundSelection(
+            file: current.file,
+            soften: current.soften,
+            opacity: opacity.clamp(0.0, 1.0),
+          ),
+        ),
+      );
+    } finally {
+      if (!_disposed && backgroundOpacityPreview.value == opacity) {
+        backgroundOpacityPreview.value = null;
+      }
+    }
+  }
+
   void _preferencesChanged() => notifyListeners();
 
   Future<void> initialize() async {
@@ -293,6 +321,7 @@ class WindowsAppearance extends ChangeNotifier {
   Future<void> applyBackground(
     BackgroundDraft draft, {
     double soften = 8,
+    double? opacity,
   }) async {
     final old = preferences.value.background?.file;
     final file = await _saveAsset(draft.bytes, 'background', draft.extension);
@@ -302,6 +331,9 @@ class WindowsAppearance extends ChangeNotifier {
           background: BackgroundSelection(
             file: p.basename(file.path),
             soften: soften,
+            opacity:
+                opacity?.clamp(0.0, 1.0) ??
+                preferences.value.background?.opacity,
           ),
         ),
       );
@@ -310,6 +342,7 @@ class WindowsAppearance extends ChangeNotifier {
       rethrow;
     }
     backgroundFile = file;
+    backgroundOpacityPreview.value = null;
     backgroundError = null;
     notifyListeners();
     await _removeAsset(old);
@@ -319,6 +352,7 @@ class WindowsAppearance extends ChangeNotifier {
     final old = preferences.value.background?.file;
     await preferences.update(preferences.value.copyWith(clearBackground: true));
     backgroundFile = null;
+    backgroundOpacityPreview.value = null;
     backgroundError = null;
     notifyListeners();
     await _removeAsset(old);
@@ -505,6 +539,7 @@ class WindowsAppearance extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    backgroundOpacityPreview.dispose();
     preferences.removeListener(_preferencesChanged);
     super.dispose();
   }
@@ -517,18 +552,22 @@ class WindowsBackground extends StatelessWidget {
     required this.child,
     this.mobile = false,
     this.preview,
+    this.previewOpacity,
+    this.previewSoften,
   });
   final WindowsAppearance appearance;
   final Widget child;
   final bool mobile;
   final BackgroundDraft? preview;
+  final double? previewOpacity, previewSoften;
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    final brightness = Theme.of(context).brightness;
+    final dark = brightness == Brightness.dark;
     final file = appearance.backgroundFile;
     final savedSoften = preview == null
         ? appearance.preferences.value.background?.soften ?? 8
-        : 8.0;
+        : previewSoften ?? 8.0;
     final soften = mobile ? savedSoften * 2 : savedSoften;
     final background = Stack(
       fit: StackFit.expand,
@@ -553,14 +592,17 @@ class WindowsBackground extends StatelessWidget {
                     },
                   ),
           ),
-          ColoredBox(
-            color: mobile
-                ? WindowsAppearance.mobileBackgroundOverlay(
-                    Theme.of(context).brightness,
-                  )
-                : WindowsAppearance.backgroundOverlay(
-                    Theme.of(context).brightness,
-                  ),
+          ValueListenableBuilder<double?>(
+            valueListenable: appearance.backgroundOpacityPreview,
+            builder: (context, dragging, _) {
+              final opacity =
+                  (preview == null ? dragging : previewOpacity) ??
+                  appearance.imageOpacity(brightness, mobile: mobile);
+              return ColoredBox(
+                color: WindowsAppearance.backgroundOverlay(brightness)
+                    .withValues(alpha: 1 - opacity),
+              );
+            },
           ),
         ],
         child,
@@ -575,4 +617,71 @@ class WindowsBackground extends StatelessWidget {
           )
         : background;
   }
+}
+
+class BackgroundOpacitySlider extends StatelessWidget {
+  const BackgroundOpacitySlider({
+    super.key,
+    required this.appearance,
+    this.mobile = false,
+    this.enabled = true,
+    this.draftValue,
+    this.onDraftChanged,
+    this.onChangeEnd,
+  });
+
+  final WindowsAppearance appearance;
+  final bool mobile, enabled;
+  final double? draftValue;
+  final ValueChanged<double>? onDraftChanged, onChangeEnd;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<double?>(
+    valueListenable: appearance.backgroundOpacityPreview,
+    builder: (context, dragging, _) {
+      final opacity =
+          (onDraftChanged == null ? dragging : draftValue) ??
+          appearance.imageOpacity(Theme.of(context).brightness, mobile: mobile);
+      final percent = '${(opacity * 100).round()}%';
+      return Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: mobile ? 12 : 20,
+          vertical: 4,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 400),
+              child: Row(
+                children: [
+                  const Expanded(child: Text(WindowsMusicStrings.imageOpacity)),
+                  const SizedBox(width: 8),
+                  Text(percent),
+                ],
+              ),
+            ),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 400),
+              child: Semantics(
+                label: WindowsMusicStrings.imageOpacity,
+                child: Slider(
+                  value: opacity,
+                  divisions: 100,
+                  label: percent,
+                  onChanged: enabled
+                      ? onDraftChanged ??
+                            (v) => appearance.backgroundOpacityPreview.value = v
+                      : null,
+                  onChangeEnd: enabled && onDraftChanged == null
+                      ? onChangeEnd
+                      : null,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
 }

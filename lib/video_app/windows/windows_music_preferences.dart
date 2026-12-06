@@ -28,14 +28,27 @@ class DesktopConfigurationException implements Exception {
 
 @immutable
 class BackgroundSelection {
-  const BackgroundSelection({required this.file, this.soften = 8});
+  const BackgroundSelection({
+    required this.file,
+    this.soften = 8,
+    this.opacity,
+  });
   final String file;
   final double soften;
-  Map<String, dynamic> toJson() => {'file': file, 'soften': soften};
+  final double? opacity;
+  Map<String, dynamic> toJson() => {
+    'file': file,
+    'soften': soften,
+    if (opacity != null) 'opacity': opacity,
+  };
   factory BackgroundSelection.fromJson(Map<String, dynamic> json) =>
       BackgroundSelection(
         file: json['file'] as String,
         soften: (json['soften'] as num? ?? 8).toDouble().clamp(0, 20),
+        opacity: switch (json['opacity']) {
+          final num n when n.isFinite => n.toDouble().clamp(0.0, 1.0),
+          _ => null,
+        },
       );
 }
 

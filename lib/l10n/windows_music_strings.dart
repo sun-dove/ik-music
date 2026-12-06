@@ -18,6 +18,7 @@ abstract final class WindowsMusicStrings {
   static const chooseImage = '选择背景图片';
   static const backgroundPreview = '预览背景';
   static const soften = '背景柔化';
+  static const imageOpacity = '背景图片不透明度';
   static const font = '更换字体';
   static const defaultFont = '默认字体';
   static const yaHeiAlias = '微软雅黑';
