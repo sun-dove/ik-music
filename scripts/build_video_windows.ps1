@@ -41,7 +41,7 @@ try {
     $bundle = Join-Path $buildRoot ('build/ik-bundles/' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $bundle -Force | Out-Null
     foreach ($file in Get-ChildItem -LiteralPath $compiledBundle -File) {
-        if ($file.Extension -eq '.dll' -or $file.Name -eq 'yueyin_music.exe') { Copy-Item -LiteralPath $file.FullName -Destination $bundle }
+        if ($file.Extension -eq '.dll' -or $file.Name -eq 'ik_music.exe') { Copy-Item -LiteralPath $file.FullName -Destination $bundle }
     }
     Copy-Item -LiteralPath (Join-Path $compiledBundle 'data') -Destination (Join-Path $bundle 'data') -Recurse
     if ($SpatialAudioDll) {
@@ -53,7 +53,7 @@ try {
     if ($AudioWorker) {
         Copy-Item -LiteralPath $AudioWorker -Destination (Join-Path $bundle 'ik_kugou_worker.exe')
     }
-    foreach ($required in @('yueyin_music.exe', 'flutter_windows.dll', 'data/flutter_assets/AssetManifest.bin')) {
+    foreach ($required in @('ik_music.exe', 'flutter_windows.dll', 'data/flutter_assets/AssetManifest.bin')) {
         if (-not (Test-Path -LiteralPath (Join-Path $bundle $required))) { throw "Windows产物缺少 $required" }
     }
     Copy-Item -LiteralPath (Join-Path $projectRoot 'windows/runner/resources/yueyin_icon.ico') -Destination (Join-Path $bundle 'ik.ico') -Force

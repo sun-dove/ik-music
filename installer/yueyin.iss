@@ -4,7 +4,8 @@
   #undef MyAppName
   #define MyAppName GateAppName
 #endif
-#define MyAppExeName "yueyin_music.exe"
+#define MyAppExeName "ik_music.exe"
+#define PreviousAppExeName "yueyin_music.exe"
 #ifndef MyAppSourceDir
 #define MyAppSourceDir "..\build\windows\x64\runner\Release"
 #endif
@@ -19,7 +20,7 @@ AppId={{{#MyAppId}}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher=IK Music Contributors
-AppPublisherURL=https://github.com/sun-dove/yueyin-music
+AppPublisherURL=https://github.com/sun-dove/ik-music
 DefaultDirName={localappdata}\Programs\ik-music
 ; 普通单EXE升级保留原目录；迁移脚本先正常卸载旧登记后用 /DIR 指定新位置。
 UsePreviousAppDir=yes
@@ -33,6 +34,9 @@ OutputDir={#MyOutputDir}
 OutputBaseFilename=ik-Setup-{#MyAppVersion}-x64
 SetupIconFile=..\windows\runner\resources\yueyin_icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
+UninstallDisplayName={#MyAppName}
+CloseApplications=yes
+RestartApplications=no
 LicenseFile=..\LICENSE
 Compression=lzma2
 SolidCompression=yes
@@ -46,6 +50,8 @@ Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.i
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 [Files]
 Source: "{#MyAppSourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+[InstallDelete]
+Type: files; Name: "{app}\{#PreviousAppExeName}"
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\ik.ico"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\ik.ico"; Tasks: desktopicon
@@ -82,15 +88,39 @@ begin
   try
     Shell := CreateOleObject('WScript.Shell');
     Shortcut := Shell.CreateShortcut(ShortcutPath);
-    if CompareText(Shortcut.TargetPath, ExpandConstant('{app}\{#MyAppExeName}')) = 0 then
+    if (CompareText(Shortcut.TargetPath, ExpandConstant('{app}\{#MyAppExeName}')) = 0) or
+       (CompareText(Shortcut.TargetPath, ExpandConstant('{app}\{#PreviousAppExeName}')) = 0) then
       DeleteFile(ShortcutPath);
   except
     Log('旧快捷方式目标无法核对，保留该文件。');
   end;
 end;
 
+procedure UpdateExistingDesktopShortcut();
+var
+  ShortcutPath: String;
+  Shell, Shortcut: Variant;
+begin
+  ShortcutPath := ExpandConstant('{autodesktop}\{#MyAppName}.lnk');
+  if not FileExists(ShortcutPath) then Exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Shortcut := Shell.CreateShortcut(ShortcutPath);
+    if CompareText(Shortcut.TargetPath, ExpandConstant('{app}\{#PreviousAppExeName}')) = 0 then begin
+      Shortcut.TargetPath := ExpandConstant('{app}\{#MyAppExeName}');
+      Shortcut.WorkingDirectory := ExpandConstant('{app}');
+      Shortcut.IconLocation := ExpandConstant('{app}\ik.ico') + ',0';
+      Shortcut.Save();
+    end;
+  except
+    Log('已有桌面快捷方式无法更新。');
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+  if CurStep = ssPostInstall then
+    UpdateExistingDesktopShortcut();
 #ifndef GateAppName
   if CurStep = ssPostInstall then begin
     RemovePreviousBrandShortcut(ExpandConstant('{autodesktop}\ik.lnk'));

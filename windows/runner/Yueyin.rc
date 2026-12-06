@@ -22,9 +22,10 @@ BEGIN
       VALUE "CompanyName", "sun-dove" "\0"
       VALUE "FileDescription", IK_APP_NAME "\0"
       VALUE "FileVersion", VERSION_AS_STRING "\0"
-      VALUE "InternalName", "yueyin_music" "\0"
+      VALUE "InternalName", "ik_music" "\0"
       VALUE "LegalCopyright", "IK Music contributors; Mconnect and third-party notices retained." "\0"
-      VALUE "OriginalFilename", "yueyin_music.exe" "\0"
+      VALUE "OriginalFilename", "ik_music.exe" "\0"
+      // path_provider_windows 根据 CompanyName/ProductName 定位已有用户数据。
       VALUE "ProductName", "YueyinMusic" "\0"
       VALUE "ProductVersion", VERSION_AS_STRING "\0"
     END
