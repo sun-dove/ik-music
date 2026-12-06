@@ -87,6 +87,7 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
           final songs = data.songs;
           return IkFilterableTrackList(
             key: ValueKey(_key),
+            enableFilter: false,
             songs: songs,
             builder: (matches) => RefreshIndicator(
               onRefresh: () async => ref.invalidate(albumDetailProvider(_key)),

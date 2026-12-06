@@ -155,10 +155,12 @@ class IkFilterableTrackList extends StatefulWidget {
     super.key,
     required this.songs,
     required this.builder,
+    this.enableFilter = true,
   });
 
   final List<Song> songs;
   final Widget Function(List<int>? matches) builder;
+  final bool enableFilter;
 
   @override
   State<IkFilterableTrackList> createState() => _IkFilterableTrackListState();
@@ -172,12 +174,14 @@ class IkTrackTableSliver extends StatefulWidget {
     required this.rowBuilder,
     this.inset = 16,
     this.filterLeading,
+    this.enableFilter = true,
   });
 
   final List<Song> songs;
   final IndexedWidgetBuilder rowBuilder;
   final double inset;
   final Widget? filterLeading;
+  final bool enableFilter;
 
   @override
   State<IkTrackTableSliver> createState() => _IkTrackTableSliverState();
@@ -188,7 +192,8 @@ class _IkTrackTableSliverState extends State<IkTrackTableSliver> {
 
   @override
   Widget build(BuildContext context) {
-    final filterTracks = IkSongTableScope.trackFilteringEnabled(context);
+    final filterTracks =
+        widget.enableFilter && IkSongTableScope.trackFilteringEnabled(context);
     final matches = filterTracks
         ? ikMatchingTrackIndices(widget.songs, _query)
         : null;
@@ -244,7 +249,8 @@ class _IkFilterableTrackListState extends State<IkFilterableTrackList> {
 
   @override
   Widget build(BuildContext context) {
-    if (!IkSongTableScope.trackFilteringEnabled(context) ||
+    if (!widget.enableFilter ||
+        !IkSongTableScope.trackFilteringEnabled(context) ||
         widget.songs.isEmpty) {
       return widget.builder(null);
     }

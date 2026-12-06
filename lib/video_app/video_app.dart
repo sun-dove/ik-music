@@ -2120,29 +2120,36 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
   );
 
   Widget _mobileSettingsPage(String section) {
-    return Scaffold(
-      key: ValueKey('ik-mobile-settings-section-$section'),
-      appBar: AppBar(
-        title: Text(
-          IkMobileStrings.sections[section] ?? IkWorkspaceStrings.settings,
-        ),
-      ),
-      body: SafeArea(
-        top: false,
-        child: IkSettingsWorkspace.mobile(
-          preferences: widget.preferences,
-          unified: _unifiedPreferences,
-          appearance: widget.mobileAppearance ?? widget.windowsAppearance,
-          initialSection: section,
-          refinedLyrics: widget.quickExperienceRefinements,
-          onThemeChanged: widget.onThemeChanged,
-          onAccount: _account,
-          onSync: (platform) =>
-              _sync(platform, showResult: platform == PlatformType.kugou),
-          onSources: _customSource,
-          onDirectory: _directory,
-          onDownloads: _downloads,
-          onCache: () => context.push('/offline-cache'),
+    return Builder(
+      builder: (pageContext) => Theme(
+        data: ikAndroidPagePreviewEnabled
+            ? IkTheme.mobileSettings(Theme.of(pageContext))
+            : Theme.of(pageContext),
+        child: Scaffold(
+          key: ValueKey('ik-mobile-settings-section-$section'),
+          appBar: AppBar(
+            title: Text(
+              IkMobileStrings.sections[section] ?? IkWorkspaceStrings.settings,
+            ),
+          ),
+          body: SafeArea(
+            top: false,
+            child: IkSettingsWorkspace.mobile(
+              preferences: widget.preferences,
+              unified: _unifiedPreferences,
+              appearance: widget.mobileAppearance ?? widget.windowsAppearance,
+              initialSection: section,
+              refinedLyrics: widget.quickExperienceRefinements,
+              onThemeChanged: widget.onThemeChanged,
+              onAccount: _account,
+              onSync: (platform) =>
+                  _sync(platform, showResult: platform == PlatformType.kugou),
+              onSources: _customSource,
+              onDirectory: _directory,
+              onDownloads: _downloads,
+              onCache: () => context.push('/offline-cache'),
+            ),
+          ),
         ),
       ),
     );
@@ -3201,19 +3208,29 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
   Future<void> _sourceCollection() async {
     final settings = widget.sourceSettings!;
     final engine = widget.sourceEngine!;
+    final updater = ikAndroidPagePreviewEnabled
+        ? ref.read(ikSourceUpdaterProvider)
+        : null;
     final localBridge = ikAndroidPagePreviewEnabled
         ? ref.read(ikLocalLxSourceBridgeProvider)
         : null;
     final dio = createLxDio();
     try {
-      await _pushContent<void>(
-        (_) => widget.expandedPlatforms
+      await _pushContent<void>((_) {
+        final page = widget.expandedPlatforms
             ? IkSourceEditingScope(
                 child:
                     (widget.mobileExperience
                     ? SourceManagerPage.mobile
                     : SourceManagerPage.new)(
                       modernPolicyMenu: widget.workspacePageRefinements,
+                      updatePanel: updater == null
+                          ? null
+                          : IkSourceUpdatePanel(updater: updater),
+                      onCheckUpdates: updater?.checkDraftUpdates,
+                      onUpdateAll: updater?.updateAll,
+                      onUpdateEntry: updater?.updateEntry,
+                      updateStatus: updater?.statusFor,
                       initial: settings.value,
                       warning: settings.loadError,
                       localImportPanel: localBridge == null
@@ -3240,7 +3257,11 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
                         await engine.inspect(config.script, cancelToken: token);
                       },
                       onSave: (value) async {
-                        await settings.save(value);
+                        if (updater == null) {
+                          await settings.save(value);
+                        } else {
+                          await updater.saveDraft(value);
+                        }
                         widget.onCustomSourceChanged?.call();
                         if (mounted) {
                           setState(() {});
@@ -3274,8 +3295,16 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
                   _contentNavigator.pop();
                   unawaited(_httpCustomSource());
                 },
-              ),
-      );
+              );
+        return widget.mobileExperience && ikAndroidPagePreviewEnabled
+            ? Builder(
+                builder: (pageContext) => Theme(
+                  data: IkTheme.mobileSettings(Theme.of(pageContext)),
+                  child: page,
+                ),
+              )
+            : page;
+      });
     } finally {
       dio.close(force: true);
     }

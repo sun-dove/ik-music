@@ -377,6 +377,7 @@ class _RecommendationsPageState extends ConsumerState<RecommendationsPage>
                       ),
                       IkTrackTableSliver(
                         key: ValueKey(platform),
+                        enableFilter: false,
                         songs: songs,
                         rowBuilder: (context, index) {
                           final song = songs[index];

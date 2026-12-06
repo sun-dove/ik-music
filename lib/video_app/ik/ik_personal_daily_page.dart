@@ -389,8 +389,6 @@ class IkPersonalDailyWorkspace extends StatelessWidget {
     final songs = personalSuccess
         ? result!.songs
         : view.fallback?.songs ?? const <Song>[];
-    final filterToolbar =
-        songs.isNotEmpty && IkSongTableScope.trackFilteringEnabled(context);
     final playbackActions = Wrap(
       spacing: 16,
       runSpacing: 8,
@@ -406,9 +404,6 @@ class IkPersonalDailyWorkspace extends StatelessWidget {
       ],
     );
     final loading = state.isLoading || view.fallbackLoading;
-    final source = personalSuccess
-        ? IkRecommendationCatalogStrings.personal
-        : view.fallback?.source?.label;
     final action = !state.isLoading && !personalSuccess
         ? IkPersonalDailyStrings.actionLabel(result)
         : null;
@@ -468,23 +463,12 @@ class IkPersonalDailyWorkspace extends StatelessWidget {
                 controller: controller,
                 slivers: [
                   SliverPadding(
-                    padding: EdgeInsets.fromLTRB(
-                      20,
-                      6,
-                      20,
-                      filterToolbar ? 0 : 18,
-                    ),
+                    padding: const EdgeInsets.fromLTRB(20, 6, 20, 18),
                     sliver: SliverToBoxAdapter(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            IkPersonalDailyStrings.heading,
-                            style: Theme.of(context).textTheme.headlineSmall
-                                ?.copyWith(fontWeight: FontWeight.w600),
-                          ),
-                          const SizedBox(height: 12),
-                          if (!state.isLoading && !personalSuccess)
+                          if (!loading && songs.isEmpty && !personalSuccess)
                             Wrap(
                               spacing: 12,
                               runSpacing: 6,
@@ -512,15 +496,7 @@ class IkPersonalDailyWorkspace extends StatelessWidget {
                                   ),
                               ],
                             ),
-                          if (source != null) ...[
-                            const SizedBox(height: 6),
-                            Text(
-                              source,
-                              style: Theme.of(context).textTheme.titleSmall,
-                            ),
-                            if (!filterToolbar) const SizedBox(height: 10),
-                          ],
-                          if (!filterToolbar) playbackActions,
+                          if (songs.isNotEmpty) playbackActions,
                           if (personalSuccess &&
                               result!.validCount > songs.length) ...[
                             const SizedBox(height: 8),
@@ -566,7 +542,7 @@ class IkPersonalDailyWorkspace extends StatelessWidget {
                     IkTrackTableSliver(
                       key: ValueKey(platform),
                       inset: 20,
-                      filterLeading: filterToolbar ? playbackActions : null,
+                      enableFilter: false,
                       songs: songs,
                       rowBuilder: (context, index) {
                         final song = songs[index];

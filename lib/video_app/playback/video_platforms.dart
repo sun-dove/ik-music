@@ -57,6 +57,13 @@ class VideoQqPlatform extends QqPlatform {
   bool get hasVerifiedOgg640 => _hasVerifiedOgg640;
 
   @override
+  Future<List<Playlist>> getUserPlaylists() => getAvailableUserPlaylists();
+
+  @override
+  Future<List<Song>> getPlaylistDetail(String playlistId) =>
+      getVerifiedPlaylistDetail(playlistId);
+
+  @override
   Future<PersonalDailyResult> getPersonalDailyRecommendations({
     int limit = 30,
     String? expectedAccountId,

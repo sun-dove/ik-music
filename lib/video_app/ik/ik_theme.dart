@@ -8,6 +8,34 @@ abstract final class IkTheme {
   static const navy = Color(0xff0b2a6b);
   static const icon = 'assets/branding/dj-music/source/windows/yangyin-256.png';
 
+  static ThemeData mobileSettings(ThemeData base) {
+    final buttons = ButtonStyle(
+      minimumSize: const WidgetStatePropertyAll(Size(48, 36)),
+      padding: const WidgetStatePropertyAll(
+        EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      ),
+      shape: WidgetStatePropertyAll(
+        RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      ),
+      visualDensity: VisualDensity.standard,
+      tapTargetSize: MaterialTapTargetSize.padded,
+    );
+    return base.copyWith(
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: base.outlinedButtonTheme.style?.merge(buttons) ?? buttons,
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: base.filledButtonTheme.style?.merge(buttons) ?? buttons,
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: base.textButtonTheme.style?.merge(buttons) ?? buttons,
+      ),
+      elevatedButtonTheme: ElevatedButtonThemeData(
+        style: base.elevatedButtonTheme.style?.merge(buttons) ?? buttons,
+      ),
+    );
+  }
+
   static ThemeData from(ThemeData base) {
     final dark = base.brightness == Brightness.dark;
     final background = dark ? const Color(0xff0d1b26) : const Color(0xfff3f7f7);

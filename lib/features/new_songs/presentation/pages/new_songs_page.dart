@@ -134,7 +134,6 @@ class _NewSongsPageState extends ConsumerState<NewSongsPage> {
     final currentSong = ref.watch(
       playerProvider.select((state) => state.currentSong),
     );
-    final filterToolbar = IkSongTableScope.trackFilteringEnabled(context);
     final playbackActions = Wrap(
       spacing: 12,
       runSpacing: 8,
@@ -240,16 +239,15 @@ class _NewSongsPageState extends ConsumerState<NewSongsPage> {
                         ),
                       )
                     else ...[
-                      if (!filterToolbar)
-                        SliverToBoxAdapter(
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-                            child: playbackActions,
-                          ),
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+                          child: playbackActions,
                         ),
+                      ),
                       IkTrackTableSliver(
                         key: ValueKey((platform, state.region)),
-                        filterLeading: filterToolbar ? playbackActions : null,
+                        enableFilter: false,
                         songs: songs,
                         rowBuilder: (context, index) {
                           final song = songs[index];

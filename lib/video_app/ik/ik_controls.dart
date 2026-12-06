@@ -113,9 +113,12 @@ class _IkSelectState<T> extends State<IkSelect<T>> {
               : () =>
                     controller.isOpen ? controller.close() : controller.open(),
           style: OutlinedButton.styleFrom(
-            minimumSize: refined ? const Size(64, 48) : const Size(140, 40),
+            minimumSize: refined ? const Size(64, 36) : const Size(140, 40),
             maximumSize: const Size(280, double.infinity),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            padding: EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: refined ? 6 : 10,
+            ),
             foregroundColor: theme.colorScheme.onSurface,
             side: BorderSide(
               color: controller.isOpen

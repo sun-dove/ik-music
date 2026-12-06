@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/share/song_actions.dart';
+import '../../../../core/network/api_exception.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/snackbar_helper.dart';
 import '../../../../core/widgets/app_scrollbar.dart';
@@ -74,6 +75,7 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
   final Set<String> _selectedKeys = <String>{};
   bool _busy = false;
   String _trackQuery = '';
+  final _trackFilterKey = GlobalKey();
 
   /// Only 自建歌单 can be reordered: a platform playlist's order belongs to the
   /// platform, and there is no API to push an order back to it.
@@ -467,34 +469,7 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
                   ),
               ],
       ),
-      body: filterTracks && songs.isNotEmpty && !_loading && _error == null
-          ? Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 24,
-                    vertical: 6,
-                  ),
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: IkTrackFilterField(
-                      query: _trackQuery,
-                      onChanged: (value) => setState(() {
-                        _trackQuery = value;
-                        _selectedKeys.clear();
-                        _selectionMode = false;
-                      }),
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: matches?.isEmpty == true
-                      ? const Center(child: Text(IkTrackFilterField.noMatches))
-                      : _buildBody(songs, matches: matches),
-                ),
-              ],
-            )
-          : _buildBody(songs),
+      body: _buildBody(songs, matches: matches),
     );
   }
 
@@ -568,13 +543,12 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
       );
     }
     if (_error != null) {
-      // No `message`: `_error` is whatever `_fetchSongs` threw (often a
-      // `TimeoutException`), and the page has always shown the plain headline
-      // rather than a raw exception to the user.
       return AsyncStateView.error(
         title: '加载歌单失败',
         message: _error is VideoFailure
             ? (_error as VideoFailure).message
+            : _error is ApiException
+            ? (_error as ApiException).message
             : null,
         onRetry: () => unawaited(_load()),
       );
@@ -634,12 +608,20 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
         return ListView.builder(
           controller: controller,
           // +1 keeps the header in the same place in both modes.
-          itemCount: (matches?.length ?? songs.length) + 1,
+          itemCount: matches?.isEmpty == true
+              ? 2
+              : (matches?.length ?? songs.length) + 1,
           itemBuilder: (context, index) {
             if (index == 0) {
               return widget.desktopTable
                   ? _desktopHeader(songs, filtered: matches != null)
                   : _header(songs);
+            }
+            if (matches?.isEmpty == true) {
+              return const Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(child: Text(IkTrackFilterField.noMatches)),
+              );
             }
             final songIndex = matches?[index - 1] ?? index - 1;
             return widget.desktopTable
@@ -676,6 +658,20 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
       isLoading: false,
       onPlayAll: songs.isEmpty ? null : () => _playSongs(songs, 0),
       horizontalPadding: widget.desktopTable && _unifiedRows ? 24 : 20,
+      filter:
+          songs.isNotEmpty &&
+              (widget.desktopTable || IkMobileScope.isEnabled(context)) &&
+              IkSongTableScope.trackFilteringEnabled(context)
+          ? IkTrackFilterField(
+              key: _trackFilterKey,
+              query: _trackQuery,
+              onChanged: (value) => setState(() {
+                _trackQuery = value;
+                _selectedKeys.clear();
+                _selectionMode = false;
+              }),
+            )
+          : null,
     );
   }
 
@@ -1247,6 +1243,7 @@ class _PlaylistHeader extends StatelessWidget {
   final VoidCallback? onPlayAll;
   final Widget? artwork;
   final double horizontalPadding;
+  final Widget? filter;
 
   const _PlaylistHeader({
     required this.platform,
@@ -1257,6 +1254,7 @@ class _PlaylistHeader extends StatelessWidget {
     required this.onPlayAll,
     this.artwork,
     this.horizontalPadding = 20,
+    this.filter,
   });
 
   @override
@@ -1269,55 +1267,88 @@ class _PlaylistHeader extends StatelessWidget {
         horizontalPadding,
         20,
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          artwork ??
-              ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: coverUrl != null && coverUrl!.isNotEmpty
-                    ? CachedNetworkImage(
-                        imageUrl: coverUrl!,
-                        width: 96,
-                        height: 96,
-                        fit: BoxFit.cover,
-                        memCacheWidth: 192,
-                        placeholder: (_, _) =>
-                            _CoverPlaceholder(color: cs.primaryContainer),
-                        errorWidget: (_, _, _) =>
-                            _CoverPlaceholder(color: cs.primaryContainer),
-                      )
-                    : _CoverPlaceholder(color: cs.primaryContainer),
-              ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  name.isEmpty ? '未命名歌单' : name,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w700,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final inlineFilter =
+              constraints.maxWidth >=
+              700 * MediaQuery.textScalerOf(context).scale(14) / 14;
+          final play = FilledButton.icon(
+            onPressed: onPlayAll,
+            icon: const Icon(Icons.play_arrow),
+            label: const Text('播放全部'),
+          );
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  artwork ??
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: coverUrl != null && coverUrl!.isNotEmpty
+                            ? CachedNetworkImage(
+                                imageUrl: coverUrl!,
+                                width: 96,
+                                height: 96,
+                                fit: BoxFit.cover,
+                                memCacheWidth: 192,
+                                placeholder: (_, _) => _CoverPlaceholder(
+                                  color: cs.primaryContainer,
+                                ),
+                                errorWidget: (_, _, _) => _CoverPlaceholder(
+                                  color: cs.primaryContainer,
+                                ),
+                              )
+                            : _CoverPlaceholder(color: cs.primaryContainer),
+                      ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          name.isEmpty ? '未命名歌单' : name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          '${platform.displayName} · ${isLoading ? '加载中' : '$songCount 首'}',
+                          style: TextStyle(color: cs.outline),
+                        ),
+                        const SizedBox(height: 12),
+                        if (filter != null && inlineFilter)
+                          Row(
+                            children: [
+                              play,
+                              const SizedBox(width: 16),
+                              Expanded(
+                                child: Align(
+                                  alignment: Alignment.centerRight,
+                                  child: filter!,
+                                ),
+                              ),
+                            ],
+                          )
+                        else
+                          play,
+                      ],
+                    ),
                   ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  '${platform.displayName} · ${isLoading ? '加载中' : '$songCount 首'}',
-                  style: TextStyle(color: cs.outline),
-                ),
+                ],
+              ),
+              if (filter != null && !inlineFilter) ...[
                 const SizedBox(height: 12),
-                FilledButton.icon(
-                  onPressed: onPlayAll,
-                  icon: const Icon(Icons.play_arrow),
-                  label: const Text('播放全部'),
-                ),
+                Align(alignment: Alignment.centerRight, child: filter!),
               ],
-            ),
-          ),
-        ],
+            ],
+          );
+        },
       ),
     );
   }

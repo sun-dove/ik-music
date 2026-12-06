@@ -204,7 +204,7 @@ Future<void> main() async {
     },
   );
   IkLocalLxSourceBridge? localSourceBridge;
-  final sourceUpdater = PlatformUtils.isWindows
+  final sourceUpdater = useBalancedPlayback
       ? IkSourceUpdater(
           coordinator: catalogCoordinator,
           engine: sourceEngine,
@@ -451,7 +451,7 @@ Future<void> main() async {
             IkCatalogPlayerNotifier(
                 balancedPlanner: balancedPlanner,
                 smartBalancedEnabled: () => sourceSettings.smartBalanced,
-                preservePlaybackOnSettingsChange: PlatformUtils.isWindows,
+                preservePlaybackOnSettingsChange: useBalancedPlayback,
                 quickSourceRecovery:
                     PlatformUtils.isWindows || PlatformUtils.isAndroid,
                 quickResolveTimeout: const Duration(seconds: 5),
@@ -472,10 +472,10 @@ Future<void> main() async {
                             song,
                             candidate,
                             token,
-                            windows: PlatformUtils.isWindows,
+                            windows: useBalancedPlayback,
                             smartBalanced: sourceSettings.smartBalanced,
                           ),
-                          windows: PlatformUtils.isWindows,
+                          windows: useBalancedPlayback,
                           smartBalanced: sourceSettings.smartBalanced,
                         ),
                         zoneValues: {
@@ -630,7 +630,8 @@ Future<void> main() async {
     VideoQqPlatform(
       api: qqApi,
       onResolved: onResolved,
-      dailyThirtyRecommendations: PlatformUtils.isWindows,
+      dailyThirtyRecommendations:
+          PlatformUtils.isWindows || PlatformUtils.isAndroid,
     ),
   );
   PlatformRegistry.register(

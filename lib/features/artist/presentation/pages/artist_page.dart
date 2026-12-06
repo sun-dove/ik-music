@@ -82,6 +82,7 @@ class _ArtistPageState extends ConsumerState<ArtistPage> {
           }
           return IkFilterableTrackList(
             key: ValueKey(_key),
+            enableFilter: false,
             songs: data.topSongs,
             builder: (matches) => RefreshIndicator(
               onRefresh: () async => ref.invalidate(artistPageProvider(_key)),

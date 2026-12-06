@@ -794,6 +794,7 @@ class _ToplistDetailPageState extends ConsumerState<ToplistDetailPage> {
           final songs = ranked.map((r) => r.song).toList();
           return IkFilterableTrackList(
             key: ValueKey(_key),
+            enableFilter: false,
             songs: songs,
             builder: (matches) => RefreshIndicator(
               onRefresh: () async => ref.invalidate(toplistSongsProvider(_key)),

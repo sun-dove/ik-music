@@ -325,15 +325,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
   }
 
   Widget _button(String text, VoidCallback? action, {ButtonStyle? style}) =>
-      OutlinedButton(
-        style:
-            style ??
-            (_refinedMobile
-                ? OutlinedButton.styleFrom(minimumSize: const Size(48, 48))
-                : null),
-        onPressed: action,
-        child: Text(text),
-      );
+      OutlinedButton(style: style, onPressed: action, child: Text(text));
 
   Widget _navigationRow(String label, VoidCallback action) => _refinedMobile
       ? Material(
@@ -1456,7 +1448,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                   WindowsMusicStrings.font,
                   Row(
                     children: [
-                      Expanded(
+                      Flexible(
                         child: IkSelect<String>(
                           key: const ValueKey('ik-mobile-app-font'),
                           label: WindowsMusicStrings.font,
@@ -2401,14 +2393,14 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                 children: [
                   TextButton(
                     style: TextButton.styleFrom(
-                      minimumSize: const Size(64, 48),
+                      minimumSize: const Size(64, 36),
                     ),
                     onPressed: () => Navigator.pop(sheet, false),
                     child: cancelLabel,
                   ),
                   FilledButton(
                     style: FilledButton.styleFrom(
-                      minimumSize: const Size(64, 48),
+                      minimumSize: const Size(64, 36),
                     ),
                     onPressed: () => Navigator.pop(sheet, true),
                     child: confirmLabel,
@@ -2427,7 +2419,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
     final compact = _compactMobile;
     final actionStyle = compact
         ? const ButtonStyle(
-            minimumSize: WidgetStatePropertyAll(Size(48, 48)),
+            minimumSize: WidgetStatePropertyAll(Size(48, 36)),
             padding: WidgetStatePropertyAll(
               EdgeInsets.symmetric(horizontal: 8),
             ),

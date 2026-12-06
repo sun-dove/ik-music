@@ -140,6 +140,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
   final _search = TextEditingController();
   final _link = TextEditingController();
   final _modernAddScroll = ScrollController();
+  final _operationChanges = ValueNotifier(false);
   final _notChecked = <String>{};
   final _policyMenu = MenuController();
   final _policyFocus = FocusNode();
@@ -216,6 +217,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
     _search.dispose();
     _link.dispose();
     _modernAddScroll.dispose();
+    _operationChanges.dispose();
     _policyFocus.dispose();
     for (final focus in _policyOptions) {
       focus.dispose();
@@ -231,6 +233,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
       _busy = true;
       _message = null;
     });
+    _operationChanges.value = true;
     try {
       await work(token);
     } on LxSourceException catch (error) {
@@ -243,6 +246,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
           _busy = false;
           _runningId = null;
         });
+        _operationChanges.value = false;
       }
     }
   }
@@ -2701,7 +2705,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                                   ),
                                   onPressed: _mobilePlatforms,
                                   style: OutlinedButton.styleFrom(
-                                    minimumSize: const Size(48, 48),
+                                    minimumSize: const Size(48, 36),
                                   ),
                                   icon: const Icon(Icons.keyboard_arrow_down),
                                   label: Text(_platformNames[_platform]!),
@@ -2712,7 +2716,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                                     () => _enabledOnly = !_enabledOnly,
                                   ),
                                   style: OutlinedButton.styleFrom(
-                                    minimumSize: const Size(48, 48),
+                                    minimumSize: const Size(48, 36),
                                     backgroundColor: _enabledOnly
                                         ? theme.colorScheme.secondaryContainer
                                         : null,
@@ -2753,10 +2757,14 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                                 trailing: const Icon(Icons.chevron_right),
                                 onTap: () => _mobileSheet(
                                   IkSourceWorkspaceStrings.maintenance,
-                                  (_) => SizedBox(
-                                    height:
-                                        MediaQuery.sizeOf(context).height * .65,
-                                    child: _organizedUpdatesView(theme),
+                                  (_) => AnimatedBuilder(
+                                    animation: _operationChanges,
+                                    builder: (_, _) => SizedBox(
+                                      height:
+                                          MediaQuery.sizeOf(context).height *
+                                          .65,
+                                      child: _organizedUpdatesView(theme),
+                                    ),
                                   ),
                                 ),
                               ),
@@ -2845,7 +2853,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                         key: const ValueKey('manager-save'),
                         onPressed: _operationBusy ? null : _save,
                         style: FilledButton.styleFrom(
-                          minimumSize: const Size(48, 48),
+                          minimumSize: const Size(48, 36),
                         ),
                         icon: const Icon(Icons.save_outlined),
                         label: const Text(ExpandedStrings.saveSettings),

@@ -689,6 +689,30 @@ class QqPlatform extends MusicPlatform {
     }
   }
 
+  Future<List<Playlist>> getAvailableUserPlaylists() async {
+    if (_currentUser == null) return [];
+    final response = await _api.getUserPlaylists(_currentUser!.id);
+    final rows =
+        response['data']?['disslist'] ??
+        response['req_0']?['data']?['plistlist'];
+    if (rows is! List) {
+      throw ApiException(message: 'QQ音乐歌单列表暂时无法读取');
+    }
+    final playlists = <Playlist>[];
+    for (final row in rows.whereType<Map>()) {
+      final detailId = [row['disstid'], row['dissid'], row['tid']]
+          .map((value) => int.tryParse('$value'))
+          .whereType<int>()
+          .where((value) => value > 0)
+          .firstOrNull;
+      if (detailId == null) continue;
+      playlists.add(
+        _parsePlaylist({...row, 'disstid': detailId}, editable: true),
+      );
+    }
+    return playlists;
+  }
+
   @override
   Future<List<Song>> getPlaylistDetail(String playlistId) async {
     try {
@@ -699,6 +723,14 @@ class QqPlatform extends MusicPlatform {
       debugPrint('QQ getPlaylistDetail error: $e');
       return [];
     }
+  }
+
+  Future<List<Song>> getVerifiedPlaylistDetail(String playlistId) async {
+    if ((int.tryParse(playlistId) ?? 0) <= 0) {
+      throw ApiException(message: '该项目没有可读取的QQ音乐歌单编号');
+    }
+    final rows = await _loadPlaylistSongList(playlistId, requireComplete: true);
+    return rows!.map((row) => _parseSong(_songPayload(row))).toList();
   }
 
   @override
@@ -1996,26 +2028,62 @@ class QqPlatform extends MusicPlatform {
   }
 
   Future<Map<String, dynamic>?> _loadPlaylistDetailWithFallback(
-    String playlistId,
-  ) async {
+    String playlistId, {
+    bool requireComplete = false,
+  }) async {
+    Map<String, dynamic>? emptyResponse;
     try {
       final res = await _api.getPlaylistDetail(playlistId);
+      if (requireComplete) _validatePlaylistResponse(res);
       final songlist = _extractPlaylistSongList(res);
       if (songlist != null && songlist.isNotEmpty) return res;
+      if (requireComplete && songlist != null) emptyResponse = res;
     } catch (e) {
       debugPrint('QQ modern playlist detail unavailable: $e');
     }
 
     try {
-      return await _api.getLegacyPlaylistDetail(playlistId);
+      final response = await _api.getLegacyPlaylistDetail(playlistId);
+      if (requireComplete) _validatePlaylistResponse(response);
+      return response;
     } catch (e) {
       debugPrint('QQ legacy playlist detail unavailable: $e');
+      if (requireComplete) {
+        if (emptyResponse != null) return emptyResponse;
+        rethrow;
+      }
       return null;
     }
   }
 
-  Future<List<dynamic>?> _loadPlaylistSongList(String playlistId) async {
-    final detail = await _loadPlaylistDetailWithFallback(playlistId);
+  void _validatePlaylistResponse(Map<String, dynamic> response) {
+    final module = response['req_0'];
+    final data = module is Map ? module['data'] : null;
+    for (final node in [
+      response,
+      if (module is Map) module,
+      if (data is Map) data,
+    ]) {
+      for (final key in ['code', 'subcode', 'retcode']) {
+        final code = node[key];
+        if (code != null && '$code' != '0') {
+          throw ApiException(message: 'QQ音乐暂时无法读取这张歌单，请稍后重试');
+        }
+      }
+    }
+    if (_extractPlaylistSongList(response) == null) {
+      throw ApiException(message: 'QQ音乐未返回歌单内容，请稍后重试');
+    }
+  }
+
+  Future<List<dynamic>?> _loadPlaylistSongList(
+    String playlistId, {
+    bool requireComplete = false,
+  }) async {
+    final detail = await _loadPlaylistDetailWithFallback(
+      playlistId,
+      requireComplete: requireComplete,
+    );
     if (detail == null) return null;
 
     final firstPage = _extractPlaylistSongList(detail);
@@ -2039,8 +2107,10 @@ class QqPlatform extends MusicPlatform {
           songBegin: begin,
           songNum: pageSize,
         );
+        if (requireComplete) _validatePlaylistResponse(pageDetail);
       } catch (e) {
         debugPrint('QQ paged playlist detail unavailable: $e');
+        if (requireComplete) rethrow;
         break;
       }
       final pageSongs = _extractPlaylistSongList(pageDetail);
@@ -2048,6 +2118,9 @@ class QqPlatform extends MusicPlatform {
       songs.addAll(pageSongs);
       if (pageSongs.length < pageSize) break;
       begin += pageSongs.length;
+    }
+    if (requireComplete && songs.length < total) {
+      throw ApiException(message: 'QQ音乐歌单尚未完整加载，请重试');
     }
     return songs;
   }
