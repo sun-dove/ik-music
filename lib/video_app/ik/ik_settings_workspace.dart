@@ -1758,9 +1758,15 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                 appearance == null || _busy.contains('background')
                     ? null
                     : () => _run('background', () async {
+                        final useImagePicker =
+                            widget.mobileSection && PlatformUtils.isAndroid;
                         final selection = await FilePicker.pickFiles(
-                          type: FileType.custom,
-                          allowedExtensions: ['png', 'jpg', 'jpeg', 'webp'],
+                          type: useImagePicker
+                              ? FileType.image
+                              : FileType.custom,
+                          allowedExtensions: useImagePicker
+                              ? null
+                              : ['png', 'jpg', 'jpeg', 'webp'],
                         );
                         if (selection?.files.single.path == null) return;
                         final draft = await appearance.prepareBackground(

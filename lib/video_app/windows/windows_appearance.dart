@@ -568,7 +568,9 @@ class WindowsBackground extends StatelessWidget {
     final savedSoften = preview == null
         ? appearance.preferences.value.background?.soften ?? 8
         : previewSoften ?? 8.0;
-    final soften = mobile ? savedSoften * 2 : savedSoften;
+    // Android renders the image across a taller, denser surface. Keep the
+    // stored Windows value compatible while using a restrained mobile blur.
+    final soften = mobile ? savedSoften / 3 : savedSoften;
     final background = Stack(
       fit: StackFit.expand,
       children: [
