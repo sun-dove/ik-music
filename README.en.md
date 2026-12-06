@@ -30,7 +30,7 @@ $features = @(
 # Windows
 flutter build windows --release --target lib/main_video.dart --build-name $version.version --build-number $version.build --dart-define=IK_WINDOWS_PAGE_PREVIEW=true @features
 # Android arm64
-flutter build apk --release --split-per-abi --target-platform android-arm64 --target lib/main_video.dart --build-name $version.version --build-number $version.build --dart-define=IK_ANDROID_PAGE_PREVIEW=true --dart-define=IK_SINGLE_FONT_PREVIEW=true @features
+flutter build apk --release --split-per-abi --target-platform android-arm64 --target lib/main_video.dart --build-name $version.version --build-number $version.build --dart-define=IK_ANDROID_PAGE_PREVIEW=true --dart-define=IK_SINGLE_FONT_PREVIEW=true --dart-define=IK_ANDROID_FONT_IMPORT=true @features
 ```
 
 This project is based on Mconnect, and its code is licensed under the MIT License. Third-party fonts, icons, audio effects, and native dependencies are covered by their respective licenses and notices. [LICENSE](LICENSE) · [NOTICE](NOTICE.md)
