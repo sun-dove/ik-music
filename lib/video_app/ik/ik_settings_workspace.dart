@@ -1410,8 +1410,9 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
     final appearance = widget.appearance;
     final mobileFontPicker = widget.mobileSection && PlatformUtils.isAndroid;
     final mobileFonts = IkMobileLyricFonts(widget.preferences.box);
-    final selected =
-        _font?.selection.family ?? _systemFont ?? appearance?.fontFamily;
+    final selected = mobileFontPicker && ikAndroidFontImport
+        ? _systemFont ?? mobileFonts.appFamily
+        : _font?.selection.family ?? _systemFont ?? appearance?.fontFamily;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1450,7 +1451,47 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
         if (!ikFixedFont)
           IkSettingCard(
             children: [
-              if (mobileFontPicker) ...[
+              if (mobileFontPicker && ikAndroidFontImport)
+                _row(
+                  WindowsMusicStrings.font,
+                  Row(
+                    children: [
+                      Expanded(
+                        child: IkSelect<String>(
+                          key: const ValueKey('ik-mobile-app-font'),
+                          label: WindowsMusicStrings.font,
+                          value: selected ?? '',
+                          items: {
+                            '': IkLyricsStyleStrings.systemFont,
+                            ...mobileFonts.labels,
+                          },
+                          enabled: !_busy.contains('app-font'),
+                          dismissOnSystemBack: true,
+                          onChanged: (family) => _run('app-font', () async {
+                            if (family.isNotEmpty) {
+                              await mobileFonts.ensure(family);
+                            }
+                            if (mounted) setState(() => _systemFont = family);
+                          }),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      _button(
+                        IkLyricsStyleStrings.importFont,
+                        _busy.contains('app-font')
+                            ? null
+                            : () => _run('app-font', () async {
+                                final family = await mobileFonts.pick();
+                                if (family == null || !mounted) return;
+                                setState(() => _systemFont = family);
+                              }),
+                      ),
+                    ],
+                  ),
+                  key: 'app-font',
+                  mobileFullWidth: true,
+                )
+              else if (mobileFontPicker) ...[
                 _row(
                   WindowsMusicStrings.font,
                   Wrap(
@@ -1575,9 +1616,9 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                       ? IkWorkspaceStrings.fontUnavailable
                       : IkWorkspaceStrings.fontHint,
                 ),
-              if (!mobileFontPicker)
+              if (!mobileFontPicker || ikAndroidFontImport)
                 Padding(
-                  padding: const EdgeInsets.all(22),
+                  padding: EdgeInsets.all(mobileFontPicker ? 12 : 22),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -1585,11 +1626,16 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                         IkWorkspaceStrings.fontSample,
                         style: TextStyle(
                           fontFamily: selected,
-                          fontSize: 22,
+                          fontSize: mobileFontPicker ? 18 : 22,
                           height: 1.6,
                         ),
                       ),
-                      const Text('IK Music · 1234567890 · ABCDEFG'),
+                      Text(
+                        'IK Music · 1234567890 · ABCDEFG',
+                        style: mobileFontPicker
+                            ? TextStyle(fontFamily: selected, fontSize: 13)
+                            : null,
+                      ),
                       const SizedBox(height: 12),
                       Wrap(
                         spacing: 8,
@@ -1597,30 +1643,60 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                           if (_font != null || _systemFont != null) ...[
                             _button(
                               WindowsMusicStrings.apply,
-                              _busy.contains('font')
+                              _busy.contains(
+                                    mobileFontPicker ? 'app-font' : 'font',
+                                  )
                                   ? null
-                                  : () => _run('font', () async {
-                                      if (_font != null) {
-                                        await appearance!.applyFont(_font!);
-                                      } else {
-                                        await appearance!.selectSystemFont(
-                                          _systemFont!,
-                                        );
-                                      }
+                                  : () => _run(
+                                      mobileFontPicker ? 'app-font' : 'font',
+                                      () async {
+                                        if (mobileFontPicker) {
+                                          await widget.preferences.box.put(
+                                            ikMobileAppFontPreference,
+                                            _systemFont,
+                                          );
+                                          widget.onThemeChanged();
+                                        } else if (_font != null) {
+                                          await appearance!.applyFont(_font!);
+                                        } else {
+                                          await appearance!.selectSystemFont(
+                                            _systemFont!,
+                                          );
+                                        }
+                                        _font = null;
+                                        _systemFont = null;
+                                      },
+                                    ),
+                            ),
+                            TextButton(
+                              onPressed:
+                                  _busy.contains(
+                                    mobileFontPicker ? 'app-font' : 'font',
+                                  )
+                                  ? null
+                                  : () => setState(() {
                                       _font = null;
                                       _systemFont = null;
                                     }),
-                            ),
-                            TextButton(
-                              onPressed: () => setState(() {
-                                _font = null;
-                                _systemFont = null;
-                              }),
                               child: const Text(WindowsMusicStrings.cancel),
                             ),
                           ],
                           TextButton(
-                            onPressed: appearance == null
+                            onPressed: mobileFontPicker
+                                ? _busy.contains('app-font')
+                                      ? null
+                                      : () => _run('app-font', () async {
+                                          await mobileFonts.ensure(
+                                            IkMobileLyricFonts.pingFangFamily,
+                                          );
+                                          await widget.preferences.box.put(
+                                            ikMobileAppFontPreference,
+                                            IkMobileLyricFonts.pingFangFamily,
+                                          );
+                                          _systemFont = null;
+                                          widget.onThemeChanged();
+                                        })
+                                : appearance == null
                                 ? null
                                 : () => _run('font', appearance.resetFont),
                             child: const Text(
