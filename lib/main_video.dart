@@ -276,6 +276,16 @@ Future<void> main() async {
   final unifiedPreferences =
       windowsAppearance?.preferences ??
       (IkManagedMusicPreferences(preferences, sources: sourceSettings)..load());
+  WindowsAppearance? mobileAppearance;
+  if (ikAndroidPagePreviewEnabled) {
+    final support = await getApplicationSupportDirectory();
+    mobileAppearance = WindowsAppearance(
+      preferences: unifiedPreferences,
+      directory: Directory('${support.path}/appearance'),
+      backgroundCacheWidth: 1440,
+    );
+    await mobileAppearance.initializeMobileBackground();
+  }
   final effectiveQuality = unifiedPreferences.quality;
   final sourceRouter = PreparedSourceRouter(
     platformResolver: PlatformRegistry.get,
@@ -655,6 +665,7 @@ Future<void> main() async {
             sourceSettings: sourceSettings,
             sourceEngine: sourceEngine,
             windowsAppearance: windowsAppearance,
+            mobileAppearance: mobileAppearance,
             unifiedPreferences: unifiedPreferences,
             onCustomSourceChanged: () {
               playbackCustomSourceFallback.cancel();

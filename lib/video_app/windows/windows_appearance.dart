@@ -33,6 +33,7 @@ class WindowsAppearance extends ChangeNotifier {
     required this.directory,
     this.window = const WindowsWindowController(),
     this.useBundledPingFang = false,
+    this.backgroundCacheWidth,
   }) {
     preferences.addListener(_preferencesChanged);
   }
@@ -40,6 +41,7 @@ class WindowsAppearance extends ChangeNotifier {
   final Directory directory;
   final WindowsWindowController window;
   final bool useBundledPingFang;
+  final int? backgroundCacheWidth;
   List<String> fonts = const [];
   File? backgroundFile;
   String? _fontFamily;
@@ -162,6 +164,39 @@ class WindowsAppearance extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> initializeMobileBackground() async {
+    backgroundFile = null;
+    backgroundError = null;
+    final background = preferences.value.background;
+    if (background != null) {
+      try {
+        final file = _asset(background.file);
+        if (!await file.exists()) {
+          throw const DesktopConfigurationException(DesktopFailure.fileMissing);
+        }
+        await prepareBackground(file);
+        backgroundFile = file;
+      } on DesktopConfigurationException catch (error) {
+        backgroundError = error.kind;
+      }
+    }
+    notifyListeners();
+  }
+
+  ThemeData mobileBackgroundTheme(ThemeData base) {
+    if (backgroundFile == null) return base;
+    return base.copyWith(
+      scaffoldBackgroundColor: Colors.transparent,
+      appBarTheme: base.appBarTheme.copyWith(
+        backgroundColor: Colors.transparent,
+      ),
+      extensions: [
+        ...base.extensions.values,
+        const WindowsAppearanceTheme(hasBackground: true),
+      ],
+    );
+  }
+
   File _asset(String filename) {
     if (filename != p.basename(filename) ||
         filename == '.' ||
@@ -222,6 +257,13 @@ class WindowsAppearance extends ChangeNotifier {
     }
     final file = _asset(filename);
     imageCache.evict(FileImage(file));
+    if (backgroundCacheWidth != null) {
+      await ResizeImage.resizeIfNeeded(
+        backgroundCacheWidth,
+        null,
+        FileImage(file),
+      ).evict();
+    }
     try {
       if (await file.exists()) await file.delete();
     } on FileSystemException {
@@ -474,6 +516,7 @@ class WindowsBackground extends StatelessWidget {
             child: Image.file(
               file,
               fit: BoxFit.cover,
+              cacheWidth: appearance.backgroundCacheWidth,
               errorBuilder: (_, _, _) {
                 WidgetsBinding.instance.addPostFrameCallback(
                   (_) => appearance.reportMissingBackground(),

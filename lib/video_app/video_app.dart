@@ -162,6 +162,7 @@ class VideoMusicApp extends StatefulWidget {
     this.catalog,
     this.expandedPlatforms = false,
     this.windowsAppearance,
+    this.mobileAppearance,
     this.unifiedPreferences,
     this.redesign = false,
     this.workspace = false,
@@ -184,6 +185,7 @@ class VideoMusicApp extends StatefulWidget {
     this.catalog,
     this.expandedPlatforms = true,
     this.windowsAppearance,
+    this.mobileAppearance,
     this.unifiedPreferences,
     this.redesign = true,
     this.workspace = true,
@@ -203,6 +205,7 @@ class VideoMusicApp extends StatefulWidget {
   final ExpandedVideoCatalog? catalog;
   final bool expandedPlatforms;
   final WindowsAppearance? windowsAppearance;
+  final WindowsAppearance? mobileAppearance;
   final WindowsMusicPreferences? unifiedPreferences;
   final bool redesign;
   final bool workspace;
@@ -354,10 +357,11 @@ class _VideoMusicAppState extends State<VideoMusicApp> {
   }
 
   @override
-  Widget build(BuildContext context) => widget.windowsAppearance == null
+  Widget build(BuildContext context) =>
+      (widget.mobileAppearance ?? widget.windowsAppearance) == null
       ? _app()
       : ListenableBuilder(
-          listenable: widget.windowsAppearance!,
+          listenable: (widget.mobileAppearance ?? widget.windowsAppearance)!,
           builder: (_, _) => _app(),
         );
   Widget _app() {
@@ -444,7 +448,12 @@ class _VideoMusicAppState extends State<VideoMusicApp> {
                             ),
                             child: content!,
                           ),
-                      child: child!,
+                      child: widget.mobileAppearance == null
+                          ? child!
+                          : WindowsBackground(
+                              appearance: widget.mobileAppearance!,
+                              child: child!,
+                            ),
                     )
                   : widget.windowsAppearance == null
                   ? child!
@@ -493,6 +502,7 @@ class _VideoMusicAppState extends State<VideoMusicApp> {
 
   ThemeData _workspaceTheme(ThemeData base) {
     if (widget.mobileExperience && PlatformUtils.isAndroid) {
+      base = widget.mobileAppearance?.mobileBackgroundTheme(base) ?? base;
       final fonts = IkMobileLyricFonts(widget.preferences.box);
       final family = fonts.appFamily;
       if (family != null && family.isNotEmpty && fonts.manages(family)) {
@@ -584,6 +594,7 @@ class _VideoMusicAppState extends State<VideoMusicApp> {
     catalog: widget.catalog,
     expandedPlatforms: widget.expandedPlatforms,
     windowsAppearance: widget.windowsAppearance,
+    mobileAppearance: widget.mobileAppearance,
     unifiedPreferences: widget.unifiedPreferences,
     onThemeChanged: () => setState(() {}),
   );
@@ -602,6 +613,7 @@ class _VideoHome extends ConsumerStatefulWidget {
     this.catalog,
     this.expandedPlatforms = false,
     this.windowsAppearance,
+    this.mobileAppearance,
     this.unifiedPreferences,
     this.redesign = false,
     this.workspace = false,
@@ -626,6 +638,7 @@ class _VideoHome extends ConsumerStatefulWidget {
   final ExpandedVideoCatalog? catalog;
   final bool expandedPlatforms;
   final WindowsAppearance? windowsAppearance;
+  final WindowsAppearance? mobileAppearance;
   final WindowsMusicPreferences? unifiedPreferences;
   final bool redesign;
   final bool workspace;
@@ -2119,7 +2132,7 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
         child: IkSettingsWorkspace.mobile(
           preferences: widget.preferences,
           unified: _unifiedPreferences,
-          appearance: widget.windowsAppearance,
+          appearance: widget.mobileAppearance ?? widget.windowsAppearance,
           initialSection: section,
           refinedLyrics: widget.quickExperienceRefinements,
           onThemeChanged: widget.onThemeChanged,

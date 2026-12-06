@@ -1716,7 +1716,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
               WindowsMusicStrings.background,
               _button(
                 WindowsMusicStrings.chooseImage,
-                appearance == null
+                appearance == null || _busy.contains('background')
                     ? null
                     : () => _run('background', () async {
                         final selection = await FilePicker.pickFiles(
@@ -1778,7 +1778,9 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                                 }),
                         ),
                         TextButton(
-                          onPressed: () => setState(() => _background = null),
+                          onPressed: _busy.contains('background')
+                              ? null
+                              : () => setState(() => _background = null),
                           child: const Text(WindowsMusicStrings.cancel),
                         ),
                       ],
@@ -1788,13 +1790,14 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
               ),
             if (appearance?.backgroundFile != null)
               TextButton(
-                onPressed: () =>
-                    _run('background', appearance!.resetBackground),
+                onPressed: _busy.contains('background')
+                    ? null
+                    : () => _run('background', appearance!.resetBackground),
                 child: const Text(WindowsMusicStrings.restoreDefault),
               ),
           ],
         ),
-        if (appearance != null)
+        if (appearance != null && !widget.mobileSection)
           IkSettingCard(
             children: [
               _row(
