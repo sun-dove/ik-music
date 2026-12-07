@@ -23,6 +23,30 @@ class IkCatalogPlayerNotifier extends ExpandedSourcePlayerNotifier {
     super.balancedPlanner,
     super.smartBalancedEnabled,
   });
+
+  /// 为独立平台入口注入播放后端，原构造器保持不变。
+  IkCatalogPlayerNotifier.withAudioBackend({
+    required this.catalogCoordinator,
+    required super.settings,
+    required super.router,
+    required super.resolve,
+    required super.audioControllerFactory,
+    required super.notificationController,
+    super.keepAliveController,
+    super.onProgress,
+    super.legacyFallback,
+    super.playbackMemoryStore,
+    super.offlineFilePathResolver,
+    super.isOfflineModeEnabled,
+    super.userGain,
+    super.preservePlaybackOnSettingsChange,
+    super.quickSourceRecovery,
+    super.quickResolveTimeout,
+    super.quickLoadTimeout,
+    super.quickBudget,
+    super.balancedPlanner,
+    super.smartBalancedEnabled,
+  }) : super.withAudioBackend();
   final IkSourceCatalogCoordinator catalogCoordinator;
   int _catalogRequest = 0;
   @override

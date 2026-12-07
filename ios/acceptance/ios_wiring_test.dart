@@ -1,0 +1,503 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:just_audio/just_audio.dart' show ProcessingState;
+import 'package:mconnect/core/platform/platform_utils.dart';
+import 'package:mconnect/features/local_music/data/local_music_repository.dart';
+import 'package:mconnect/features/player/data/playback_keep_alive_service.dart';
+import 'package:mconnect/features/player/data/playback_notification_service.dart';
+import 'package:mconnect/features/player/presentation/providers/player_provider.dart';
+import 'package:mconnect/models/audio_quality.dart';
+import 'package:mconnect/models/platform_type.dart';
+import 'package:mconnect/models/song.dart';
+import 'package:mconnect/video_app/built_in/catalog_coordinator.dart';
+import 'package:mconnect/video_app/built_in/catalog_player.dart';
+import 'package:mconnect/video_app/ios/ios_local_music_picker.dart';
+import 'package:mconnect/video_app/multi_source/multi_source_player.dart';
+import 'package:mconnect/video_app/multi_source/source_collection.dart';
+import 'package:path/path.dart' as p;
+
+// 正式接线门：检查等待、取消和持久化契约；真实解码与系统文件授权另做真机验收。
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  // 正式验收放在 ios/acceptance，分析器不把此目录识别为 test/。
+  // 这里只调用专供测试的覆盖入口，并在每项用例后恢复。
+  // ignore: invalid_use_of_visible_for_testing_member
+  setUp(() => PlatformUtils.setDebugOverride(AppPlatform.ios));
+  // ignore: invalid_use_of_visible_for_testing_member
+  tearDown(() => PlatformUtils.setDebugOverride(null));
+
+  const first = Song(
+    id: '/music/first.mp3',
+    platform: PlatformType.local,
+    name: '第一首',
+    artists: [],
+    duration: Duration(minutes: 3),
+  );
+  const second = Song(
+    id: '/music/second.mp3',
+    platform: PlatformType.local,
+    name: '第二首',
+    artists: [],
+    duration: Duration(minutes: 4),
+  );
+
+  test('目录准备完成前不创建音频后端，完成后起播并更新通知', () async {
+    final harness = _PlaybackHarness();
+    addTearDown(harness.close);
+    final playing = harness.player.playSong(first);
+    expect(harness.catalog.pending, hasLength(1));
+    expect(harness.created, 0);
+    expect(harness.audio.urls, isEmpty);
+
+    harness.catalog.pending.single.complete();
+    await playing;
+    expect(harness.created, 1);
+    expect(harness.audio.urls, [Uri.file(first.id).toString()]);
+    expect(harness.state.currentSong, first);
+    expect(harness.state.error, isNull);
+    expect(harness.state.isPlaying, isTrue);
+    expect(harness.notifications.song, first);
+    expect(harness.notifications.playing, isTrue);
+    expect(harness.notifications.actions, isNotNull);
+  });
+
+  test('连续点两首时，较旧目录请求晚到不会覆盖新歌', () async {
+    final harness = _PlaybackHarness();
+    addTearDown(harness.close);
+    final firstRequest = harness.player.playSong(first);
+    final secondRequest = harness.player.playSong(second);
+    expect(harness.catalog.pending, hasLength(2));
+    harness.catalog.pending[1].complete();
+    await secondRequest;
+    harness.catalog.pending[0].complete();
+    await firstRequest;
+
+    expect(harness.audio.urls, [Uri.file(second.id).toString()]);
+    expect(harness.state.currentSong, second);
+    expect(harness.notifications.song, second);
+    expect(harness.created, 1);
+  });
+
+  test('目录保存失败仍沿用已确认目录播放', () async {
+    final harness = _PlaybackHarness();
+    addTearDown(harness.close);
+    final playing = harness.player.playSong(first);
+    harness.catalog.pending.single.completeError(StateError('目录保存失败'));
+    await playing;
+    expect(harness.audio.urls, [Uri.file(first.id).toString()]);
+    expect(harness.state.error, isNull);
+    expect(harness.state.isPlaying, isTrue);
+  });
+
+  for (final legacy in [true, false]) {
+    test('${legacy ? '原构造器' : '注入构造器'}销毁后不响应迟到的目录准备', () async {
+      final harness = _PlaybackHarness(legacy: legacy);
+      addTearDown(harness.close);
+      final playing = harness.player.playSong(first);
+      expect(harness.catalog.pending, hasLength(1));
+      harness.disposePlayer();
+      harness.catalog.pending.single.complete();
+      await playing;
+      expect(harness.created, 0);
+      expect(harness.audio.urls, isEmpty);
+    });
+  }
+
+  test('取消文件选择不建立库、不扫描，也不请求目录权限', () async {
+    final scanner = _Scanner();
+    final picker = IosLocalMusicPicker(
+      scanner,
+      selectFiles: () async => null,
+      documentsDirectory: () async => throw StateError('取消后不应访问目录'),
+    );
+    expect(await picker.pickAndScanDirectory(), isNull);
+    expect(scanner.paths, isEmpty);
+  });
+
+  test('文件复制进应用目录后，原文件消失仍能重扫已导入内容', () async {
+    final root = await _ownedDirectory();
+    final source = File(p.join(root.path, 'selected.mp3'));
+    await source.writeAsBytes([1, 2, 3, 4]);
+    final documents = Directory(p.join(root.path, 'documents'));
+    final scanner = _Scanner();
+    final picker = IosLocalMusicPicker(
+      scanner,
+      selectFiles: () async => FilePickerResult([
+        PlatformFile(name: 'selected.mp3', size: 4, path: source.path),
+      ]),
+      documentsDirectory: () async => documents,
+    );
+    final result = await picker.pickAndScanDirectory();
+    final library = p.join(documents.path, 'local_music');
+    expect(result?.selectedDirectory, library);
+    expect(result?.scanResult.rootPath, library);
+    await source.delete();
+    expect(await File(p.join(library, 'selected.mp3')).readAsBytes(), [
+      1,
+      2,
+      3,
+      4,
+    ]);
+    expect((await picker.rescanSavedRoot())?.rootPath, library);
+    expect(scanner.paths, [library, library]);
+    expect(scanner.names, [
+      ['selected.mp3'],
+      ['selected.mp3'],
+    ]);
+  });
+
+  test('同名导入保留已有音乐，新增文件使用可见后缀', () async {
+    final root = await _ownedDirectory();
+    final documents = Directory(p.join(root.path, 'documents'));
+    final library = Directory(p.join(documents.path, 'local_music'));
+    await library.create(recursive: true);
+    final existing = File(p.join(library.path, 'same.mp3'));
+    await existing.writeAsBytes([7, 8]);
+    final source = File(p.join(root.path, 'same.mp3'));
+    await source.writeAsBytes([1, 2, 3]);
+    final picker = IosLocalMusicPicker(
+      _Scanner(),
+      selectFiles: () async => FilePickerResult([
+        PlatformFile(name: 'same.mp3', size: 3, path: source.path),
+      ]),
+      documentsDirectory: () async => documents,
+    );
+    final result = await picker.pickAndScanDirectory();
+    expect(await existing.readAsBytes(), [7, 8]);
+    expect(await File(p.join(library.path, 'same (2).mp3')).readAsBytes(), [
+      1,
+      2,
+      3,
+    ]);
+    expect(result?.scanResult.skippedFiles, isEmpty);
+  });
+
+  test('同批音频和歌词遇到重名时一起改名，歌词先返回也保持配对', () async {
+    final root = await _ownedDirectory();
+    final documents = Directory(p.join(root.path, 'documents'));
+    final library = Directory(p.join(documents.path, 'local_music'));
+    await library.create(recursive: true);
+    final oldAudio = File(p.join(library.path, 'same.mp3'));
+    final oldLyrics = File(p.join(library.path, 'same (2).lrc'));
+    await oldAudio.writeAsBytes([7, 8]);
+    await oldLyrics.writeAsString('原有歌词');
+    final picker = IosLocalMusicPicker(
+      _Scanner(),
+      selectFiles: () async => FilePickerResult([
+        PlatformFile(
+          name: 'same.lrc',
+          size: 2,
+          readStream: Stream.value([9, 10]),
+        ),
+        PlatformFile(
+          name: 'same.mp3',
+          size: 3,
+          readStream: Stream.value([1, 2, 3]),
+        ),
+      ]),
+      documentsDirectory: () async => documents,
+    );
+    final result = await picker.pickAndScanDirectory();
+    expect(result?.scanResult.skippedFiles, isEmpty);
+    expect(await oldAudio.readAsBytes(), [7, 8]);
+    expect(await oldLyrics.readAsString(), '原有歌词');
+    expect(await File(p.join(library.path, 'same (3).mp3')).readAsBytes(), [
+      1,
+      2,
+      3,
+    ]);
+    expect(await File(p.join(library.path, 'same (3).lrc')).readAsBytes(), [
+      9,
+      10,
+    ]);
+    expect(await File(p.join(library.path, 'same.lrc')).exists(), isFalse);
+  });
+
+  test('单独补导歌词仍使用已有音频的主文件名', () async {
+    final root = await _ownedDirectory();
+    final documents = Directory(p.join(root.path, 'documents'));
+    final library = Directory(p.join(documents.path, 'local_music'));
+    await library.create(recursive: true);
+    final audio = File(p.join(library.path, 'same.mp3'));
+    await audio.writeAsBytes([1]);
+    final picker = IosLocalMusicPicker(
+      _Scanner(),
+      selectFiles: () async => FilePickerResult([
+        PlatformFile(
+          name: 'same.lrc',
+          size: 2,
+          readStream: Stream.value([9, 10]),
+        ),
+      ]),
+      documentsDirectory: () async => documents,
+    );
+    await picker.pickAndScanDirectory();
+    expect(await File(p.join(library.path, 'same.lrc')).readAsBytes(), [9, 10]);
+    expect(await audio.readAsBytes(), [1]);
+  });
+  test('混合空文件、不可读文件和异常流时完整处理，并清理半成品', () async {
+    final root = await _ownedDirectory();
+    final documents = Directory(p.join(root.path, 'documents'));
+    final empty = File(p.join(root.path, 'empty.mp3'));
+    await empty.writeAsBytes([]);
+    final scanner = _Scanner(skippedFiles: const ['existing.mp3：元数据无法读取']);
+    final picker = IosLocalMusicPicker(
+      scanner,
+      selectFiles: () async => FilePickerResult([
+        PlatformFile(name: 'empty.mp3', size: 0, path: empty.path),
+        PlatformFile(
+          name: 'missing.mp3',
+          size: 2,
+          path: p.join(root.path, 'missing.mp3'),
+        ),
+        PlatformFile(name: 'unavailable.mp3', size: 2),
+        PlatformFile(name: 'broken.mp3', size: 2, readStream: _brokenStream()),
+        PlatformFile(name: 'notes.pdf', size: 2),
+        PlatformFile(
+          name: 'valid.mp3',
+          size: 3,
+          readStream: Stream.value([4, 5, 6]),
+        ),
+      ]),
+      documentsDirectory: () async => documents,
+    );
+    final result = (await picker.pickAndScanDirectory())!;
+    final skipped = result.scanResult.skippedFiles;
+    expect(skipped, hasLength(6));
+    for (final name in [
+      'existing.mp3',
+      'empty.mp3',
+      'missing.mp3',
+      'unavailable.mp3',
+      'broken.mp3',
+      'notes.pdf',
+    ]) {
+      expect(
+        skipped.where((message) => message.startsWith('$name：')),
+        hasLength(1),
+      );
+    }
+    expect(skipped.last, 'notes.pdf：不支持的文件格式');
+    expect(
+      await File(p.join(result.selectedDirectory, 'valid.mp3')).readAsBytes(),
+      [4, 5, 6],
+    );
+    final files = await Directory(result.selectedDirectory).list().toList();
+    expect(files.map((file) => p.basename(file.path)), ['valid.mp3']);
+    expect(scanner.names.single, ['valid.mp3']);
+  });
+
+  test('尚未导入时重扫返回空，不创建新目录', () async {
+    final root = await _ownedDirectory();
+    final documents = Directory(p.join(root.path, 'documents'));
+    final scanner = _Scanner();
+    final picker = IosLocalMusicPicker(
+      scanner,
+      documentsDirectory: () async => documents,
+    );
+    expect(await picker.rescanSavedRoot(), isNull);
+    expect(await documents.exists(), isFalse);
+    expect(scanner.paths, isEmpty);
+  });
+}
+
+Future<Directory> _ownedDirectory() async {
+  final root = await Directory.systemTemp.createTemp('lukmusic-ios-wiring-');
+  addTearDown(() async {
+    if (!await root.exists()) return;
+    final temporaryRoot = await Directory.systemTemp.resolveSymbolicLinks();
+    final target = await root.resolveSymbolicLinks();
+    if (!p.isWithin(temporaryRoot, target) ||
+        !p.basename(target).startsWith('lukmusic-ios-wiring-')) {
+      throw StateError('拒绝清理验收目录之外的路径');
+    }
+    await Directory(target).delete(recursive: true);
+  });
+  return root;
+}
+
+Stream<List<int>> _brokenStream() async* {
+  yield [1];
+  throw const FileSystemException('读取中断');
+}
+
+class _Scanner implements LocalMusicScanner {
+  _Scanner({this.skippedFiles = const []});
+  final List<String> skippedFiles;
+  final paths = <String>[];
+  final names = <List<String>>[];
+
+  @override
+  Future<LocalMusicScanResult> scanDirectory(String rootPath) async {
+    paths.add(rootPath);
+    final files = await Directory(rootPath).list().toList();
+    names.add(files.map((file) => p.basename(file.path)).toList()..sort());
+    return LocalMusicScanResult(rootPath: rootPath, skippedFiles: skippedFiles);
+  }
+}
+
+class _Settings extends ChangeNotifier implements SourceSettings {
+  @override
+  SourceCollection value = const SourceCollection();
+  @override
+  String? loadError;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Catalog implements IkSourceCatalogCoordinator {
+  final pending = <Completer<void>>[];
+  @override
+  Future<void> commitAtPlaybackBoundary({bool idleOnly = false}) {
+    final completer = Completer<void>();
+    pending.add(completer);
+    return completer.future;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _PlaybackHarness {
+  _PlaybackHarness({bool legacy = false}) {
+    final router = PreparedSourceRouter(
+      platformResolver: (_) => throw StateError('本地播放不应请求网络平台'),
+      fixedQuality: (_) => AudioLevel.low,
+    );
+    player = legacy
+        ? IkCatalogPlayerNotifier(
+            catalogCoordinator: catalog,
+            settings: settings,
+            router: router,
+            resolve: (_, _, _) async => throw StateError('本地播放不应请求音源'),
+          )
+        : IkCatalogPlayerNotifier.withAudioBackend(
+            catalogCoordinator: catalog,
+            settings: settings,
+            router: router,
+            resolve: (_, _, _) async => throw StateError('本地播放不应请求音源'),
+            audioControllerFactory: () {
+              created++;
+              return audio;
+            },
+            notificationController: notifications,
+            keepAliveController: const NoopPlaybackKeepAliveController(),
+          );
+    container.read(provider);
+  }
+  final settings = _Settings();
+  final catalog = _Catalog();
+  final audio = _Audio();
+  final notifications = _Notifications();
+  late final IkCatalogPlayerNotifier player;
+  final container = ProviderContainer();
+  late final provider =
+      StateNotifierProvider<IkCatalogPlayerNotifier, PlayerState>(
+        (ref) => player,
+      );
+  PlayerState get state => container.read(provider);
+  int created = 0;
+  bool _disposed = false;
+
+  void disposePlayer() {
+    if (_disposed) return;
+    _disposed = true;
+    container.dispose();
+  }
+
+  Future<void> close() async {
+    disposePlayer();
+    for (final request in catalog.pending) {
+      if (!request.isCompleted) request.complete();
+    }
+    await Future<void>.delayed(Duration.zero);
+    await audio.dispose();
+    settings.dispose();
+  }
+}
+
+class _Audio implements PlayerAudioController {
+  final urls = <String>[];
+  final _states = StreamController<AudioPlaybackState>.broadcast(sync: true);
+  @override
+  bool playing = false;
+  @override
+  Duration position = Duration.zero;
+  @override
+  double volume = 1;
+  @override
+  Stream<Duration> get positionStream => const Stream.empty();
+  @override
+  Stream<Duration?> get durationStream => const Stream.empty();
+  @override
+  Stream<AudioPlaybackState> get playerStateStream => _states.stream;
+
+  void _emit(ProcessingState state) =>
+      _states.add(AudioPlaybackState(playing: playing, processingState: state));
+  @override
+  Future<void> setUrl(String url) async {
+    urls.add(url);
+    _emit(ProcessingState.ready);
+  }
+
+  @override
+  Future<void> play() async {
+    playing = true;
+    _emit(ProcessingState.ready);
+  }
+
+  @override
+  Future<void> pause() async {
+    playing = false;
+    _emit(ProcessingState.ready);
+  }
+
+  @override
+  Future<void> stop() async {
+    playing = false;
+    _emit(ProcessingState.idle);
+  }
+
+  @override
+  Future<void> seek(Duration value) async => position = value;
+  @override
+  Future<void> setVolume(double value) async => volume = value;
+  @override
+  Future<void> applyEqualizer({
+    required bool enabled,
+    required List<double> bandGains,
+  }) async {}
+  @override
+  Future<void> dispose() async {
+    if (!_states.isClosed) await _states.close();
+  }
+}
+
+class _Notifications extends NoopPlaybackNotificationController {
+  PlaybackNotificationActions? actions;
+  Song? song;
+  bool playing = false;
+  @override
+  void attach(PlaybackNotificationActions value) => actions = value;
+  @override
+  void detach() => actions = null;
+  @override
+  void update({
+    required Song? currentSong,
+    required List<Song> playlist,
+    required int currentIndex,
+    required bool isCurrentSongLiked,
+    required bool isFloatingLyricsEnabled,
+    required bool isPlaying,
+    required Duration position,
+    required Duration duration,
+  }) {
+    song = currentSong;
+    playing = isPlaying;
+  }
+}

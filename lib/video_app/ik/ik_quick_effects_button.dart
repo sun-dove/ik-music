@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/platform/platform_utils.dart';
 import '../../features/audio_effects/presentation/providers/audio_effects_provider.dart';
 import '../../features/player/data/playback_keep_alive_service.dart';
 import '../../features/player/data/playback_notification_service.dart';
@@ -240,7 +241,13 @@ class _EffectsMenu extends ConsumerWidget {
               ? IkImpulseStrings.audioSettings
               : IkImpulseStrings.adjustEqualizer,
         ),
-        if (mobile)
+        if (PlatformUtils.isIos)
+          action(
+            leadingIcon: const Icon(Icons.info_outline_rounded, size: 18),
+            onPressed: null,
+            label: IkImpulseStrings.systemEffectsUnavailable,
+          )
+        else if (mobile)
           action(
             leadingIcon: const Icon(Icons.speaker_rounded, size: 18),
             onPressed: () async {

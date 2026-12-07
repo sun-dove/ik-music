@@ -1,0 +1,51 @@
+# LukMusic iPhone 自用版
+
+LukMusic 的 iPhone 入口为 `lib/main_ios.dart`，最低系统为 iOS 17.0，构建架构为 arm64。沿用现有音乐目录、音源管理、播放队列和本地音乐界面；使用 iOS 音频会话与锁屏控制，系统“文件”中导入的音乐及歌词复制到应用文档目录。
+
+目前按个人签名安装路线交付。模拟器验收与 arm64 编译通过后，工作流才生成无签名 IPA。IPA 需要本人使用 Apple 账户重新签名才能安装；构建成功不代表真机播放和锁屏场景已经通过。
+
+## 构建与安装
+
+1. 在 GitHub Actions 运行“LukMusic iPhone 构建与验收”，选择包含 iOS 工程的分支。独立开发分支 `codex/ios-personal` 的相关源码更新也会触发此工作流。
+2. 下载 `LukMusic-iPhone-unsigned` 产物，核对 `SHA256SUMS` 和 `LukMusic-iPhone-build.json`。版本来自仓库根目录的 `lukmusic-version.json`。
+3. 按 [AltStore Classic Windows 官方指南](https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows) 准备 AltServer、Apple 官方要求的组件，连接并信任自己的 iPhone，再安装 AltStore Classic。
+4. 在手机上按提示启用开发者模式，通过 AltStore 导入 IPA，使用本人的 Apple 账户签名。账户和验证码仅由本人在安装工具中输入，不提交到源码或 GitHub。
+5. 免费个人签名通常七天到期，需要在有效期内通过 AltStore 和 AltServer 刷新。续签现有应用无需重新编译源码。采用同一安装工具与 Apple 账户覆盖更新，以保留应用数据。
+
+修改应用代码或打包资源后，需要为需要更新的平台重新构建；只改说明文档无需打包。正常使用中下载歌曲、导入音源和调整设置，也无需重新构建。
+
+本地构建需要 macOS、Xcode 和 Flutter 3.47.5。仓库锁定依赖不升级。工作流使用 Xcode 26.2，先执行验收，再构建：
+
+```sh
+flutter pub get --enforce-lockfile
+flutter test --no-pub ios/acceptance/ios_audio_gate.dart ios/acceptance/ios_wiring_test.dart ios/acceptance/ios_effects_test.dart
+flutter build ios --release --no-codesign --no-pub --target lib/main_ios.dart --build-name <版本> --build-number <构建号>
+```
+
+上面的编译命令仅生成应用目录。完整 IPA 交付必须执行工作流中的原生沙箱门、Dart 音源运行时门和正式入口启动门；`scripts/package_ios.py` 检查本次验收状态、应用身份、版本、后台音频声明和架构后才整理安装包。
+
+## 验收范围
+
+`ios/acceptance` 与 `ios/RunnerTests` 是正式工程验收源码，长期保留；它们不属于临时测试产物。
+
+| 验收入口 | 场景 |
+| --- | --- |
+| `ios_audio_gate.dart` | 媒体信息更新、队列与锁屏命令、播放状态和错误、后端重新绑定 |
+| `ios_wiring_test.dart` | 原构造器兼容、新音频注入、取消、本地文件导入与歌词重名配对 |
+| `ios_effects_test.dart` | iOS 不支持音效的提示与禁用、禁用后无设置写入、Android 系统音效入口保持可用 |
+| `RunnerTests/LxSandboxTests.swift` | 真实 WebKit 的变量和 Promise、执行顺序、数量与大小上限、关闭、超时和重建、网络与导航限制 |
+| `runtime_host.dart` | 实际音源运行时及内置加密/压缩资源、固定解析结果、乱序响应、脚本错误、超时、取消和恢复 |
+| `app_host.dart` | 调用正式启动入口，等待首页与实际操作控件出现，遇到初始化失败或界面异常则停止打包 |
+
+工作流记录实际使用的模拟器型号与系统，不将用户期望的机型列表当作已测设备。iPhone 15、16、17、18 系列需要根据实际设备及系统记录兼容结果。
+
+首次在真机安装后，还需要验证：冷启动和重启后数据保留；音源导入、实际有声和拖动；断网失败及恢复；至少五分钟锁屏播放并自动切换到尚未解析的新歌；锁屏控制、耳机断开和音频中断；文件导入后重启仍可读取。只有这些场景实际通过后，才确认该设备上的自用体验可用。
+
+## 能力边界
+
+- iOS 使用 just_audio、audio_service 和 audio_session 处理播放与音频中断。Android、Windows 的入口、签名及用户数据身份保持兼容。
+- 系统音效面板、EQ、空间音效、SRS、脉冲、VPF 和跨应用悬浮歌词当前不受 iOS 适配支持，相关界面按能力显示不可用；不把普通音量调整视为这些效果已经生效。
+- 文件导入会报告不支持的扩展名、空文件或不可读取的文件。损坏音频容器是否能解码以播放器返回为准，导入成功不等于音频解码成功。
+- 音源脚本在独立 WKWebView 会话中运行，网络由既有 Dart 运行时代理。沙箱有会话、队列、代码与输出大小限制及执行超时；WebKit 进程的硬内存限额和后台长时间解析能力不能由这些限制保证，必须结合真机场景验证。
+
+参考：[Flutter iOS 发布](https://docs.flutter.dev/deployment/ios)、[Apple 会员能力比较](https://developer.apple.com/support/compare-memberships/)。
