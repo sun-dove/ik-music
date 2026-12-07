@@ -2,7 +2,8 @@ param(
   [Parameter(Mandatory = $true)][string]$MsvcRoot,
   [Parameter(Mandatory = $true)][string]$SdkRoot,
   [Parameter(Mandatory = $true)][string]$OutputDirectory,
-  [string]$SdkVersion = '10.0.22621.0'
+  [string]$SdkVersion = '10.0.22621.0',
+  [string]$OutputName = 'ik_kugou_worker.exe'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,8 +22,11 @@ if (-not (Test-Path -LiteralPath $compiler)) {
 $destination = [IO.Path]::GetFullPath($OutputDirectory)
 [IO.Directory]::CreateDirectory($destination) | Out-Null
 $source = Join-Path $PSScriptRoot 'ik_kugou_worker.cpp'
-$binary = Join-Path $destination 'ik_kugou_worker.exe'
-$object = Join-Path $destination 'ik_kugou_worker.obj'
+if ([IO.Path]::GetFileName($OutputName) -ne $OutputName -or [IO.Path]::GetExtension($OutputName) -ne '.exe') {
+  throw '音效 worker 输出名称必须是 EXE 文件名'
+}
+$binary = Join-Path $destination $OutputName
+$object = Join-Path $destination ([IO.Path]::ChangeExtension($OutputName, '.obj'))
 $oldInclude = $env:INCLUDE
 $oldLib = $env:LIB
 $oldPath = $env:PATH

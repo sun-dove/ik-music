@@ -8,7 +8,7 @@ set(BINARY_NAME "mconnect")
 set(YUEYIN_BUILD OFF)
 if("$ENV{VIDEO_MUSIC_BUILD}" STREQUAL "1")
   set(YUEYIN_BUILD ON)
-  set(BINARY_NAME "ik_music")
+  set(BINARY_NAME "lukmusic")
 endif()
 
 # Explicitly opt in to modern CMake behaviors to avoid warnings with recent

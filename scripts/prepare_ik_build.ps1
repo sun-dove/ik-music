@@ -14,7 +14,7 @@ if (Test-Path -LiteralPath $OutputDirectory) { throw '隔离构建目录必须�
 $sourceLockHash = (Get-FileHash -LiteralPath (Join-Path $sourceRoot 'pubspec.lock') -Algorithm SHA256).Hash
 $sourceSpecHash = (Get-FileHash -LiteralPath (Join-Path $sourceRoot 'pubspec.yaml') -Algorithm SHA256).Hash
 if (-not $FullDependencies) {
-    $references = Get-ChildItem -LiteralPath (Join-Path $sourceRoot 'lib') -Filter '*.dart' -File -Recurse | Select-String -Pattern 'package:mobile_scanner/|MobileScanner|assets/branding/yueyin/note-ribbons\.png'
+    $references = Get-ChildItem -LiteralPath (Join-Path $sourceRoot 'lib') -Filter '*.dart' -File -Recurse | Select-String -Pattern 'package:mobile_scanner/|MobileScanner'
     if ($references) { throw '产品已出现待裁依赖/资源的引用，停止精简；请先复核功能或使用 -FullDependencies。' }
 }
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
@@ -51,9 +51,8 @@ if (-not $FullDependencies) {
     $spec = [IO.File]::ReadAllText($specPath)
     if ($spec -notmatch '(?m)^  mobile_scanner:') { throw '预期依赖声明已变化，请先复核精简规则。' }
     $spec = [regex]::Replace($spec, '(?m)^  mobile_scanner:[^\r\n]*\r?\n', '')
-    $spec = [regex]::Replace($spec, '(?m)^    - assets/branding/yueyin/note-ribbons\.png\r?\n', '')
     [IO.File]::WriteAllText($specPath, $spec, [Text.UTF8Encoding]::new($false))
-    $excluded = @('mobile_scanner','assets/branding/yueyin/note-ribbons.png')
+    $excluded = @('mobile_scanner')
 }
 Push-Location $OutputDirectory
 try {

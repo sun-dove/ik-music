@@ -335,7 +335,7 @@ class IkSourceUpdateFetcher {
         receiveTimeout: const Duration(seconds: 10),
         sendTimeout: const Duration(seconds: 10),
         headers: {
-          'User-Agent': 'IK-Music-source-update',
+          'User-Agent': 'LukMusic-source-update',
           if (metadata) 'Accept': 'application/vnd.github+json',
           if (metadata) 'X-GitHub-Api-Version': '2022-11-28',
         },

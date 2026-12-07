@@ -21,6 +21,16 @@ function Get-IkInstallTarget {
     return $previous
 }
 
+function Get-LukMusicInstallTarget {
+    param([string]$PreviousDirectory, [string]$ProgramsDirectory)
+    if (-not $PreviousDirectory) { return Join-Path $ProgramsDirectory 'lukmusic' }
+    $previous = [IO.Path]::GetFullPath($PreviousDirectory).TrimEnd('\', '/')
+    if ([IO.Path]::GetFileName($previous) -in @('YueyinMusic', 'ik-music')) {
+        return Join-Path ([IO.Path]::GetDirectoryName($previous)) 'lukmusic'
+    }
+    return $previous
+}
+
 function Assert-IkNoReparsePoint {
     param([string]$Path)
     $current = [IO.Path]::GetFullPath($Path)
@@ -138,11 +148,22 @@ function Get-IkInstalledRegistration {
 
 function Get-IkExecutablePath {
     param([string]$Directory)
-    foreach ($name in @('ik_music.exe', 'yueyin_music.exe')) {
+    foreach ($name in @('lukmusic.exe', 'ik_music.exe', 'yueyin_music.exe')) {
         $path = Join-Path $Directory $name
         if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
     }
     throw "缺少已知产品入口：$Directory"
+}
+
+function Get-IkBundleEntryNames {
+    param([string[]]$Paths)
+    foreach ($executable in @('lukmusic.exe', 'ik_music.exe', 'yueyin_music.exe')) {
+        if ($executable -notin $Paths) { continue }
+        $icon = if ($executable -eq 'lukmusic.exe') { 'lukmusic.ico' } else { 'ik.ico' }
+        if ($icon -notin $Paths) { throw "发行清单缺少：$icon" }
+        return [pscustomobject]@{ Executable=$executable; Icon=$icon }
+    }
+    throw '发行清单缺少已知产品入口。'
 }
 
 function Assert-IkProductIdentity {
@@ -154,7 +175,7 @@ function Assert-IkProductIdentity {
 
 function Assert-IkStopped {
     param([string[]]$Directories)
-    foreach ($process in Get-CimInstance Win32_Process -Filter "Name='ik_music.exe' OR Name='yueyin_music.exe' OR Name='YueyinLxHost.exe'") {
+    foreach ($process in Get-CimInstance Win32_Process -Filter "Name='lukmusic.exe' OR Name='ik_music.exe' OR Name='yueyin_music.exe' OR Name='LukMusicSourceHost.exe' OR Name='YueyinLxHost.exe' OR Name='lukmusic_audio_worker.exe' OR Name='ik_kugou_worker.exe'") {
         if (-not $process.ExecutablePath) { throw '存在无法核对路径的音乐进程，请先正常退出应用再迁移。' }
         foreach ($directory in $Directories) {
             if ($process.ExecutablePath.StartsWith($directory.TrimEnd('\', '/') + '\', [StringComparison]::OrdinalIgnoreCase)) { throw '请从托盘菜单正常退出 LukMusic，等待播放记忆和音源宿主收尾后重试。当前未停止或强杀进程。' }
@@ -178,10 +199,23 @@ if (-not $IsWindows -and $PSVersionTable.PSEdition -eq 'Core') { throw '此迁�
 Assert-IkFileHash $InstallerPath $InstallerSha256
 Assert-IkFileHash $RollbackInstallerPath $RollbackInstallerSha256
 Assert-IkFileHash $BundleManifestPath $BundleManifestSha256
+$bundleManifest = Get-Content -LiteralPath $BundleManifestPath -Raw | ConvertFrom-Json
+if ($bundleManifest.appId -ne '{54A778C9-2261-4E1F-BA89-EE68844DA7AA}' -or $bundleManifest.productName -ne 'YueyinMusic' -or -not $bundleManifest.files) { throw '发行清单产品身份无效。' }
+$bundlePaths = @($bundleManifest.files.path | ForEach-Object { $_.Replace('/', '\') })
+$bundleEntryNames = Get-IkBundleEntryNames $bundlePaths
+$bundleExecutableName = $bundleEntryNames.Executable
+$bundleIconName = $bundleEntryNames.Icon
 $registration = Get-IkInstalledRegistration
 if (-not $registration) { throw '未发现同 AppId 的当前用户安装。首次安装请直接运行安装器。' }
 $sourceDirectory = [IO.Path]::GetFullPath($registration.InstallLocation).TrimEnd('\', '/')
-if (-not $TargetDirectory) { $TargetDirectory = Get-IkInstallTarget $sourceDirectory (Join-Path $env:LOCALAPPDATA 'Programs') }
+if (-not $TargetDirectory) {
+    $programsDirectory = Join-Path $env:LOCALAPPDATA 'Programs'
+    $TargetDirectory = if ($bundleExecutableName -eq 'lukmusic.exe') {
+        Get-LukMusicInstallTarget $sourceDirectory $programsDirectory
+    } else {
+        Get-IkInstallTarget $sourceDirectory $programsDirectory
+    }
+}
 $TargetDirectory = [IO.Path]::GetFullPath($TargetDirectory).TrimEnd('\', '/')
 Assert-IkDirectoryPair $sourceDirectory $TargetDirectory
 Assert-IkProductIdentity $sourceDirectory
@@ -199,14 +233,9 @@ foreach ($packagePath in @($InstallerPath, $RollbackInstallerPath, $BundleManife
         if ($fullPackagePath.StartsWith($directory + '\', [StringComparison]::OrdinalIgnoreCase)) { throw '安装器与回滚材料必须放在新、旧程序目录之外。' }
     }
 }
-$bundleManifest = Get-Content -LiteralPath $BundleManifestPath -Raw | ConvertFrom-Json
-if ($bundleManifest.appId -ne '{54A778C9-2261-4E1F-BA89-EE68844DA7AA}' -or $bundleManifest.productName -ne 'YueyinMusic' -or -not $bundleManifest.files) { throw '发行清单产品身份无效。' }
 $bundleDisplayName = if ([string]::IsNullOrWhiteSpace([string]$bundleManifest.displayName)) { 'IK Music' } else { [string]$bundleManifest.displayName }
 foreach ($entry in $bundleManifest.files) { Get-IkManifestPath $TargetDirectory $entry.path | Out-Null }
-$bundlePaths = @($bundleManifest.files.path | ForEach-Object { $_.Replace('/', '\') })
-$bundleExecutableName = 'yueyin_music.exe'
-if ('ik_music.exe' -in $bundlePaths) { $bundleExecutableName = 'ik_music.exe' }
-foreach ($required in @($bundleExecutableName,'ik.ico','flutter_windows.dll','data\app.so')) {
+foreach ($required in @($bundleExecutableName,$bundleIconName,'flutter_windows.dll','data\app.so')) {
     if ($required -notin $bundlePaths) { throw "发行清单缺少：$required" }
 }
 Assert-IkStopped @($sourceDirectory, $TargetDirectory)
@@ -226,7 +255,8 @@ $plan = [ordered]@{
 }
 if (-not $Execute) { [pscustomobject]$plan | ConvertTo-Json -Depth 4; return }
 
-$migrationRoot = Join-Path $env:LOCALAPPDATA ('IKMusic/Migrations/' + [DateTime]::Now.ToString('yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N'))
+$migrationProduct = if ($bundleExecutableName -eq 'lukmusic.exe') { 'LukMusic' } else { 'IKMusic' }
+$migrationRoot = Join-Path $env:LOCALAPPDATA ($migrationProduct + '/Migrations/' + [DateTime]::Now.ToString('yyyyMMdd-HHmmss') + '-' + [Guid]::NewGuid().ToString('N'))
 Assert-IkNoReparsePoint $migrationRoot
 New-Item -ItemType Directory -Path $migrationRoot -Force | Out-Null
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent().User
@@ -288,7 +318,7 @@ $actions = @{
         foreach ($shortcutPath in @((Join-Path ([Environment]::GetFolderPath('Desktop')) "$bundleDisplayName.lnk"),(Join-Path ([Environment]::GetFolderPath('Programs')) "$bundleDisplayName/$bundleDisplayName.lnk"))) {
             if (-not (Test-Path -LiteralPath $shortcutPath)) { throw "新快捷方式缺失：$shortcutPath" }
             $shortcut = $shell.CreateShortcut($shortcutPath)
-            if ($shortcut.TargetPath -ne (Join-Path $TargetDirectory $bundleExecutableName) -or $shortcut.WorkingDirectory -ne $TargetDirectory -or $shortcut.IconLocation -ne ((Join-Path $TargetDirectory 'ik.ico') + ',0')) { throw '新快捷方式的目标、工作目录或图标不一致。' }
+            if ($shortcut.TargetPath -ne (Join-Path $TargetDirectory $bundleExecutableName) -or $shortcut.WorkingDirectory -ne $TargetDirectory -or $shortcut.IconLocation -ne ((Join-Path $TargetDirectory $bundleIconName) + ',0')) { throw '新快捷方式的目标、工作目录或图标不一致。' }
         }
         $migration.record.remainingFiles = @(Get-IkTreeManifest $sourceDirectory)
         $migration.record.phase = 'verified'; Write-IkMigrationRecord

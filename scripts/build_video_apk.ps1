@@ -79,7 +79,7 @@ try {
     & (Join-Path $FlutterSdk 'bin/flutter.bat') build apk --release --split-per-abi --no-pub --target lib/main_video.dart --build-name $version.version --build-number $version.build
     if ($LASTEXITCODE -ne 0) { throw "$($version.name) APK 构建失败，退出码 $LASTEXITCODE" }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $release = Join-Path $projectRoot 'build/yueyin-release'
+    $release = Join-Path $projectRoot 'build/lukmusic-release'
     New-Item -ItemType Directory -Path $release -Force | Out-Null
     foreach ($abi in @('arm64-v8a','armeabi-v7a','x86_64')) {
         $apk = Join-Path $buildRoot "build/app/outputs/flutter-apk/app-$abi-release.apk"

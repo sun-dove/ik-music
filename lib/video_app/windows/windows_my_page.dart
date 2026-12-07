@@ -51,7 +51,7 @@ class WindowsMyPage extends StatelessWidget {
           Row(
             children: [
               Image.asset(
-                'assets/branding/dj-music/source/windows/yangyin-256.png',
+                'assets/branding/lukmusic/app-icon.png',
                 width: 44,
                 height: 44,
               ),

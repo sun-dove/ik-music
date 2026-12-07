@@ -69,19 +69,19 @@ jobs:
           cp "$RUNNER_TEMP/ik-sources/"* "$RUNNER_TEMP/ik-audio-source/upstream/"
           git archive HEAD LICENSE NOTICE.md native | tar -xf - -C "$RUNNER_TEMP/ik-audio-source"
           cp -r "$RUNNER_TEMP/ik-impulse-build/licenses" "$RUNNER_TEMP/ik-audio-source/licenses"
-          tar -czf "$RUNNER_TEMP/ik-audio-release/ik-audio-sources.tar.gz" -C "$RUNNER_TEMP/ik-audio-source" .
+          tar -czf "$RUNNER_TEMP/ik-audio-release/LukMusic-audio-sources.tar.gz" -C "$RUNNER_TEMP/ik-audio-source" .
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ik-windows-audio
+          name: LukMusic-Windows-Audio
           path: ${{ runner.temp }}/ik-audio-release/runtime/
           if-no-files-found: error
           retention-days: 14
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ik-audio-sources
-          path: ${{ runner.temp }}/ik-audio-release/ik-audio-sources.tar.gz
+          name: LukMusic-audio-sources
+          path: ${{ runner.temp }}/ik-audio-release/LukMusic-audio-sources.tar.gz
           if-no-files-found: error
           retention-days: 14
 
@@ -115,7 +115,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: ik-windows-audio
+          name: LukMusic-Windows-Audio
           path: ${{ runner.temp }}/ik-windows-audio
 
       - name: 准备 Inno Setup
@@ -136,7 +136,7 @@ jobs:
           if (-not $vs) { throw '未找到 Visual Studio C++ 工具链。' }
           Import-Module "$vs/Common7/Tools/Microsoft.VisualStudio.DevShell.dll"
           Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
-          ./native/ik_impulse/windows/build_kugou_worker.ps1 -MsvcRoot $env:VCToolsInstallDir -SdkRoot $env:WindowsSdkDir -SdkVersion $env:WindowsSDKVersion.TrimEnd('\') -OutputDirectory "$env:RUNNER_TEMP/ik-worker"
+          ./native/ik_impulse/windows/build_kugou_worker.ps1 -MsvcRoot $env:VCToolsInstallDir -SdkRoot $env:WindowsSdkDir -SdkVersion $env:WindowsSDKVersion.TrimEnd('\') -OutputDirectory "$env:RUNNER_TEMP/ik-worker" -OutputName 'lukmusic_audio_worker.exe'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $dll = "$env:RUNNER_TEMP/ik-windows-audio/libmpv-2.dll"
           $hash = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash
@@ -146,19 +146,19 @@ jobs:
             'IK_WORD_LYRICS_PREVIEW=true',
             'IK_COVER_THUMBNAIL_PREVIEW=true'
           )
-          ./scripts/build_video_windows.ps1 -FlutterSdk $env:FLUTTER_ROOT -DependencyDirectory "$env:RUNNER_TEMP/ik-windows-dependencies" -Compact -SpatialAudioDll $dll -SpatialAudioSha256 $hash -SpatialAudioLicenses "$env:RUNNER_TEMP/ik-windows-audio/licenses" -DartDefines $defines -AudioWorker "$env:RUNNER_TEMP/ik-worker/ik_kugou_worker.exe"
+          ./scripts/build_video_windows.ps1 -FlutterSdk $env:FLUTTER_ROOT -DependencyDirectory "$env:RUNNER_TEMP/ik-windows-dependencies" -Compact -SpatialAudioDll $dll -SpatialAudioSha256 $hash -SpatialAudioLicenses "$env:RUNNER_TEMP/ik-windows-audio/licenses" -DartDefines $defines -AudioWorker "$env:RUNNER_TEMP/ik-worker/lukmusic_audio_worker.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $version = Get-Content -LiteralPath ik-version.json -Raw | ConvertFrom-Json
-          $release = Join-Path $env:GITHUB_WORKSPACE 'build/yueyin-release'
+          $release = Join-Path $env:GITHUB_WORKSPACE 'build/lukmusic-release'
           foreach ($name in @("$($version.name)-$($version.version)-windows-x64.zip", "$($version.name)-Setup-$($version.version)-x64.exe", "$($version.name)-$($version.version)-windows-manifest.json")) {
             if (-not (Test-Path -LiteralPath (Join-Path $release $name))) { throw "发行产物缺失 $name" }
           }
           $manifest = Get-Content -LiteralPath (Join-Path $release "$($version.name)-$($version.version)-windows-manifest.json") -Raw | ConvertFrom-Json
-          if ('ik_kugou_worker.exe' -notin $manifest.files.path) { throw '发行包缺少音效 worker。' }
+          if ('lukmusic_audio_worker.exe' -notin $manifest.files.path) { throw '发行包缺少音效 worker。' }
 
       - uses: actions/upload-artifact@v4
         with:
           name: LukMusic-Windows
-          path: build/yueyin-release/*
+          path: build/lukmusic-release/*
           if-no-files-found: error
           retention-days: 14

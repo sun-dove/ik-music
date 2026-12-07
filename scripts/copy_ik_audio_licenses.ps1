@@ -38,8 +38,8 @@ $notice = @"
 
 此文件夹保留 mpv、FFmpeg、FreeType、FriBidi、HarfBuzz、libass、GCC/MinGW 与 MIT KEMAR 数据许可。构建版本为 $($version.version) / $($version.build)。
 
-对应源代码与构建修改以同次发行附件 ik-audio-sources.tar.gz 提供，包含固定上游源归档、HRTF 原始数据、修改源码与可重建脚本。请在与本安装包相同版本的发行页面下载：
-https://github.com/sun-dove/ik-music/releases
+对应源代码与构建修改以同次发行附件 LukMusic-audio-sources.tar.gz 提供，包含固定上游源归档、HRTF 原始数据、修改源码与可重建脚本。请在与本安装包相同版本的发行页面下载：
+https://github.com/sun-dove/lukmusic/releases
 
 具体固定提交、上游 URL、校验哈希、构建参数与重新链接说明见同目录“源码与构建说明.md”及源归档中的 native/ik_spatial/download_sources.py、build_windows.sh。发行者必须同时提供对应源码附件，CI 临时 artifact 不替代正式源码下载。
 "@

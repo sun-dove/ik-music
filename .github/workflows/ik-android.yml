@@ -80,8 +80,8 @@ jobs:
           if missing:
               raise SystemExit('缺少签名配置 ' + ', '.join(missing))
           root = Path(os.environ['RUNNER_TEMP'])
-          keystore = root / 'ik-music.p12'
-          properties = root / 'ik-music-signing.properties'
+          keystore = root / 'lukmusic.p12'
+          properties = root / 'lukmusic-signing.properties'
           encoded = ''.join(os.environ['IK_ANDROID_KEYSTORE_BASE64'].split())
           keystore.write_bytes(base64.b64decode(encoded, validate=True))
           keystore.chmod(0o600)
@@ -134,7 +134,7 @@ jobs:
               (root / 'native/ik_spatial/data/MIT-KEMAR-LICENSE').read_text(encoding='utf-8'),
               encoding='utf-8',
           )
-          unused = re.compile(r'package:mobile_scanner/|MobileScanner|assets/branding/yueyin/note-ribbons\.png')
+          unused = re.compile(r'package:mobile_scanner/|MobileScanner')
           for path in (root / 'lib').rglob('*.dart'):
               if unused.search(path.read_text(encoding='utf-8')):
                   raise SystemExit('精简资源仍有源码引用 ' + str(path.relative_to(root)))
@@ -142,7 +142,6 @@ jobs:
           spec = spec_path.read_text(encoding='utf-8')
           for pattern in (
               r'(?m)^  mobile_scanner:[^\n]*\n',
-              r'(?m)^    - assets/branding/yueyin/note-ribbons\.png\n',
               r'(?m)^    - path: assets/lyrics-fonts/\n      platforms: \[android\]\n',
           ):
               spec, count = re.subn(pattern, '', spec)

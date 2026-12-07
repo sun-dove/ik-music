@@ -7,7 +7,7 @@
         <item name="android:windowDrawsSystemBarBackgrounds">false</item>
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
         <item name="android:windowSplashScreenBackground">#031820</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/dj_music_android12_splash</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/lukmusic_android12_splash</item>
     </style>
     <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">
         <item name="android:windowBackground">?android:colorBackground</item>

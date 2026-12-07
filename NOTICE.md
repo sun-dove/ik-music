@@ -11,9 +11,9 @@ LukMusic 基于 Mconnect 修改与扩展。
 - Windows独立音源宿主使用微软Microsoft.Web.WebView2 SDK 1.0.2903.40的Core、WinForms及x64 Loader组件，遵循微软SDK许可；构建时验证微软签名，完整Windows发行包随附该SDK的LICENSE.txt与NOTICE.txt。WebView2浏览器运行时不包含在项目源码中。
 - QQ 音乐、网易云音乐、酷狗音乐图标来自相应厂商官方 App Store 条目，仅用于标识接入平台。素材及商标归原权利人。来源与文件摘要见下表。
 - 音符飘带资源由用户提供。
-- LukMusic 应用图标为项目品牌资产，运行所需图像保存在各平台资源目录及 assets/branding/dj-music/source/windows/yangyin-256.png。
+- LukMusic 应用图标为项目品牌资产，运行所需图像保存在各平台资源目录及 assets/branding/lukmusic/app-icon.png。
 - 0.6.0耳机3D空间化使用MIT KEMAR实测数据，署名与完整许可见native/ik_spatial/data/MIT-KEMAR-LICENSE。Android的Flutter许可集合保留该声明，Windows完整包另附全部音频依赖许可。
-- Windows音频DLL由固定mpv、FFmpeg、FreeType、FriBidi、HarfBuzz、libass源码及本仓库HRTF修改构建。源版本、散列、构建参数在native/ik_spatial；完整发行附third-party-audio-licenses与同版本ik-audio-sources.tar.gz，可据此重建及替换DLL。不随产品捆绑FFmpeg命令行程序。
+- Windows音频DLL由固定mpv、FFmpeg、FreeType、FriBidi、HarfBuzz、libass源码及本仓库HRTF修改构建。源版本、散列、构建参数在native/ik_spatial；完整发行附third-party-audio-licenses与同版本LukMusic-audio-sources.tar.gz，可据此重建及替换DLL。不随产品捆绑FFmpeg命令行程序。
 - 指定音源聚合仓库只以固定目录及SHA-256随包记录；第三方脚本在用户设备首次使用时从上游下载，仍遵守各脚本各自声明。本项目的MIT许可不扩展到第三方脚本或音乐资源。
 
 

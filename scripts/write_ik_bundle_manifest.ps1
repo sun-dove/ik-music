@@ -9,7 +9,8 @@ if ([IO.Path]::GetFullPath($OutputPath).StartsWith($bundleRoot + '\', [StringCom
 Assert-IkProductIdentity $bundleRoot
 $exePath = Get-IkExecutablePath $bundleRoot
 $files = @(Get-IkTreeManifest $bundleRoot)
-foreach ($required in @([IO.Path]::GetFileName($exePath),'ik.ico','flutter_windows.dll','libmpv-2.dll','data\app.so','data\icudtl.dat','data\flutter_assets\AssetManifest.bin','LICENSE','NOTICE.md')) {
+$entryNames = Get-IkBundleEntryNames $files.path
+foreach ($required in @([IO.Path]::GetFileName($exePath),$entryNames.Icon,'flutter_windows.dll','libmpv-2.dll','data\app.so','data\icudtl.dat','data\flutter_assets\AssetManifest.bin','LICENSE','NOTICE.md')) {
     if ($required -notin $files.path) { throw "发行目录缺少必要运行时或许可：$required" }
 }
 if (@($files | Where-Object { $_.path -match '(^|[\\/])(unins\d+\.(exe|dat)|\.git|\.dart_tool|node_modules)([\\/]|$)|\.(pdb|ilk|exp|lib)$' }).Count) { throw '发行目录包含卸载遗留或开发产物。' }

@@ -1,4 +1,4 @@
-/* IK Music libavfilter 薄适配；FIR 算法与 Android 共用 ik_spatial.c。 */
+/* LukMusic libavfilter 薄适配；FIR 算法与 Android 共用 ik_spatial.c。 */
 #include "libavutil/channel_layout.h"
 #include "libavutil/dict.h"
 #include "libavutil/opt.h"

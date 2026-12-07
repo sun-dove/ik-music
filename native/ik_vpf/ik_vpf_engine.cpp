@@ -224,7 +224,8 @@ class Worker {
 }  // namespace
 
 bool ik_vpf_engine_paths(std::wstring& worker, std::wstring& engine) {
-  worker = moduleDirectory() + L"\\ik_kugou_worker.exe";
+  worker = moduleDirectory() + L"\\lukmusic_audio_worker.exe";
+  if (!regularFile(worker)) worker = moduleDirectory() + L"\\ik_kugou_worker.exe";
   engine = installedEngine();
   WIN32_FILE_ATTRIBUTE_DATA info{};
   if (!regularFile(worker) || engine.empty() || !regularFile(engine, &info)) return false;

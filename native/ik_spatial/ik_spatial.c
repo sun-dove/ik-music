@@ -1,4 +1,4 @@
-/* IK Music 共享 HRTF FIR。数据版权与署名见 data/MIT-KEMAR-LICENSE。 */
+/* LukMusic 共享 HRTF FIR。数据版权与署名见 data/MIT-KEMAR-LICENSE。 */
 #include "ik_spatial.h"
 #include <math.h>
 #include <stdlib.h>

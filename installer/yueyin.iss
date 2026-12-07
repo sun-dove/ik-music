@@ -4,8 +4,9 @@
   #undef MyAppName
   #define MyAppName GateAppName
 #endif
-#define MyAppExeName "ik_music.exe"
-#define PreviousAppExeName "yueyin_music.exe"
+#define MyAppExeName "lukmusic.exe"
+#define PreviousAppExeName "ik_music.exe"
+#define LegacyAppExeName "yueyin_music.exe"
 #ifndef MyAppSourceDir
 #define MyAppSourceDir "..\build\windows\x64\runner\Release"
 #endif
@@ -13,15 +14,15 @@
 #define MyAppId "54A778C9-2261-4E1F-BA89-EE68844DA7AA"
 #endif
 #ifndef MyOutputDir
-#define MyOutputDir "..\build\yueyin-release"
+#define MyOutputDir "..\build\lukmusic-release"
 #endif
 [Setup]
 AppId={{{#MyAppId}}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher=LukMusic Contributors
-AppPublisherURL=https://github.com/sun-dove/ik-music
-DefaultDirName={localappdata}\Programs\ik-music
+AppPublisherURL=https://github.com/sun-dove/lukmusic
+DefaultDirName={localappdata}\Programs\lukmusic
 ; 普通单EXE升级保留原目录；迁移脚本先正常卸载旧登记后用 /DIR 指定新位置。
 UsePreviousAppDir=yes
 DefaultGroupName={#MyAppName}
@@ -32,7 +33,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#MyOutputDir}
 OutputBaseFilename=LukMusic-Setup-{#MyAppVersion}-x64
-SetupIconFile=..\windows\runner\resources\yueyin_icon.ico
+SetupIconFile=..\windows\runner\resources\lukmusic.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
 CloseApplications=yes
@@ -52,9 +53,14 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#MyAppSourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 [InstallDelete]
 Type: files; Name: "{app}\{#PreviousAppExeName}"
+Type: files; Name: "{app}\{#LegacyAppExeName}"
+Type: files; Name: "{app}\ik.ico"
+Type: files; Name: "{app}\ik_kugou_worker.exe"
+Type: files; Name: "{app}\ik_install_migration.ps1"
+Type: files; Name: "{app}\data\lx-host\YueyinLxHost.exe"
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\ik.ico"; Check: CanCreateBrandShortcut('{group}\{#MyAppName}.lnk')
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\ik.ico"; Check: ShouldCreateDesktopShortcut
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\lukmusic.ico"; Check: CanCreateBrandShortcut('{group}\{#MyAppName}.lnk')
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\lukmusic.ico"; Check: ShouldCreateDesktopShortcut
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
 [Code]
@@ -69,7 +75,7 @@ begin
     if (PreviousDirectory <> '') and
        (CompareText(RemoveBackslashUnlessRoot(PreviousDirectory),
         RemoveBackslashUnlessRoot(ExpandConstant('{app}'))) <> 0) then
-      Result := '检测到 {#MyAppName} 的已有版本安装在 ' + PreviousDirectory + '。普通升级请使用这个目录。需要迁移到新目录时，请先使用随包 ik_install_migration.ps1 进行快照、卸载和安装，避免旧卸载器破坏新登记。';
+      Result := '检测到 {#MyAppName} 的已有版本安装在 ' + PreviousDirectory + '。普通升级请使用这个目录。需要迁移到新目录时，请先使用随包 LukMusic-install-migration.ps1 进行快照、卸载和安装，避免旧卸载器破坏新登记。';
   end;
 end;
 
@@ -90,7 +96,8 @@ begin
     Shell := CreateOleObject('WScript.Shell');
     Shortcut := Shell.CreateShortcut(ShortcutPath);
     Result := (CompareText(Shortcut.TargetPath, ExpandConstant('{app}\{#MyAppExeName}')) = 0) or
-      (CompareText(Shortcut.TargetPath, ExpandConstant('{app}\{#PreviousAppExeName}')) = 0);
+      (CompareText(Shortcut.TargetPath, ExpandConstant('{app}\{#PreviousAppExeName}')) = 0) or
+      (CompareText(Shortcut.TargetPath, ExpandConstant('{app}\{#LegacyAppExeName}')) = 0);
   except
     Log('快捷方式目标无法核对，保留该文件。');
   end;
@@ -136,7 +143,8 @@ begin
     Shell := CreateOleObject('WScript.Shell');
     Shortcut := Shell.CreateShortcut(ShortcutPath);
     if (CompareText(Shortcut.TargetPath, ExpandConstant('{app}\{#MyAppExeName}')) = 0) or
-       (CompareText(Shortcut.TargetPath, ExpandConstant('{app}\{#PreviousAppExeName}')) = 0) then
+       (CompareText(Shortcut.TargetPath, ExpandConstant('{app}\{#PreviousAppExeName}')) = 0) or
+       (CompareText(Shortcut.TargetPath, ExpandConstant('{app}\{#LegacyAppExeName}')) = 0) then
       DeleteFile(ShortcutPath);
   except
     Log('旧快捷方式目标无法核对，保留该文件。');
@@ -153,10 +161,11 @@ begin
   try
     Shell := CreateOleObject('WScript.Shell');
     Shortcut := Shell.CreateShortcut(ShortcutPath);
-    if CompareText(Shortcut.TargetPath, ExpandConstant('{app}\{#PreviousAppExeName}')) = 0 then begin
+    if (CompareText(Shortcut.TargetPath, ExpandConstant('{app}\{#PreviousAppExeName}')) = 0) or
+       (CompareText(Shortcut.TargetPath, ExpandConstant('{app}\{#LegacyAppExeName}')) = 0) then begin
       Shortcut.TargetPath := ExpandConstant('{app}\{#MyAppExeName}');
       Shortcut.WorkingDirectory := ExpandConstant('{app}');
-      Shortcut.IconLocation := ExpandConstant('{app}\ik.ico') + ',0';
+      Shortcut.IconLocation := ExpandConstant('{app}\lukmusic.ico') + ',0';
       Shortcut.Save();
     end;
   except

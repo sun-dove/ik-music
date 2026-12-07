@@ -51,7 +51,7 @@ android {
 
     if (videoAppBuild) {
         listOf("debug", "profile", "release").forEach { variant ->
-            sourceSets.maybeCreate(variant).res.srcDir("src/yueyin/res")
+            sourceSets.maybeCreate(variant).res.srcDir("src/lukmusic/res")
         }
     }
 

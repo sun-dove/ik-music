@@ -16,22 +16,22 @@ bash native/ik_impulse/build_windows.sh "$PWD/build/audio-impulse" "$PWD/build/a
 
 产物为 `build/audio-impulse/mpv/libmpv-2.dll`，许可集合为同次构建的 `build/audio-impulse/licenses`。mpv 固定提交为 `652a1dd907`，使用 FFmpeg 6.0、FreeType 2.13.2、FriBidi 1.0.13、HarfBuzz 8.3.0 和 libass 0.17.1。源地址与 SHA-256 保存在 `download_sources.py`，编译与链接参数保存在两份 `build_windows.sh`。
 
-分发该 DLL 时，将同次 `licenses` 目录和可重建的对应源归档一起提供。源归档应包含 `build/audio-upstream` 的固定上游源包、`native/` 的修改源码与构建脚本、`LICENSE` 和 `NOTICE.md`，命名为 `ik-audio-sources.tar.gz`。可修改源码后执行相同命令重建，将新的 `libmpv-2.dll` 放到应用 EXE 同目录完成替换。
+分发该 DLL 时，将同次 `licenses` 目录和可重建的对应源归档一起提供。源归档应包含 `build/audio-upstream` 的固定上游源包、`native/` 的修改源码与构建脚本、`LICENSE` 和 `NOTICE.md`，命名为 `LukMusic-audio-sources.tar.gz`。可修改源码后执行相同命令重建，将新的 `libmpv-2.dll` 放到应用 EXE 同目录完成替换。
 
 ## Windows 宿主与打包
 
 在 PowerShell 中生成音源宿主，将输出目录全部文件复制到应用的 `data/lx-host`。
 
 ```powershell
-./scripts/build_windows_lx_host.ps1 -OutputDirectory build/lx-host -DependencyDirectory build/windows-dependencies
+./scripts/build_windows_lx_host.ps1 -OutputDirectory build/lx-host -DependencyDirectory build/windows-dependencies -OutputName LukMusicSourceHost.exe
 ```
 
-将上述音频 DLL 放到 `build/windows/x64/runner/Release`，用 `scripts/copy_ik_audio_licenses.ps1` 的 `LicenseDirectory`、`BundleDirectory`、`SpatialAudioSha256` 参数复制同次构建许可，并将根目录 `LICENSE`、`NOTICE.md` 和 `scripts/ik_install_migration.ps1` 一同放入发行目录。将 `windows/runner/resources/yueyin_icon.ico` 复制为发行目录中的 `ik.ico`，供安装器快捷方式使用。
+将上述音频 DLL 放到 `build/windows/x64/runner/Release`，用 `scripts/copy_ik_audio_licenses.ps1` 的 `LicenseDirectory`、`BundleDirectory`、`SpatialAudioSha256` 参数复制同次构建许可，并将根目录 `LICENSE`、`NOTICE.md` 一同放入发行目录。将 `scripts/ik_install_migration.ps1` 复制为随包工具 `LukMusic-install-migration.ps1`。将 `windows/runner/resources/lukmusic.ico` 复制为发行目录中的 `lukmusic.ico`，供安装器快捷方式使用。
 
 VPF 兼容入口还需构建 worker 并放在 EXE 同目录。以下命令在 Visual Studio Developer PowerShell 中执行，所用环境变量由 Visual Studio 提供。
 
 ```powershell
-./native/ik_impulse/windows/build_kugou_worker.ps1 -MsvcRoot $env:VCToolsInstallDir -SdkRoot $env:WindowsSdkDir -SdkVersion $env:WindowsSDKVersion.TrimEnd('\') -OutputDirectory build/audio-worker
+./native/ik_impulse/windows/build_kugou_worker.ps1 -MsvcRoot $env:VCToolsInstallDir -SdkRoot $env:WindowsSdkDir -SdkVersion $env:WindowsSDKVersion.TrimEnd('\') -OutputDirectory build/audio-worker -OutputName lukmusic_audio_worker.exe
 ```
 
 worker 使用用户本机安装的兼容酷狗引擎。安装器由 Inno Setup 编译 `installer/yueyin.iss`，使用 `/DMyAppSourceDir=发行目录` 指定完整文件目录。

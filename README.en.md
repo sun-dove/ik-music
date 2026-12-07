@@ -1,10 +1,12 @@
 # LukMusic
 
+<img src="assets/branding/lukmusic/app-icon.png" width="96" alt="LukMusic">
+
 [简体中文](README.md) | English
 
 A Flutter music player for Windows and Android, with support for QQ Music, NetEase Cloud Music, KuGou Music, local music, platform playlists, floating lyrics, and audio effects.
 
-[Download](https://github.com/sun-dove/ik-music/releases)
+[Download](https://github.com/sun-dove/lukmusic/releases)
 
 ## Build
 

@@ -16,19 +16,24 @@ class WindowsLxSandbox implements LxSandbox {
     String? hostPath,
     this.evaluationTimeout = const Duration(seconds: 12),
     this.diagnostics,
-  }) : hostPath =
-           hostPath ??
-           p.join(
-             p.dirname(Platform.resolvedExecutable),
-             'data',
-             'lx-host',
-             'YueyinLxHost.exe',
-           );
+  }) : hostPath = hostPath ?? _defaultHostPath();
   final String hostPath;
   final Duration evaluationTimeout;
   final void Function(String)? diagnostics;
   final _sessions = <String, _WindowsSession>{};
   final _creating = <String, Object>{};
+
+  static String _defaultHostPath() {
+    final directory = p.join(
+      p.dirname(Platform.resolvedExecutable),
+      'data',
+      'lx-host',
+    );
+    final hostPath = p.join(directory, 'LukMusicSourceHost.exe');
+    return File(hostPath).existsSync()
+        ? hostPath
+        : p.join(directory, 'YueyinLxHost.exe');
+  }
 
   @override
   Future<void> create(String id) async {

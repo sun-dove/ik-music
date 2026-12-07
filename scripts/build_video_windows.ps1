@@ -17,7 +17,7 @@ $projectRoot = Split-Path -Parent $PSScriptRoot
 & (Join-Path $PSScriptRoot 'sync_ik_version.ps1') -Check
 $version = Get-Content -Raw -LiteralPath (Join-Path $projectRoot 'ik-version.json') | ConvertFrom-Json
 $hostOutput = Join-Path $DependencyDirectory 'lx-host'
-& (Join-Path $PSScriptRoot 'build_windows_lx_host.ps1') -OutputDirectory $hostOutput -DependencyDirectory $DependencyDirectory
+& (Join-Path $PSScriptRoot 'build_windows_lx_host.ps1') -OutputDirectory $hostOutput -DependencyDirectory $DependencyDirectory -OutputName 'LukMusicSourceHost.exe'
 $env:VIDEO_MUSIC_BUILD = '1'
 $buildRoot = $projectRoot
 if ($Compact) {
@@ -41,7 +41,7 @@ try {
     $bundle = Join-Path $buildRoot ('build/ik-bundles/' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $bundle -Force | Out-Null
     foreach ($file in Get-ChildItem -LiteralPath $compiledBundle -File) {
-        if ($file.Extension -eq '.dll' -or $file.Name -eq 'ik_music.exe') { Copy-Item -LiteralPath $file.FullName -Destination $bundle }
+        if ($file.Extension -eq '.dll' -or $file.Name -eq 'lukmusic.exe') { Copy-Item -LiteralPath $file.FullName -Destination $bundle }
     }
     Copy-Item -LiteralPath (Join-Path $compiledBundle 'data') -Destination (Join-Path $bundle 'data') -Recurse
     if ($SpatialAudioDll) {
@@ -51,24 +51,24 @@ try {
         Copy-Item -LiteralPath $SpatialAudioDll -Destination (Join-Path $bundle 'libmpv-2.dll') -Force
     } elseif ($SpatialAudioSha256 -or $SpatialAudioLicenses) { throw '指定SpatialAudioSha256或SpatialAudioLicenses时必须同时指定SpatialAudioDll。' }
     if ($AudioWorker) {
-        Copy-Item -LiteralPath $AudioWorker -Destination (Join-Path $bundle 'ik_kugou_worker.exe')
+        Copy-Item -LiteralPath $AudioWorker -Destination (Join-Path $bundle 'lukmusic_audio_worker.exe')
     }
-    foreach ($required in @('ik_music.exe', 'flutter_windows.dll', 'data/flutter_assets/AssetManifest.bin')) {
+    foreach ($required in @('lukmusic.exe', 'flutter_windows.dll', 'data/flutter_assets/AssetManifest.bin')) {
         if (-not (Test-Path -LiteralPath (Join-Path $bundle $required))) { throw "Windows产物缺少 $required" }
     }
-    Copy-Item -LiteralPath (Join-Path $projectRoot 'windows/runner/resources/yueyin_icon.ico') -Destination (Join-Path $bundle 'ik.ico') -Force
+    Copy-Item -LiteralPath (Join-Path $projectRoot 'windows/runner/resources/lukmusic.ico') -Destination (Join-Path $bundle 'lukmusic.ico') -Force
     $hostDestination = Join-Path $bundle 'data/lx-host'
     New-Item -ItemType Directory -Path $hostDestination -Force | Out-Null
-    Get-ChildItem -LiteralPath $hostOutput -File | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $hostDestination -Force }
+    Get-ChildItem -LiteralPath $hostOutput -File | Where-Object { $_.Name -ne 'YueyinLxHost.exe' } | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $hostDestination -Force }
     foreach ($license in @('LICENSE', 'NOTICE.md')) {
         if (Test-Path -LiteralPath (Join-Path $projectRoot $license)) { Copy-Item -LiteralPath (Join-Path $projectRoot $license) -Destination $bundle -Force }
     }
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'ik_install_migration.ps1') -Destination $bundle
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'ik_install_migration.ps1') -Destination (Join-Path $bundle 'LukMusic-install-migration.ps1')
     foreach ($dll in @('Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll')) {
         $signature = Get-AuthenticodeSignature -LiteralPath (Join-Path $hostDestination $dll)
         if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') { throw "WebView2 SDK签名无效：$dll" }
     }
-    $release = Join-Path $projectRoot 'build/yueyin-release'
+    $release = Join-Path $projectRoot 'build/lukmusic-release'
     New-Item -ItemType Directory -Path $release -Force | Out-Null
     & (Join-Path $PSScriptRoot 'write_ik_bundle_manifest.ps1') -BundleDirectory $bundle -OutputPath (Join-Path $release "$($version.name)-$($version.version)-windows-manifest.json")
     Compress-Archive -Path (Join-Path $bundle '*') -DestinationPath (Join-Path $release "$($version.name)-$($version.version)-windows-x64.zip") -Force

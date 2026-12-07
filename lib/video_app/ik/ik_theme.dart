@@ -6,7 +6,7 @@ export '../ui/video_theme.dart' show IkThemeColors;
 abstract final class IkTheme {
   static const accent = VideoTheme.primary;
   static const navy = Color(0xff0b2a6b);
-  static const icon = 'assets/branding/dj-music/source/windows/yangyin-256.png';
+  static const icon = 'assets/branding/lukmusic/app-icon.png';
 
   static ThemeData mobileSettings(ThemeData base) {
     final buttons = ButtonStyle(

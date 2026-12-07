@@ -1,8 +1,12 @@
 ﻿param(
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
-    [Parameter(Mandatory = $true)][string]$DependencyDirectory
+    [Parameter(Mandatory = $true)][string]$DependencyDirectory,
+    [string]$OutputName = 'YueyinLxHost.exe'
 )
 $ErrorActionPreference = 'Stop'
+if ([IO.Path]::GetFileName($OutputName) -ne $OutputName -or [IO.Path]::GetExtension($OutputName) -ne '.exe') {
+    throw '音源宿主输出名称必须是 EXE 文件名。'
+}
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $version = '1.0.2903.40'
 $packageRoot = Join-Path $DependencyDirectory "webview2-$version"
@@ -26,7 +30,7 @@ Get-ChildItem -LiteralPath $packageRoot -File | Where-Object { $_.Name -match 'L
     Copy-Item -LiteralPath $_.FullName -Destination $OutputDirectory -Force
 }
 $source = Join-Path $projectRoot 'windows/lx_host/YueyinLxHost.cs'
-$output = Join-Path $OutputDirectory 'YueyinLxHost.exe'
+$output = Join-Path $OutputDirectory $OutputName
 & $compiler /nologo /target:exe /platform:x64 /optimize+ /utf8output "/out:$output" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll "/reference:$core" "/reference:$forms" $source
 if ($LASTEXITCODE -ne 0) { throw 'Windows音源宿主编译失败。' }
 Write-Output 'Windows独立音源宿主已编译。'

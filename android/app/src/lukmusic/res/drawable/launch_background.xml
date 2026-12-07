@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:drawable="@color/dj_music_background" />
+    <item android:drawable="@color/lukmusic_background" />
     <item
         android:width="96dp"
         android:height="96dp"
         android:gravity="center"
-        android:drawable="@drawable/dj_music_launcher_foreground" />
+        android:drawable="@drawable/lukmusic_launcher_foreground" />
 </layer-list>

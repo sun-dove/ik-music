@@ -109,17 +109,18 @@ flutter_launcher_icons:
   android: true
   ios: false
   image_path: "assets/icon/app_icon.png"
-  adaptive_icon_background: "#35399C"
+  adaptive_icon_background: "#031820"
   adaptive_icon_foreground: "assets/icon/app_icon_foreground.png"
+  adaptive_icon_foreground_inset: 0
 
 flutter_native_splash:
-  color: "#101522"
-  color_dark: "#101522"
+  color: "#031820"
+  color_dark: "#031820"
   image: assets/images/splash_logo.png
   image_dark: assets/images/splash_logo.png
   android_12:
-    color: "#101522"
-    color_dark: "#101522"
+    color: "#031820"
+    color_dark: "#031820"
     image: assets/images/splash_logo.png
     image_dark: assets/images/splash_logo.png
 
@@ -127,8 +128,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/source-catalog/pdone-v1.json
-    - assets/branding/dj-music/source/windows/yangyin-256.png
-    - assets/branding/yueyin/note-ribbons.png
+    - assets/branding/lukmusic/app-icon.png
     - assets/platform-icons/qq-music.jpg
     - assets/platform-icons/netease-music.jpg
     - assets/platform-icons/kugou-music.jpg

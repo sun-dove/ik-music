@@ -80,7 +80,7 @@ class VideoShell extends StatelessWidget {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Image.asset(
-                                      'assets/branding/dj-music/source/windows/yangyin-256.png',
+                                      'assets/branding/lukmusic/app-icon.png',
                                       width: 28,
                                       height: 28,
                                     ),
