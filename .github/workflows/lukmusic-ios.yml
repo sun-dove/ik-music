@@ -6,6 +6,7 @@ on:
     branches: [codex/ios-personal]
     paths:
       - 'ios/**'
+      - '!ios/**/*.md'
       - 'lib/**'
       - 'assets/**'
       - 'scripts/verify_ios_runtime.py'
@@ -28,7 +29,7 @@ env:
 
 jobs:
   ios:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
@@ -79,7 +80,7 @@ jobs:
         run: |
           flutter build ios --config-only --simulator --debug --no-codesign --no-pub --target ios/acceptance/native_host.dart --build-name "$LUKMUSIC_VERSION" --build-number "$LUKMUSIC_BUILD"
           set -o pipefail
-          xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/LukMusic-Sandbox.xcresult" CODE_SIGNING_ALLOWED=NO | tee "$RUNNER_TEMP/LukMusic-XCTest.log"
+          xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/LukMusic-Sandbox.xcresult" CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES | tee "$RUNNER_TEMP/LukMusic-XCTest.log"
           echo "IOS_NATIVE_GATE_PASSED=1" >> "$GITHUB_ENV"
 
       - name: 执行完整 Dart 音源运行时门

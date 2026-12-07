@@ -6,7 +6,7 @@ LukMusic 的 iPhone 入口为 `lib/main_ios.dart`，最低系统为 iOS 17.0，�
 
 ## 构建与安装
 
-1. 在 GitHub Actions 运行“LukMusic iPhone 构建与验收”，选择包含 iOS 工程的分支。独立开发分支 `codex/ios-personal` 的相关源码更新也会触发此工作流。
+1. 独立开发分支 `codex/ios-personal` 的相关源码更新会自动触发“LukMusic iPhone 构建与验收”。工作流合入默认分支后，也可在 GitHub Actions 手动选择分支运行；仅修改 iOS 说明文档不会自动打包。
 2. 下载 `LukMusic-iPhone-unsigned` 产物，核对 `SHA256SUMS` 和 `LukMusic-iPhone-build.json`。版本来自仓库根目录的 `lukmusic-version.json`。
 3. 按 [AltStore Classic Windows 官方指南](https://faq.altstore.io/altstore-classic/how-to-install-altstore-windows) 准备 AltServer、Apple 官方要求的组件，连接并信任自己的 iPhone，再安装 AltStore Classic。
 4. 在手机上按提示启用开发者模式，通过 AltStore 导入 IPA，使用本人的 Apple 账户签名。账户和验证码仅由本人在安装工具中输入，不提交到源码或 GitHub。
@@ -14,7 +14,7 @@ LukMusic 的 iPhone 入口为 `lib/main_ios.dart`，最低系统为 iOS 17.0，�
 
 修改应用代码或打包资源后，需要为需要更新的平台重新构建；只改说明文档无需打包。正常使用中下载歌曲、导入音源和调整设置，也无需重新构建。
 
-本地构建需要 macOS、Xcode 和 Flutter 3.47.5。仓库锁定依赖不升级。工作流使用 Xcode 26.2，先执行验收，再构建：
+本地构建需要 macOS、Xcode 和 Flutter 3.47.5。仓库锁定依赖不升级。当前扫码依赖的模拟器库支持 x86_64，因此工作流使用 Intel macOS 15 与 Xcode 26.2 运行模拟器验收；真机安装包仍为 arm64。先执行验收，再构建：
 
 ```sh
 flutter pub get --enforce-lockfile
