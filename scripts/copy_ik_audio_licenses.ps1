@@ -32,7 +32,7 @@ foreach ($entry in $licenses) {
 if (-not (Test-IkManifestEqual $licenses @(Get-IkTreeManifest $destination))) { throw '音频许可复制后校验不一致。' }
 $version = Get-Content -LiteralPath (Join-Path $root 'ik-version.json') -Raw | ConvertFrom-Json
 $notice = @"
-# IK Music 音频运行时对应源码
+# $($version.name) 音频运行时对应源码
 
 此包的 libmpv-2.dll SHA-256：$SpatialAudioSha256。
 

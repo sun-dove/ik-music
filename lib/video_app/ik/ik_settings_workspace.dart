@@ -1675,7 +1675,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                         ),
                       ),
                       Text(
-                        'IK Music · 1234567890 · ABCDEFG',
+                        'LukMusic · 1234567890 · ABCDEFG',
                         style: mobileFontPicker
                             ? TextStyle(fontFamily: selected, fontSize: 13)
                             : null,

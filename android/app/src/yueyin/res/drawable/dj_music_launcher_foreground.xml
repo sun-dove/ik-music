@@ -2,16 +2,6 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <group android:translateX="37.1639" android:translateY="68.2442"
-        android:scaleX="0.077539" android:scaleY="0.077539">
-        <path android:fillColor="#FFFFFFFF" android:pathData="M39.997,-312.162 L509.997,-385.838 L509.997,-457.059 Q509.997,-487.059 479.997,-482.356 L69.997,-418.086 Q39.997,-413.383 39.997,-383.383 Z"/>
-        <path android:fillColor="#FFFFFFFF" android:pathData="M39.997,-412.383 h100.000 v384.401 h-100.000 Z"/>
-        <path android:fillColor="#FFFFFFFF" android:pathData="M409.997,-470.383 h100.000 v384.401 h-100.000 Z"/>
-        <group android:rotation="-20.0" android:pivotX="0.000" android:pivotY="0.000">
-            <path android:fillColor="#FFFFFFFF" android:pathData="M-145.000,0.000 a145.000,94.000 0 1 0 290.000,0 a145.000,94.000 0 1 0 -290.000,0 Z"/>
-        </group>
-        <group android:rotation="-20.0" android:pivotX="370.000" android:pivotY="-58.000">
-            <path android:fillColor="#FFFFFFFF" android:pathData="M225.000,-58.000 a145.000,94.000 0 1 0 290.000,0 a145.000,94.000 0 1 0 -290.000,0 Z"/>
-        </group>
-    </group>
+    <path android:fillColor="#F8F2E6" android:pathData="M54.4200 31.3550 C54.9800 31.2150 55.3300 31.7050 55.3300 32.2650 L55.3300 62.7850 C55.4000 66.9150 53.5100 70.2050 49.8000 72.7950 C46.4400 75.1750 42.8700 76.5750 39.3000 76.2950 C34.9600 76.0850 31.4600 74.8250 29.7800 72.7250 C28.0300 70.4850 28.8000 67.9650 30.9700 65.2350 C34.1200 61.2450 38.6000 57.9550 42.8000 57.4650 C44.7600 57.2550 46.4400 57.4650 47.9100 57.7450 L47.9100 38.0750 C47.8400 36.2550 48.1900 35.0650 49.3800 33.8750 C50.8500 32.6150 52.9500 31.8450 54.4200 31.3550 Z"/>
+    <path android:fillColor="#8FEBC8" android:pathData="M55.3300 44.5150 C56.4500 44.6550 57.7100 43.3950 59.4600 41.8550 L67.3700 35.2050 C68.9100 33.8750 70.3800 33.3850 72.1300 33.3850 L79.3400 33.3850 C80.3900 33.3850 80.5300 34.0850 79.8300 34.7850 L64.5000 47.3850 C63.8700 47.9450 63.8000 48.4350 64.5700 49.0650 L77.3100 60.8250 C78.6400 62.0150 79.4800 62.9950 80.1100 63.7650 C80.6700 64.5350 80.0400 64.7450 79.3400 64.7450 L72.3400 64.7450 C70.3800 64.7450 68.9100 64.3250 67.5800 63.1350 L58.7600 54.8050 C57.2900 53.4050 56.3100 52.7750 55.3300 52.7750 Z"/>
 </vector>

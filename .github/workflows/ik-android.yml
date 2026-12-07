@@ -1,4 +1,4 @@
-name: IK Music Android 构建
+name: LukMusic Android 构建
 
 on:
   workflow_dispatch:
@@ -250,7 +250,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: IK-Music-Android
+          name: LukMusic-Android
           if-no-files-found: error
           retention-days: 14
           path: |

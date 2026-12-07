@@ -155,7 +155,7 @@ bool CompactFloatingLyricsWindow::EnsureWindow() {
   }
   window_ = CreateWindowExW(
       WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-      kCompactClass, L"IK Music 桌面歌词", WS_POPUP, 0, 0, 1, 1,
+      kCompactClass, L"LukMusic 桌面歌词", WS_POPUP, 0, 0, 1, 1,
       nullptr, nullptr, GetModuleHandle(nullptr), this);
   if (!window_) return false;
   scale_ = WindowScale(window_);

@@ -271,7 +271,7 @@ class AudioServicePlayerController
       _initialize(channelName: 'Mconnect playback', diagnostics: diagnostics);
 
   Future<void> initializeVideoMusic({DiagnosticsService? diagnostics}) =>
-      _initialize(channelName: 'IK Music playback', diagnostics: diagnostics);
+      _initialize(channelName: 'LukMusic playback', diagnostics: diagnostics);
 
   Future<void> _initialize({
     required String channelName,

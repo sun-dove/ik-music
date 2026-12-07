@@ -36,7 +36,7 @@ try {
     $flutter = Join-Path $FlutterSdk 'bin/flutter.bat'
     $dartDefineArguments = @($DartDefines | ForEach-Object { "--dart-define=$_" })
     & $flutter build windows --release --no-pub --target lib/main_video.dart --build-name $version.version --build-number $version.build @dartDefineArguments
-    if ($LASTEXITCODE -ne 0) { throw 'IK Music Windows主程序构建失败。' }
+    if ($LASTEXITCODE -ne 0) { throw "$($version.name) Windows主程序构建失败。" }
     $compiledBundle = Join-Path $buildRoot 'build/windows/x64/runner/Release'
     $bundle = Join-Path $buildRoot ('build/ik-bundles/' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $bundle -Force | Out-Null
@@ -70,11 +70,11 @@ try {
     }
     $release = Join-Path $projectRoot 'build/yueyin-release'
     New-Item -ItemType Directory -Path $release -Force | Out-Null
-    & (Join-Path $PSScriptRoot 'write_ik_bundle_manifest.ps1') -BundleDirectory $bundle -OutputPath (Join-Path $release "ik-$($version.version)-windows-manifest.json")
-    Compress-Archive -Path (Join-Path $bundle '*') -DestinationPath (Join-Path $release "ik-$($version.version)-windows-x64.zip") -Force
+    & (Join-Path $PSScriptRoot 'write_ik_bundle_manifest.ps1') -BundleDirectory $bundle -OutputPath (Join-Path $release "$($version.name)-$($version.version)-windows-manifest.json")
+    Compress-Archive -Path (Join-Path $bundle '*') -DestinationPath (Join-Path $release "$($version.name)-$($version.version)-windows-x64.zip") -Force
     if (Test-Path -LiteralPath $InnoCompiler) {
         & $InnoCompiler "/DMyAppSourceDir=$bundle" "/DMyOutputDir=$release" (Join-Path $projectRoot 'installer/yueyin.iss')
-        if ($LASTEXITCODE -ne 0) { throw 'IK Music Windows安装器编译失败。' }
+        if ($LASTEXITCODE -ne 0) { throw "$($version.name) Windows安装器编译失败。" }
     } else { Write-Output '未找到Inno Setup，本次只生成完整便携ZIP。' }
     Get-ChildItem -LiteralPath $release -File | Where-Object { $_.Extension -in @('.zip', '.exe') } | Get-FileHash -Algorithm SHA256 | Select-Object Hash,Path
 } finally { Pop-Location }

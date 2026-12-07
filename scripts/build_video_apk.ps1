@@ -77,7 +77,7 @@ try {
     & $dart "--packages=$toolPackages" (Join-Path $PSScriptRoot 'generate_android_plugins.dart') $buildRoot
     if ($LASTEXITCODE -ne 0) { throw 'Android 插件注册器生成失败' }
     & (Join-Path $FlutterSdk 'bin/flutter.bat') build apk --release --split-per-abi --no-pub --target lib/main_video.dart --build-name $version.version --build-number $version.build
-    if ($LASTEXITCODE -ne 0) { throw "IK Music APK 构建失败，退出码 $LASTEXITCODE" }
+    if ($LASTEXITCODE -ne 0) { throw "$($version.name) APK 构建失败，退出码 $LASTEXITCODE" }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $release = Join-Path $projectRoot 'build/yueyin-release'
     New-Item -ItemType Directory -Path $release -Force | Out-Null
@@ -88,9 +88,9 @@ try {
         try {
             if ($Compact -and @($zip.Entries | Where-Object { $_.FullName -match 'libbarhopper|barcode_ui|mobile_scanner' }).Count) { throw "精简APK仍含扫码原生依赖：$abi" }
         } finally { $zip.Dispose() }
-        Copy-Item -LiteralPath $apk -Destination (Join-Path $release "ik-$($version.version)-$abi.apk") -Force
+        Copy-Item -LiteralPath $apk -Destination (Join-Path $release "$($version.name)-$($version.version)-$abi.apk") -Force
     }
-    Get-ChildItem -LiteralPath $release -Filter "ik-$($version.version)-*.apk" -File | Get-FileHash -Algorithm SHA256 | Select-Object Hash,Path
+    Get-ChildItem -LiteralPath $release -Filter "$($version.name)-$($version.version)-*.apk" -File | Get-FileHash -Algorithm SHA256 | Select-Object Hash,Path
 } finally {
     Pop-Location
 }

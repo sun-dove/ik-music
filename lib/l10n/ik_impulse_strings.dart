@@ -70,7 +70,7 @@ class IkImpulseStrings {
   static const pairedImpulseUnavailable = '无法读取配套脉冲文件';
   static const restoreBuiltInHint = '移除后可通过“恢复内置音效”重新显示。';
   static const restoreKugou3dHint = '移除后可通过“添加 3D 丽音”重新加入。';
-  static const removeImportedHint = '将删除 IK Music 保存的音效副本。原始文件仍保留在原位置，可再次导入。';
+  static const removeImportedHint = '将删除 LukMusic 保存的音效副本。原始文件仍保留在原位置，可再次导入。';
   static const removeActiveHint = '此音效正在启用，移除后会关闭音效。';
   static const remove = '移除';
   static const manage = '管理音效';

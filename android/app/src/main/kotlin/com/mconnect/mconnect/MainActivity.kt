@@ -69,11 +69,11 @@ class MainActivity : AudioServiceActivity() {
             val channel = notificationManager.getNotificationChannel(channelId)
                 ?: android.app.NotificationChannel(
                     channelId,
-                    "IK Music playback",
+                    "LukMusic playback",
                     NotificationManager.IMPORTANCE_LOW,
                 )
-            if (channel.name.toString() != "IK Music playback") {
-                channel.name = "IK Music playback"
+            if (channel.name.toString() != "LukMusic playback") {
+                channel.name = "LukMusic playback"
                 notificationManager.createNotificationChannel(channel)
             }
         }

@@ -1,4 +1,4 @@
-; IK Music 独立安装器；原Mconnect安装器与AppId保留。
+; LukMusic 独立安装器，沿用已有应用身份以支持覆盖升级。
 #include "ik_version.iss"
 #ifdef GateAppName
   #undef MyAppName
@@ -19,7 +19,7 @@
 AppId={{{#MyAppId}}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
-AppPublisher=IK Music Contributors
+AppPublisher=LukMusic Contributors
 AppPublisherURL=https://github.com/sun-dove/ik-music
 DefaultDirName={localappdata}\Programs\ik-music
 ; 普通单EXE升级保留原目录；迁移脚本先正常卸载旧登记后用 /DIR 指定新位置。
@@ -31,7 +31,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#MyOutputDir}
-OutputBaseFilename=ik-Setup-{#MyAppVersion}-x64
+OutputBaseFilename=LukMusic-Setup-{#MyAppVersion}-x64
 SetupIconFile=..\windows\runner\resources\yueyin_icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
@@ -53,8 +53,8 @@ Source: "{#MyAppSourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesub
 [InstallDelete]
 Type: files; Name: "{app}\{#PreviousAppExeName}"
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\ik.ico"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\ik.ico"; Tasks: desktopicon
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\ik.ico"; Check: CanCreateBrandShortcut('{group}\{#MyAppName}.lnk')
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\ik.ico"; Check: ShouldCreateDesktopShortcut
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
 [Code]
@@ -69,7 +69,7 @@ begin
     if (PreviousDirectory <> '') and
        (CompareText(RemoveBackslashUnlessRoot(PreviousDirectory),
         RemoveBackslashUnlessRoot(ExpandConstant('{app}'))) <> 0) then
-      Result := '检测到 IK Music 已安装在 ' + PreviousDirectory + '。普通升级请使用这个目录。需要迁移到新目录时，请先使用随包 ik_install_migration.ps1 进行快照、卸载和安装，避免旧卸载器破坏新登记。';
+      Result := '检测到 {#MyAppName} 的已有版本安装在 ' + PreviousDirectory + '。普通升级请使用这个目录。需要迁移到新目录时，请先使用随包 ik_install_migration.ps1 进行快照、卸载和安装，避免旧卸载器破坏新登记。';
   end;
 end;
 
@@ -78,6 +78,53 @@ begin
   Result := FileExists(ExpandConstant('{sys}\msvcp140.dll')) and FileExists(ExpandConstant('{sys}\vcruntime140.dll'));
   if not Result then
     MsgBox('请先安装微软 Visual C++ 2015-2022 x64 运行库，然后重新运行安装器。下载说明：https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist', mbInformation, MB_OK);
+end;
+
+function IsCurrentInstallationShortcut(const ShortcutPath: String): Boolean;
+var
+  Shell, Shortcut: Variant;
+begin
+  Result := False;
+  if not FileExists(ShortcutPath) then Exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Shortcut := Shell.CreateShortcut(ShortcutPath);
+    Result := (CompareText(Shortcut.TargetPath, ExpandConstant('{app}\{#MyAppExeName}')) = 0) or
+      (CompareText(Shortcut.TargetPath, ExpandConstant('{app}\{#PreviousAppExeName}')) = 0);
+  except
+    Log('快捷方式目标无法核对，保留该文件。');
+  end;
+end;
+
+function CanCreateBrandShortcut(const ShortcutPath: String): Boolean;
+var
+  ResolvedPath: String;
+begin
+  ResolvedPath := ExpandConstant(ShortcutPath);
+  Result := not FileExists(ResolvedPath) or IsCurrentInstallationShortcut(ResolvedPath);
+  if not Result then
+    Log('同名快捷方式指向其他目标，保留该文件。');
+end;
+
+function ShouldCreateDesktopShortcut(): Boolean;
+var
+  ShortcutPath: String;
+  HasDesktopShortcut: Boolean;
+begin
+  ShortcutPath := ExpandConstant('{autodesktop}\{#MyAppName}.lnk');
+  HasDesktopShortcut := IsCurrentInstallationShortcut(ShortcutPath);
+#ifndef GateAppName
+  HasDesktopShortcut := HasDesktopShortcut or
+    IsCurrentInstallationShortcut(ExpandConstant('{autodesktop}\IK Music.lnk')) or
+    IsCurrentInstallationShortcut(ExpandConstant('{autodesktop}\ik.lnk')) or
+    IsCurrentInstallationShortcut(ExpandConstant('{autodesktop}\DJ Music.lnk')) or
+    IsCurrentInstallationShortcut(ExpandConstant('{autodesktop}\乐音音乐.lnk')) or
+    IsCurrentInstallationShortcut(ExpandConstant('{autodesktop}\悦音音乐.lnk')) or
+    IsCurrentInstallationShortcut(ExpandConstant('{autodesktop}\Meizuo Music.lnk')) or
+    IsCurrentInstallationShortcut(ExpandConstant('{autodesktop}\MZ Music.lnk'));
+#endif
+  Result := CanCreateBrandShortcut(ShortcutPath) and
+    (WizardIsTaskSelected('desktopicon') or HasDesktopShortcut);
 end;
 
 procedure RemovePreviousBrandShortcut(const ShortcutPath: String);
@@ -123,24 +170,31 @@ begin
     UpdateExistingDesktopShortcut();
 #ifndef GateAppName
   if CurStep = ssPostInstall then begin
-    RemovePreviousBrandShortcut(ExpandConstant('{autodesktop}\ik.lnk'));
-    RemovePreviousBrandShortcut(ExpandConstant('{userprograms}\ik\ik.lnk'));
-    RemovePreviousBrandShortcut(ExpandConstant('{autodesktop}\DJ Music.lnk'));
-    RemovePreviousBrandShortcut(ExpandConstant('{userprograms}\DJ Music\DJ Music.lnk'));
-    RemovePreviousBrandShortcut(ExpandConstant('{autodesktop}\乐音音乐.lnk'));
-    RemovePreviousBrandShortcut(ExpandConstant('{autodesktop}\悦音音乐.lnk'));
-    RemovePreviousBrandShortcut(ExpandConstant('{autodesktop}\Meizuo Music.lnk'));
-    RemovePreviousBrandShortcut(ExpandConstant('{autodesktop}\MZ Music.lnk'));
-    RemovePreviousBrandShortcut(ExpandConstant('{userprograms}\乐音音乐\乐音音乐.lnk'));
-    RemovePreviousBrandShortcut(ExpandConstant('{userprograms}\悦音音乐\悦音音乐.lnk'));
-    RemovePreviousBrandShortcut(ExpandConstant('{userprograms}\Meizuo Music\Meizuo Music.lnk'));
-    RemovePreviousBrandShortcut(ExpandConstant('{userprograms}\MZ Music\MZ Music.lnk'));
-    RemoveDir(ExpandConstant('{userprograms}\乐音音乐'));
-    RemoveDir(ExpandConstant('{userprograms}\悦音音乐'));
-    RemoveDir(ExpandConstant('{userprograms}\Meizuo Music'));
-    RemoveDir(ExpandConstant('{userprograms}\MZ Music'));
-    RemoveDir(ExpandConstant('{userprograms}\DJ Music'));
-    RemoveDir(ExpandConstant('{userprograms}\ik'));
+    if IsCurrentInstallationShortcut(ExpandConstant('{autodesktop}\{#MyAppName}.lnk')) then begin
+      RemovePreviousBrandShortcut(ExpandConstant('{autodesktop}\IK Music.lnk'));
+      RemovePreviousBrandShortcut(ExpandConstant('{autodesktop}\ik.lnk'));
+      RemovePreviousBrandShortcut(ExpandConstant('{autodesktop}\DJ Music.lnk'));
+      RemovePreviousBrandShortcut(ExpandConstant('{autodesktop}\乐音音乐.lnk'));
+      RemovePreviousBrandShortcut(ExpandConstant('{autodesktop}\悦音音乐.lnk'));
+      RemovePreviousBrandShortcut(ExpandConstant('{autodesktop}\Meizuo Music.lnk'));
+      RemovePreviousBrandShortcut(ExpandConstant('{autodesktop}\MZ Music.lnk'));
+    end;
+    if IsCurrentInstallationShortcut(ExpandConstant('{group}\{#MyAppName}.lnk')) then begin
+      RemovePreviousBrandShortcut(ExpandConstant('{userprograms}\IK Music\IK Music.lnk'));
+      RemovePreviousBrandShortcut(ExpandConstant('{userprograms}\ik\ik.lnk'));
+      RemovePreviousBrandShortcut(ExpandConstant('{userprograms}\DJ Music\DJ Music.lnk'));
+      RemovePreviousBrandShortcut(ExpandConstant('{userprograms}\乐音音乐\乐音音乐.lnk'));
+      RemovePreviousBrandShortcut(ExpandConstant('{userprograms}\悦音音乐\悦音音乐.lnk'));
+      RemovePreviousBrandShortcut(ExpandConstant('{userprograms}\Meizuo Music\Meizuo Music.lnk'));
+      RemovePreviousBrandShortcut(ExpandConstant('{userprograms}\MZ Music\MZ Music.lnk'));
+      RemoveDir(ExpandConstant('{userprograms}\IK Music'));
+      RemoveDir(ExpandConstant('{userprograms}\乐音音乐'));
+      RemoveDir(ExpandConstant('{userprograms}\悦音音乐'));
+      RemoveDir(ExpandConstant('{userprograms}\Meizuo Music'));
+      RemoveDir(ExpandConstant('{userprograms}\MZ Music'));
+      RemoveDir(ExpandConstant('{userprograms}\DJ Music'));
+      RemoveDir(ExpandConstant('{userprograms}\ik'));
+    end;
   end;
 #endif
 end;

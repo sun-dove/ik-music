@@ -146,7 +146,7 @@ bool IkDesktopHost::ConfigureCloseToTray() {
 bool IkDesktopHost::ConfigureTrayMode(bool tray_only, bool close_only) {
   if (tray_only && !tray_menu_owner_) {
     tray_menu_owner_ = CreateWindowExW(
-        WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"IK Music tray menu",
+        WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"LukMusic tray menu",
         WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!tray_menu_owner_) return false;
   }
@@ -250,7 +250,7 @@ void IkDesktopHost::AddTrayIcon() {
   data.uCallbackMessage = kTrayMessage;
   data.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON));
   if (!data.hIcon) data.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-  wcscpy_s(data.szTip, L"IK Music");
+  wcscpy_s(data.szTip, L"LukMusic");
   tray_available_ = Shell_NotifyIconW(NIM_ADD, &data) != FALSE;
   if (tray_available_) {
     data.uVersion = NOTIFYICON_VERSION_4;
@@ -263,7 +263,7 @@ void IkDesktopHost::UpdateTrayIcon() {
   if (!tray_available_) return;
   auto data = TrayData(window_);
   data.uFlags = NIF_TIP;
-  const std::wstring tooltip = title_.empty() ? L"IK Music" : L"IK Music · " + title_;
+  const std::wstring tooltip = title_.empty() ? L"LukMusic" : L"LukMusic · " + title_;
   wcsncpy_s(data.szTip, tooltip.c_str(), _TRUNCATE);
   if (!Shell_NotifyIconW(NIM_MODIFY, &data)) {
     tray_available_ = false;
@@ -274,7 +274,7 @@ void IkDesktopHost::UpdateTrayIcon() {
 void IkDesktopHost::ShowTrayMenu() {
   HMENU menu = CreatePopupMenu();
   if (!menu) return;
-  AppendMenuW(menu, MF_STRING, static_cast<UINT_PTR>(Command::kShow), L"显示 IK Music");
+  AppendMenuW(menu, MF_STRING, static_cast<UINT_PTR>(Command::kShow), L"显示 LukMusic");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   const UINT flags = MF_STRING | (enabled_ ? MF_ENABLED : MF_GRAYED);
   AppendMenuW(menu, flags, static_cast<UINT_PTR>(Command::kToggle),
@@ -282,7 +282,7 @@ void IkDesktopHost::ShowTrayMenu() {
   AppendMenuW(menu, flags, static_cast<UINT_PTR>(Command::kPrevious), L"上一首");
   AppendMenuW(menu, flags, static_cast<UINT_PTR>(Command::kNext), L"下一首");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(menu, MF_STRING, static_cast<UINT_PTR>(Command::kExit), L"退出 IK Music");
+  AppendMenuW(menu, MF_STRING, static_cast<UINT_PTR>(Command::kExit), L"退出 LukMusic");
   POINT point{};
   GetCursorPos(&point);
   const HWND menu_owner = tray_only_background_ && tray_menu_owner_

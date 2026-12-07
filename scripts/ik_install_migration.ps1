@@ -157,7 +157,7 @@ function Assert-IkStopped {
     foreach ($process in Get-CimInstance Win32_Process -Filter "Name='ik_music.exe' OR Name='yueyin_music.exe' OR Name='YueyinLxHost.exe'") {
         if (-not $process.ExecutablePath) { throw '存在无法核对路径的音乐进程，请先正常退出应用再迁移。' }
         foreach ($directory in $Directories) {
-            if ($process.ExecutablePath.StartsWith($directory.TrimEnd('\', '/') + '\', [StringComparison]::OrdinalIgnoreCase)) { throw '请从托盘菜单正常退出 IK Music，等待播放记忆和音源宿主收尾后重试。当前未停止或强杀进程。' }
+            if ($process.ExecutablePath.StartsWith($directory.TrimEnd('\', '/') + '\', [StringComparison]::OrdinalIgnoreCase)) { throw '请从托盘菜单正常退出 LukMusic，等待播放记忆和音源宿主收尾后重试。当前未停止或强杀进程。' }
         }
     }
 }
@@ -201,6 +201,7 @@ foreach ($packagePath in @($InstallerPath, $RollbackInstallerPath, $BundleManife
 }
 $bundleManifest = Get-Content -LiteralPath $BundleManifestPath -Raw | ConvertFrom-Json
 if ($bundleManifest.appId -ne '{54A778C9-2261-4E1F-BA89-EE68844DA7AA}' -or $bundleManifest.productName -ne 'YueyinMusic' -or -not $bundleManifest.files) { throw '发行清单产品身份无效。' }
+$bundleDisplayName = if ([string]::IsNullOrWhiteSpace([string]$bundleManifest.displayName)) { 'IK Music' } else { [string]$bundleManifest.displayName }
 foreach ($entry in $bundleManifest.files) { Get-IkManifestPath $TargetDirectory $entry.path | Out-Null }
 $bundlePaths = @($bundleManifest.files.path | ForEach-Object { $_.Replace('/', '\') })
 $bundleExecutableName = 'yueyin_music.exe'
@@ -284,7 +285,7 @@ $actions = @{
         }
         if (-not (Test-IkManifestEqual $migration.dataBefore @(Get-IkTreeManifest $dataDirectory))) { throw '启动前数据清单不一致；保留保护性快照，未自动覆盖。' }
         $shell = New-Object -ComObject WScript.Shell
-        foreach ($shortcutPath in @((Join-Path ([Environment]::GetFolderPath('Desktop')) 'IK Music.lnk'),(Join-Path ([Environment]::GetFolderPath('Programs')) 'IK Music/IK Music.lnk'))) {
+        foreach ($shortcutPath in @((Join-Path ([Environment]::GetFolderPath('Desktop')) "$bundleDisplayName.lnk"),(Join-Path ([Environment]::GetFolderPath('Programs')) "$bundleDisplayName/$bundleDisplayName.lnk"))) {
             if (-not (Test-Path -LiteralPath $shortcutPath)) { throw "新快捷方式缺失：$shortcutPath" }
             $shortcut = $shell.CreateShortcut($shortcutPath)
             if ($shortcut.TargetPath -ne (Join-Path $TargetDirectory $bundleExecutableName) -or $shortcut.WorkingDirectory -ne $TargetDirectory -or $shortcut.IconLocation -ne ((Join-Path $TargetDirectory 'ik.ico') + ',0')) { throw '新快捷方式的目标、工作目录或图标不一致。' }
