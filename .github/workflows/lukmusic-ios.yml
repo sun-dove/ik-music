@@ -61,12 +61,12 @@ jobs:
       - name: 选择实际可用的 iPhone 模拟器
         run: |
           python3 - <<'PY'
-          import json, os, subprocess
+          import json, os, re, subprocess
           catalog = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', 'available', '--json']))
-          candidates = [(runtime, device) for runtime, devices in catalog['devices'].items() if '.iOS-' in runtime for device in devices if device['name'].startswith('iPhone') and device.get('isAvailable')]
+          candidates = [(runtime, device) for runtime, devices in catalog['devices'].items() if '.iOS-' in runtime for device in devices if re.match(r'iPhone 1[5-8](?: |$)', device['name']) and device.get('isAvailable')]
           if not candidates:
-              raise SystemExit('没有可用的 iPhone 模拟器')
-          runtime, device = sorted(candidates, key=lambda pair: (pair[0], pair[1]['name']), reverse=True)[0]
+              raise SystemExit('没有可用的 iPhone 15 至 18 系列模拟器')
+          runtime, device = sorted(candidates, key=lambda pair: (tuple(map(int, re.findall(r'\d+', pair[0]))), pair[1]['name']), reverse=True)[0]
           with open(os.environ['GITHUB_ENV'], 'a') as output:
               output.write(f"IOS_DEVICE={device['udid']}\nIOS_DEVICE_NAME={device['name']}\nIOS_RUNTIME={runtime}\n")
           print(f"验收设备：{device['name']} / {runtime}")
