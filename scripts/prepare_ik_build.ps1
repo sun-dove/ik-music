@@ -24,7 +24,7 @@ foreach ($directory in @('lib','assets','scripts','installer','native',$Platform
     & robocopy.exe $source (Join-Path $OutputDirectory $directory) /E /R:0 /W:0 /NFL /NDL /NJH /NJS /NP /XJ /XD build .gradle .dart_tool ephemeral .plugin_symlinks /XF local.properties | Out-Null
     if ($LASTEXITCODE -ge 8) { throw "隔离构建复制失败：$directory" }
 }
-foreach ($file in @('pubspec.yaml','pubspec.lock','analysis_options.yaml','l10n.yaml','ik-version.json','LICENSE','NOTICE.md','README.md')) {
+foreach ($file in @('pubspec.yaml','pubspec.lock','analysis_options.yaml','l10n.yaml','lukmusic-version.json','LICENSE','NOTICE.md','README.md')) {
     $source = Join-Path $sourceRoot $file
     if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination (Join-Path $OutputDirectory $file) }
 }

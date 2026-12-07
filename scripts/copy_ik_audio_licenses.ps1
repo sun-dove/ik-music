@@ -30,7 +30,7 @@ foreach ($entry in $licenses) {
     Copy-Item -LiteralPath (Get-IkManifestPath $LicenseDirectory $entry.path) -Destination $target
 }
 if (-not (Test-IkManifestEqual $licenses @(Get-IkTreeManifest $destination))) { throw '音频许可复制后校验不一致。' }
-$version = Get-Content -LiteralPath (Join-Path $root 'ik-version.json') -Raw | ConvertFrom-Json
+$version = Get-Content -LiteralPath (Join-Path $root 'lukmusic-version.json') -Raw | ConvertFrom-Json
 $notice = @"
 # $($version.name) 音频运行时对应源码
 

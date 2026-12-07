@@ -14,7 +14,7 @@
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 & (Join-Path $PSScriptRoot 'sync_ik_version.ps1') -Check
-$version = Get-Content -Raw -LiteralPath (Join-Path $projectRoot 'ik-version.json') | ConvertFrom-Json
+$version = Get-Content -Raw -LiteralPath (Join-Path $projectRoot 'lukmusic-version.json') | ConvertFrom-Json
 $taskRoot = Split-Path -Parent (Split-Path -Parent $projectRoot)
 if (-not $ToolchainsRoot) { $ToolchainsRoot = Join-Path $taskRoot 'work/toolchains' }
 if (-not $FlutterSdk) { $FlutterSdk = Join-Path $toolchainsRoot 'flutter' }

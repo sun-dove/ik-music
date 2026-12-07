@@ -10,7 +10,7 @@
 
 ## 构建
 
-使用 Flutter 3.47.5。Windows 需要 Visual Studio C++ 工具链，Android 需要 JDK 17 和 Android SDK。产品入口为 `lib/main_video.dart`，独立版本记录在 `ik-version.json`。
+使用 Flutter 3.47.5。Windows 需要 Visual Studio C++ 工具链，Android 需要 JDK 17 和 Android SDK。产品入口为 `lib/main_video.dart`，独立版本记录在 `lukmusic-version.json`。
 
 Android 构建前，将环境变量 `VIDEO_MUSIC_SIGNING_PROPERTIES` 指向仓库外的签名配置，包含 `storeFile`、`storePassword`、`keyAlias` 和 `keyPassword`。密钥库使用 PKCS12 格式，覆盖安装时使用原签名。
 
@@ -23,7 +23,7 @@ $env:VIDEO_MUSIC_BUILD = '1'
 $env:PUB_HOSTED_URL = 'https://pub.flutter-io.cn'
 flutter pub get --enforce-lockfile
 ./scripts/sync_ik_version.ps1 -Check
-$version = Get-Content ik-version.json -Raw | ConvertFrom-Json
+$version = Get-Content lukmusic-version.json -Raw | ConvertFrom-Json
 $features = @(
   '--dart-define=IK_CLEAR_IMPULSE_PREVIEW=true',
   '--dart-define=IK_WORD_LYRICS_PREVIEW=true',

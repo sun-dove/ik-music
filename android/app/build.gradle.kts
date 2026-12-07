@@ -10,7 +10,7 @@ plugins {
 
 val videoAppBuild = providers.environmentVariable("VIDEO_MUSIC_BUILD").orNull == "1"
 val videoVersion = if (videoAppBuild) {
-    JsonSlurper().parse(rootProject.file("../ik-version.json")) as Map<*, *>
+    JsonSlurper().parse(rootProject.file("../lukmusic-version.json")) as Map<*, *>
 } else emptyMap<String, Any>()
 val videoSigning = Properties().apply {
     if (videoAppBuild) {

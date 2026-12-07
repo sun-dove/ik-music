@@ -15,7 +15,7 @@
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 & (Join-Path $PSScriptRoot 'sync_ik_version.ps1') -Check
-$version = Get-Content -Raw -LiteralPath (Join-Path $projectRoot 'ik-version.json') | ConvertFrom-Json
+$version = Get-Content -Raw -LiteralPath (Join-Path $projectRoot 'lukmusic-version.json') | ConvertFrom-Json
 $hostOutput = Join-Path $DependencyDirectory 'lx-host'
 & (Join-Path $PSScriptRoot 'build_windows_lx_host.ps1') -OutputDirectory $hostOutput -DependencyDirectory $DependencyDirectory -OutputName 'LukMusicSourceHost.exe'
 $env:VIDEO_MUSIC_BUILD = '1'

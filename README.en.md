@@ -10,7 +10,7 @@ A Flutter music player for Windows and Android, with support for QQ Music, NetEa
 
 ## Build
 
-Use Flutter 3.47.5. Windows builds require the Visual Studio C++ toolchain. Android builds require JDK 17 and the Android SDK. The application entry point is `lib/main_video.dart`, and its version is defined in `ik-version.json`.
+Use Flutter 3.47.5. Windows builds require the Visual Studio C++ toolchain. Android builds require JDK 17 and the Android SDK. The application entry point is `lib/main_video.dart`, and its version is defined in `lukmusic-version.json`.
 
 Before building for Android, set the `VIDEO_MUSIC_SIGNING_PROPERTIES` environment variable to the path of a signing configuration file outside the repository. The file must contain `storeFile`, `storePassword`, `keyAlias`, and `keyPassword`. Use a PKCS12 keystore and the original signing key when updating an existing installation.
 
@@ -23,7 +23,7 @@ $env:VIDEO_MUSIC_BUILD = '1'
 $env:PUB_HOSTED_URL = 'https://pub.flutter-io.cn'
 flutter pub get --enforce-lockfile
 ./scripts/sync_ik_version.ps1 -Check
-$version = Get-Content ik-version.json -Raw | ConvertFrom-Json
+$version = Get-Content lukmusic-version.json -Raw | ConvertFrom-Json
 $features = @(
   '--dart-define=IK_CLEAR_IMPULSE_PREVIEW=true',
   '--dart-define=IK_WORD_LYRICS_PREVIEW=true',

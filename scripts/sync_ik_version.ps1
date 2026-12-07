@@ -1,11 +1,11 @@
 ﻿param([switch]$Check)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$version = Get-Content -Raw -LiteralPath (Join-Path $root 'ik-version.json') | ConvertFrom-Json
+$version = Get-Content -Raw -LiteralPath (Join-Path $root 'lukmusic-version.json') | ConvertFrom-Json
 if ($version.version -notmatch '^\d+\.\d+\.\d+$' -or $version.build -lt 1) { throw '独立版本清单无效' }
 $number = $version.version.Replace('.', ',') + ',' + $version.build
 $files = @{
-    'lib/video_app/ik/ik_version.dart' = "// 由 scripts/sync_ik_version.ps1 生成，版本源为 ik-version.json。`nabstract final class IkVersion {`n  static const name = '$($version.name)';`n  static const version = '$($version.version)';`n  static const build = $($version.build);`n  static const label = '$($version.name) · $($version.version)';`n}`n"
+    'lib/video_app/ik/ik_version.dart' = "// 由 scripts/sync_ik_version.ps1 生成，版本源为 lukmusic-version.json。`nabstract final class IkVersion {`n  static const name = '$($version.name)';`n  static const version = '$($version.version)';`n  static const build = $($version.build);`n  static const label = '$($version.name) · $($version.version)';`n}`n"
     'windows/runner/ik_version.h' = "// 由独立版本清单生成。`n#define IK_VERSION_NUMBER $number`n#define IK_VERSION_STRING `"$($version.version)`"`n#define IK_APP_NAME `"$($version.name)`"`n"
     'installer/ik_version.iss' = "; 由独立版本清单生成。`n#define MyAppName `"$($version.name)`"`n#define MyAppVersion `"$($version.version)`"`n"
 }

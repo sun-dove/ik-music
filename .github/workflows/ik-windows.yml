@@ -16,7 +16,7 @@ on:
       - 'pubspec.lock'
       - 'analysis_options.yaml'
       - 'l10n.yaml'
-      - 'ik-version.json'
+      - 'lukmusic-version.json'
       - 'LICENSE'
       - 'NOTICE.md'
       - '.gitattributes'
@@ -148,7 +148,7 @@ jobs:
           )
           ./scripts/build_video_windows.ps1 -FlutterSdk $env:FLUTTER_ROOT -DependencyDirectory "$env:RUNNER_TEMP/ik-windows-dependencies" -Compact -SpatialAudioDll $dll -SpatialAudioSha256 $hash -SpatialAudioLicenses "$env:RUNNER_TEMP/ik-windows-audio/licenses" -DartDefines $defines -AudioWorker "$env:RUNNER_TEMP/ik-worker/lukmusic_audio_worker.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $version = Get-Content -LiteralPath ik-version.json -Raw | ConvertFrom-Json
+          $version = Get-Content -LiteralPath lukmusic-version.json -Raw | ConvertFrom-Json
           $release = Join-Path $env:GITHUB_WORKSPACE 'build/lukmusic-release'
           foreach ($name in @("$($version.name)-$($version.version)-windows-x64.zip", "$($version.name)-Setup-$($version.version)-x64.exe", "$($version.name)-$($version.version)-windows-manifest.json")) {
             if (-not (Test-Path -LiteralPath (Join-Path $release $name))) { throw "发行产物缺失 $name" }
