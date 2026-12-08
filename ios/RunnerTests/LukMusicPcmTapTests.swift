@@ -980,6 +980,449 @@ final class LukMusicPcmTapTests: XCTestCase {
   func testPreEffectsContentStopTail() async throws {
     try await runContentScene("stop-tail")
   }
+
+  // 方案 A 的六个独立对照；不复用 tap 对象，避免 attach 换掉旧 state 后丢失尾回调。
+  private enum ContentRecovery: String {
+    case coldStart, freshItem, reattachedTap
+  }
+
+  private func recoveryTap() -> LukMusicPcmTap {
+    let tap = LukMusicPcmTap()
+    tap.probePreEffects = true
+    tap.probeContentCapture = true
+    tap.probeGain = 0.5
+    return tap
+  }
+
+  private func attachRecoveryTap(_ tap: LukMusicPcmTap, to item: AVPlayerItem) async throws {
+    let ready = expectation(description: "独立 tap 挂接完成")
+    var completed = false
+    var failure: Error?
+    tap.attach(to: item) { error in
+      failure = error
+      completed = true
+      tap.markProbeEvent(31, at: item.currentTime())
+      ready.fulfill()
+    }
+    // attach 同步创建 state，随后才异步设置 audioMix；在新 state 上标记，不能在调用前标记。
+    tap.markProbeEvent(30, at: item.currentTime())
+    await fulfillment(of: [ready], timeout: 15)
+    guard completed else { throw GateError("独立 tap 挂接超时") }
+    if let failure { throw failure }
+  }
+
+  private func seekRecoveryTarget(_ target: Double, player: AVQueuePlayer,
+                                  tap: LukMusicPcmTap) async throws {
+    guard player.rate == 0 else { throw GateError("初始精确定位前播放器没有暂停") }
+    let position = CMTime(seconds: target, preferredTimescale: 48000)
+    tap.markProbeEvent(32, at: position)
+    let sought = await withCheckedContinuation { continuation in
+      player.seek(to: position, toleranceBefore: .zero, toleranceAfter: .zero) {
+        tap.markProbeEvent(33, at: position)
+        continuation.resume(returning: $0)
+      }
+    }
+    guard sought, player.rate == 0, player.currentTime().isNumeric,
+          abs(player.currentTime().seconds * 48000 - target * 48000) <= 0.000001 else {
+      throw GateError("暂停状态精确定位失败：target=\(target),clock=\(player.currentTime())")
+    }
+  }
+
+  private func settleRecoveryTap(_ tap: LukMusicPcmTap, at position: CMTime) async throws {
+    let deadline = Date().addingTimeInterval(3)
+    var lastEntered = tap.snapshot()["callbacksEntered"]!.uint64Value
+    var stableSince = Date()
+    while Date() < deadline {
+      try await Task.sleep(nanoseconds: 50_000_000)
+      let snapshot = tap.snapshot()
+      let entered = snapshot["callbacksEntered"]!.uint64Value
+      if entered != lastEntered || snapshot["inFlight"]!.intValue != 0 ||
+         snapshot["callbacksCompleted"]!.uint64Value != entered {
+        lastEntered = entered
+        stableSince = Date()
+      } else if Date().timeIntervalSince(stableSince) >= 0.3 {
+        tap.markProbeEvent(38, at: position)
+        return
+      }
+    }
+    throw GateError("卸载 tap 后回调未在有界观察内稳定：\(tap.snapshot())")
+  }
+
+  private func alignRecoveryContent(_ tap: LukMusicPcmTap, reference: ContentReference,
+                                    generation: String, target: Double) -> ([String: Any], [String]) {
+    let trace = tap.traceSnapshot()
+    let captured = tap.contentSnapshot()
+    let snapshot = tap.snapshot()
+    let callbacks = trace.filter { $0["event"]?.intValue == 1 }
+    var issues: [String] = []
+    var rows: [[String: Any]] = []
+    let count = snapshot["traceCount"]!.intValue
+    if count > snapshot["traceCapacity"]!.intValue || trace.count != count ||
+       trace.enumerated().contains(where: { $0.element["sequence"]!.intValue != $0.offset + 1 }) {
+      issues.append("固定记录容量溢出或序列不完整：\(trace.count)/\(count)")
+    }
+    if snapshot["inFlight"]!.intValue != 0 ||
+       snapshot["callbacksEntered"]!.uint64Value != snapshot["callbacksCompleted"]!.uint64Value ||
+       UInt64(callbacks.count) != snapshot["callbacksEntered"]!.uint64Value ||
+       callbacks.enumerated().contains(where: { $0.element["callback"]!.intValue != $0.offset + 1 }) {
+      issues.append("回调缺失、未完成或序号不连续，不能只验已发布片段")
+    }
+    if snapshot["status"]!.intValue != 0 || callbacks.contains(where: { $0["result"]!.intValue != 0 }) {
+      issues.append("原生PCM或GetSourceAudio返回错误")
+    }
+    if trace.contains(where: {
+      let entered = $0["entered"]!.uint64Value
+      let completed = $0["completed"]!.uint64Value
+      return $0["inFlight"]!.intValue > 1 || entered < completed || entered - completed > 1
+    }) { issues.append("存在并发或异常回调边界，不能断言内容先后顺序") }
+    for pair in zip(reference.chunks, reference.chunks.dropFirst()) {
+      if !pair.0.pts.isNumeric || !pair.1.pts.isNumeric ||
+         abs(pair.1.pts.seconds * 48000 - pair.0.pts.seconds * 48000 - Double(pair.0.frames)) > 0.000001 {
+        issues.append("Apple完整参考的PTS不连续")
+      }
+    }
+    let prepares = trace.filter { $0["event"]?.intValue == 2 }
+    if prepares.isEmpty || prepares.contains(where: {
+      let flags = $0["formatFlags"]!.uint32Value
+      return $0["sampleRate"]!.intValue != 48000 || $0["channels"]!.intValue != 2 ||
+      $0["formatID"]!.uint32Value != kAudioFormatLinearPCM || $0["bitsPerChannel"]!.intValue != 32 ||
+      flags & kAudioFormatFlagIsFloat == 0 || flags & kAudioFormatFlagIsBigEndian != 0 ||
+      $0["bytesPerFrame"]!.intValue != (flags & kAudioFormatFlagIsNonInterleaved != 0 ? 4 : 8)
+    }) { issues.append("tap prepare缺失或不是48k双声道Float32参考格式") }
+    let markerEvents = [30, 31, 32, 33, 34, 18, 35, 36, 37, 38]
+    for event in markerEvents where trace.filter({ $0["event"]!.intValue == event }).count != 1 {
+      issues.append("控制边界\(event)缺失或重复")
+    }
+    let markers = markerEvents.compactMap { event in trace.first { $0["event"]!.intValue == event } }
+    for pair in zip(markers, markers.dropFirst()) where pair.0["sequence"]!.intValue >= pair.1["sequence"]!.intValue {
+      issues.append("控制边界顺序错误：\(pair.0["event"]!)->\(pair.1["event"]!)")
+    }
+    let seekBegin = trace.first { $0["event"]!.intValue == 32 }
+    let seekEnd = trace.first { $0["event"]!.intValue == 33 }
+    let bound = trace.first { $0["event"]!.intValue == 31 }
+    let detached = trace.first { $0["event"]!.intValue == 37 }
+    let settled = trace.first { $0["event"]!.intValue == 38 }
+    if let settled, callbacks.contains(where: {
+      $0["callback"]!.uint64Value > settled["entered"]!.uint64Value
+    }) { issues.append("旧世代稳定边界之后仍有新回调；不能确认世代隔离") }
+    var payloads: [Int: [[NSNumber]]] = [:]
+    for capture in captured {
+      guard let sequence = capture["sequence"] as? NSNumber,
+            let windows = capture["windows"] as? [[NSNumber]],
+            payloads[sequence.intValue] == nil else {
+        issues.append("内容窗口缺字段或重复序号")
+        continue
+      }
+      payloads[sequence.intValue] = windows
+    }
+    let captureSequences = Set(trace.filter { $0["contentCapture"]?.intValue == 1 }.map { $0["sequence"]!.intValue })
+    if Set(payloads.keys) != captureSequences { issues.append("内容窗口与trace捕获记录不一一对应") }
+    var preseekEnd: Double?
+    var targetEnd: Double?
+    var targetBlocks = 0
+    var followingWholeBlocks = 0
+    var firstTargetRegion: String?
+    var preseekBlocks = 0
+    var tailBlocks = 0
+    var detachedBlocks = 0
+    for row in callbacks {
+      let callback = row["callback"]!.uint64Value
+      let sequence = row["sequence"]!.intValue
+      let frames = row["returned"]!.intValue
+      let beforeSeek = seekBegin.map { callback <= $0["completed"]!.uint64Value } ?? false
+      let afterSeek = seekEnd.map { callback > $0["entered"]!.uint64Value } ?? false
+      let region = beforeSeek ? "before_seek" : afterSeek ? "entered_after_seek_complete" : "seek_inflight"
+      let afterDetach = detached.map { callback > $0["entered"]!.uint64Value } ?? false
+      var evidence: [String: Any] = ["sequence": sequence, "callback": callback,
+        "returned": frames, "controlRegion": region, "enteredAfterDetach": afterDetach]
+      evidence["inFlightAtSeekBegin"] = seekBegin.map {
+        callback > $0["completed"]!.uint64Value && callback <= $0["entered"]!.uint64Value
+      } ?? false
+      evidence["bindingRegion"] = bound.map {
+        callback <= $0["completed"]!.uint64Value ? "completed_before_binding_complete" :
+          callback > $0["entered"]!.uint64Value ? "entered_after_binding_complete" : "binding_inflight"
+      } ?? "missing_binding_boundary"
+      if afterDetach { detachedBlocks += 1 }
+      guard frames >= 0, frames <= row["requested"]!.intValue else {
+        evidence["classification"] = "invalid_returned_frames"
+        rows.append(evidence)
+        issues.append("cb\(callback)：返回帧数越界")
+        continue
+      }
+      if frames == 0 {
+        evidence["classification"] = "empty_callback"
+        rows.append(evidence)
+        continue
+      }
+      guard row["contentCapture"]!.intValue == 1,
+            [1, 2].contains(row["contentLayout"]!.intValue),
+            let windows = payloads[sequence], windows.count == 5,
+            windows.enumerated().allSatisfy({
+              let offset = row["window\($0.offset)Start"]!.intValue
+              let count = row["window\($0.offset)Count"]!.intValue
+              return count >= 0 && count <= 32 && offset >= 0 && offset + count <= frames &&
+                $0.element.count == count * 2
+            }) else {
+        evidence["classification"] = "missing_capture"
+        rows.append(evidence)
+        issues.append("cb\(callback)：整块hash或五个固定窗口缺失/不完整")
+        continue
+      }
+      let first = row["firstNonzeroFrame"]!.intValue
+      let last = row["lastNonzeroFrame"]!.intValue
+      let actualHash = UInt64(bitPattern: row["contentHash"]!.int64Value)
+      evidence["contentHash"] = String(actualHash, radix: 16)
+      evidence["firstNonzeroFrame"] = first
+      evidence["lastNonzeroFrame"] = last
+      if first < 0 {
+        var zeroHash: UInt64 = 14695981039346656037
+        for _ in 0..<(frames * 2) { zeroHash = zeroHash &* 1099511628211 }
+        if actualHash != zeroHash || row["paddingZeroBits"]!.intValue != 1 ||
+           !windows.flatMap({ $0 }).allSatisfy({ $0.uint32Value == 0 }) {
+          issues.append("cb\(callback)：全零块的位模式或完整hash不符")
+        }
+        if row["durationScale"]!.intValue <= 0 || row["durationValue"]!.int64Value != 0 {
+          issues.append("cb\(callback)：非零时长/无效时长的全零块不可唯一映射；合法静音仍待独立验收")
+        }
+        evidence["classification"] = "unmapped_zero_sink"
+        rows.append(evidence)
+        continue
+      }
+      guard first < frames, last >= first, last < frames else {
+        issues.append("cb\(callback)：非零内容范围越界")
+        evidence["classification"] = "invalid_content_range"
+        rows.append(evidence)
+        continue
+      }
+      let candidates = reference.matching(windows[3].map { $0.uint32Value }).map {
+        $0 - row["window3Start"]!.intValue
+      }
+      var verified: [(start: Int, first: Int, last: Int, padding: Bool)] = []
+      for candidate in candidates {
+        if reference.hash(start: candidate, frames: frames, first: 0, last: frames - 1) == actualHash {
+          verified.append((candidate, 0, frames - 1, false))
+        } else if row["paddingZeroBits"]!.intValue == 1,
+                  reference.hash(start: candidate, frames: frames, first: first, last: last) == actualHash {
+          verified.append((candidate, first, last, true))
+        }
+      }
+      evidence["candidateOffsets"] = candidates
+      evidence["verifiedCount"] = verified.count
+      guard verified.count == 1, let match = verified.first else {
+        evidence["classification"] = "unclassified"
+        rows.append(evidence)
+        issues.append("cb\(callback)：未唯一整块bit/hash匹配，候选\(candidates)，通过\(verified.count)")
+        continue
+      }
+      let firstFrame = reference.timelineFrame(match.start + match.first)
+      let endFrame = reference.timelineFrame(match.start + match.last) + 1
+      evidence["classification"] = match.padding ? "matched_with_zero_padding" : "matched"
+      evidence["referenceOffset"] = match.start
+      evidence["contentFirstFrame"] = firstFrame
+      evidence["contentEndFrame"] = endFrame
+      if beforeSeek {
+        evidence["epoch"] = "binding_prefetch"
+        if let preseekEnd, abs(firstFrame - preseekEnd) > 0.000001 {
+          issues.append("cb\(callback)：定位前预取gap/overlap=\(firstFrame - preseekEnd)帧")
+        }
+        preseekEnd = endFrame
+        preseekBlocks += 1
+      } else if let previous = targetEnd {
+        evidence["epoch"] = "target"
+        evidence["contentGapFrames"] = firstFrame - previous
+        if abs(firstFrame - previous) > 0.000001 {
+          issues.append("cb\(callback)：目标世代gap/overlap=\(firstFrame - previous)帧")
+        }
+        targetEnd = endFrame
+        targetBlocks += 1
+        if targetBlocks <= 3, !match.padding, abs(firstFrame - previous) <= 0.000001 {
+          followingWholeBlocks += 1
+        }
+      } else {
+        let exactTarget = abs(firstFrame - target * 48000) <= 0.000001
+        let oldContinuation = preseekEnd.map { abs(firstFrame - $0) <= 0.000001 } ?? false
+        if exactTarget && !oldContinuation {
+          evidence["epoch"] = "target_first"
+          targetEnd = endFrame
+          targetBlocks = 1
+          firstTargetRegion = region
+        } else if !afterSeek, oldContinuation, !exactTarget,
+                  !(firstFrame < target * 48000 && endFrame > target * 48000) {
+          evidence["epoch"] = "proven_preseek_tail"
+          preseekEnd = endFrame
+          tailBlocks += 1
+        } else {
+          evidence["epoch"] = "unclassified_seek_boundary"
+          evidence["targetDeltaFrames"] = firstFrame - target * 48000
+          issues.append("cb\(callback)：既非精确目标首帧，也非seek完成前已证明的连续预取尾：\(firstFrame)..<\(endFrame)，目标\(target * 48000)")
+        }
+      }
+      rows.append(evidence)
+    }
+    if targetBlocks < 3 || followingWholeBlocks < 2 {
+      issues.append("缺少精确目标首块及随后至少两个完整参考hash连续块：\(targetBlocks)/\(followingWholeBlocks)")
+    }
+    let report: [String: Any] = ["generation": generation, "targetSeconds": target,
+      "positioningOperation": target == 0 ? "enqueue_at_zero" : "exact_seek_while_paused",
+      "targetFirstRegion": firstTargetRegion as Any? ?? NSNull(),
+      "targetMatchedCallbacks": targetBlocks, "followingWholeCallbacks": followingWholeBlocks,
+      "preseekMatchedCallbacks": preseekBlocks, "preseekTailCallbacks": tailBlocks,
+      "callbacksEnteredAfterDetach": detachedBlocks, "prepare": prepares,
+      "referenceFrames": reference.left.count, "referenceChunks": reference.chunks.map { $0.report },
+      "alignment": rows, "trace": trace, "capturedWindows": captured, "snapshot": snapshot,
+      "issues": issues, "legalSilenceGate": "pending_not_covered",
+      "statefulDSPGate": "pending_not_enabled"]
+    return (report, issues)
+  }
+
+  private func runContentRecovery(_ scene: String, mode: ContentRecovery,
+                                  initial: Double, target: Double) async throws {
+    try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+    try AVAudioSession.sharedInstance().setActive(true)
+    let directory = try fixtureDirectory()
+    var reference: ContentReference?
+    var referenceError: Error?
+    do { reference = try decodeContentReference(directory.appendingPathComponent("probe-48000.m4a")) }
+    catch { referenceError = error }
+    let server = try PcmHTTPFixtureServer(directory: directory)
+    try await server.start()
+    let asset = AVURLAsset(url: server.url("probe-48000.m4a"))
+    let player = AVQueuePlayer()
+    var generations: [(name: String, tap: LukMusicPcmTap, target: Double)] = []
+    var items: [AVPlayerItem] = []
+    var detached = Set<String>()
+    var executionIssues: [String] = []
+    do {
+      let firstItem = AVPlayerItem(asset: asset)
+      items.append(firstItem)
+      let firstTap = recoveryTap()
+      let firstName = mode == .coldStart ? "target" : "old"
+      generations.append((firstName, firstTap, initial))
+      try await attachRecoveryTap(firstTap, to: firstItem)
+      // 零起播无须多做一次 seek；32/33 标记入队边界，目标PCM预取仍全部计入。
+      if initial == 0 { firstTap.markProbeEvent(32, at: .zero) }
+      player.insert(firstItem, after: nil)
+      if initial == 0 {
+        firstTap.markProbeEvent(33, at: player.currentTime())
+      } else {
+        try await seekRecoveryTarget(initial, player: player, tap: firstTap)
+      }
+      firstTap.markProbeEvent(34, at: player.currentTime())
+      player.play()
+      try await contentClock(player, atLeast: initial + 0.3)
+      firstTap.markProbeEvent(18, at: player.currentTime())
+      if mode != .coldStart {
+        player.pause()
+        let oldPosition = player.currentTime()
+        firstTap.markProbeEvent(35, at: oldPosition)
+        if mode == .freshItem {
+          player.removeAllItems()
+          firstTap.markProbeEvent(39, at: oldPosition)
+        }
+        firstTap.markProbeEvent(36, at: oldPosition)
+        firstTap.detach()
+        detached.insert(firstName)
+        firstTap.markProbeEvent(37, at: oldPosition)
+        try await settleRecoveryTap(firstTap, at: oldPosition)
+        // A2 必须先卸旧 tap；新 tap 挂接后再次 old.detach 会清掉同一 item 的新 audioMix。
+        let nextItem = mode == .freshItem ? AVPlayerItem(asset: asset) : firstItem
+        if mode == .freshItem { items.append(nextItem) }
+        guard nextItem.asset === asset else { throw GateError("对照没有复用同一AVAsset") }
+        let nextTap = recoveryTap()
+        generations.append(("new", nextTap, target))
+        try await attachRecoveryTap(nextTap, to: nextItem)
+        if mode == .freshItem { player.insert(nextItem, after: nil) }
+        guard player.currentItem === nextItem else { throw GateError("新世代不是当前播放item") }
+        try await seekRecoveryTarget(target, player: player, tap: nextTap)
+        nextTap.markProbeEvent(34, at: player.currentTime())
+        player.play()
+        try await contentClock(player, atLeast: target + 0.3)
+        nextTap.markProbeEvent(18, at: player.currentTime())
+      }
+    } catch { executionIssues.append("执行失败：\(error)") }
+    player.pause()
+    let finalPosition = player.currentTime()
+    for generation in generations where !detached.contains(generation.name) {
+      generation.tap.markProbeEvent(35, at: finalPosition)
+    }
+    try? await Task.sleep(nanoseconds: 600_000_000)
+    player.removeAllItems()
+    for generation in generations where !detached.contains(generation.name) {
+      generation.tap.markProbeEvent(39, at: finalPosition)
+      generation.tap.markProbeEvent(36, at: finalPosition)
+      generation.tap.detach()
+      detached.insert(generation.name)
+      generation.tap.markProbeEvent(37, at: finalPosition)
+      do { try await settleRecoveryTap(generation.tap, at: finalPosition) }
+      catch { executionIssues.append("\(generation.name)收尾失败：\(error)") }
+    }
+    // 旧 tap 始终存活并收证，稳定后发生的晚回调必须由完整性门拒绝。
+    try? await Task.sleep(nanoseconds: 300_000_000)
+    server.stop()
+    var issues = executionIssues
+    var summaries: [[String: Any]] = []
+    for generation in generations {
+      var report: [String: Any]
+      let generationIssues: [String]
+      if let reference {
+        (report, generationIssues) = alignRecoveryContent(generation.tap, reference: reference,
+          generation: generation.name, target: generation.target)
+      } else {
+        generationIssues = ["Apple完整参考解码失败：\(String(describing: referenceError))"]
+        report = ["generation": generation.name, "trace": generation.tap.traceSnapshot(),
+          "capturedWindows": generation.tap.contentSnapshot(), "snapshot": generation.tap.snapshot()]
+      }
+      report["scene"] = scene
+      report["mode"] = mode.rawValue
+      report["executionIssues"] = executionIssues
+      report["issues"] = generationIssues
+      report["sameAsset"] = items.allSatisfy { $0.asset === asset }
+      let data = try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys])
+      let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
+      attachment.name = "LukMusic-PCM-recovery-\(scene)-\(generation.name)"
+      attachment.lifetime = .keepAlways
+      add(attachment)
+      summaries.append(["generation": generation.name, "targetSeconds": generation.target,
+        "targetFirstRegion": report["targetFirstRegion"] ?? NSNull(),
+        "targetMatchedCallbacks": report["targetMatchedCallbacks"] ?? NSNull(),
+        "followingWholeCallbacks": report["followingWholeCallbacks"] ?? NSNull(),
+        "preseekMatchedCallbacks": report["preseekMatchedCallbacks"] ?? NSNull(),
+        "preseekTailCallbacks": report["preseekTailCallbacks"] ?? NSNull(),
+        "alignment": report["alignment"] ?? [], "issues": generationIssues])
+      issues.append(contentsOf: generationIssues.map { "\(generation.name)：\($0)" })
+    }
+    let expectedGenerations = mode == .coldStart ? 1 : 2
+    if generations.count != expectedGenerations {
+      issues.append("世代未全部执行：\(generations.count)/\(expectedGenerations)")
+    }
+    let summary = try JSONSerialization.data(withJSONObject: ["scene": scene,
+      "mode": mode.rawValue, "generations": summaries, "issues": issues,
+      "legalSilenceGate": "pending_not_covered", "statefulDSPGate": "pending_not_enabled"], options: [.sortedKeys])
+    print("LUKMUSIC_IOS_PCM_RECOVERY=\(String(decoding: summary, as: UTF8.self))")
+    guard issues.isEmpty else {
+      throw GateError("\(scene)：独立世代内容门失败，\(issues.count)项：\(issues.joined(separator: "; "))")
+    }
+    print("LUKMUSIC_IOS_PCM_RECOVERY_PASS=\(scene)")
+  }
+
+  func testPreEffectsContentColdStartAtOneSecond() async throws {
+    try await runContentRecovery("cold-start-1s", mode: .coldStart, initial: 1, target: 1)
+  }
+  func testPreEffectsContentColdStartAtSixSeconds() async throws {
+    try await runContentRecovery("cold-start-6s", mode: .coldStart, initial: 6, target: 6)
+  }
+  func testPreEffectsContentFreshItemForwardSeek() async throws {
+    try await runContentRecovery("fresh-item-forward", mode: .freshItem, initial: 0, target: 6)
+  }
+  func testPreEffectsContentFreshItemBackwardSeek() async throws {
+    try await runContentRecovery("fresh-item-backward", mode: .freshItem, initial: 6, target: 1)
+  }
+  func testPreEffectsContentReattachedTapForwardSeek() async throws {
+    try await runContentRecovery("reattached-tap-forward", mode: .reattachedTap, initial: 0, target: 6)
+  }
+  func testPreEffectsContentReattachedTapBackwardSeek() async throws {
+    try await runContentRecovery("reattached-tap-backward", mode: .reattachedTap, initial: 6, target: 1)
+  }
 }
 
 /// 真实 HTTP progressive download，支持 AVFoundation 的 HEAD / byte-range 请求。
