@@ -7,6 +7,8 @@ import XCTest
 /// 正式 iOS 原生验收门；运行真实 WKWebView，不以模拟器结果替代后台真机验收。
 @MainActor
 final class LxSandboxTests: XCTestCase {
+  private let controlWorld = WKContentWorld.world(name: "LukMusicLxSandbox")
+
   private func create(_ id: String = "fixture", in pool: LxWKSessionPool) async throws {
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
       pool.create(id) { result in
@@ -38,9 +40,19 @@ final class LxSandboxTests: XCTestCase {
     }
   }
 
-  private func evaluate(_ code: String, in view: WKWebView) async throws -> String {
+  private func fetchControl(_ url: String, in view: WKWebView) async throws -> String {
     try await withCheckedThrowingContinuation { continuation in
-      view.evaluateJavaScript(code, in: nil, in: .world(name: "LukMusicLxSandbox")) { result in
+      view.callAsyncJavaScript("""
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5000);
+        try {
+          const response = await fetch(url, {
+            cache: 'no-store', credentials: 'omit', signal: controller.signal
+          });
+          if (!response.ok) throw Error('HTTP ' + response.status);
+          return await response.text();
+        } finally { clearTimeout(timer); }
+        """, arguments: ["url": url], in: nil, in: controlWorld) { result in
         switch result {
         case .success(let value):
           if let text = value as? String {
@@ -230,33 +242,20 @@ final class LxSandboxTests: XCTestCase {
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .nonPersistent()
     let control = WKWebView(frame: .zero, configuration: configuration)
-    defer { control.stopLoading(); control.removeFromSuperview() }
+    let loaded = expectation(description: "网络正向对照文档加载完成")
+    let navigation = LxControlNavigation { loaded.fulfill() }
+    control.navigationDelegate = navigation
+    defer { control.navigationDelegate = nil; control.stopLoading(); control.removeFromSuperview() }
     control.loadHTMLString("<!doctype html><body></body>", baseURL: URL(string: "about:blank"))
-    for _ in 0..<500 {
-      if !control.isLoading, control.url?.absoluteString == "about:blank" { break }
-      try await Task.sleep(nanoseconds: 20_000_000)
-    }
-    guard !control.isLoading, control.url?.absoluteString == "about:blank" else {
+    await fulfillment(of: [loaded], timeout: 10)
+    guard navigation.finished, control.url?.absoluteString == "about:blank" else {
       XCTFail("网络正向对照文档未能加载")
       return
     }
     func verifyReachable(_ phase: String) async throws -> Bool {
-      _ = try await evaluate("""
-        globalThis.fixtureControlState='pending';
-        fetch('\(endpoint)?\(phase)',{cache:'no-store',credentials:'omit'}).then(response=>{
-          if(!response.ok)throw Error('HTTP '+response.status);return response.text();
-        }).then(value=>{fixtureControlState='received:'+value;},
-          error=>{fixtureControlState='error:'+error;});'requested';
-        """, in: control)
-      var state = "pending"
-      for _ in 0..<250 {
-        state = try await evaluate("fixtureControlState", in: control)
-        if state != "pending" { break }
-        try await Task.sleep(nanoseconds: 20_000_000)
-      }
-      let expected = "received:" + server.nonce
-      XCTAssertEqual(state, expected, "正向对照必须实际读到 nonce，不能把 ATS、CORS 或网络失败当作隔离成功")
-      return state == expected
+      let response = try await fetchControl("\(endpoint)?\(phase)", in: control)
+      XCTAssertEqual(response, server.nonce, "正向对照必须实际读到 nonce，不能把 ATS、CORS 或网络失败当作隔离成功")
+      return response == server.nonce
     }
     guard try await verifyReachable("before") else { return }
     XCTAssertEqual(server.requestCount, 1)
@@ -289,6 +288,34 @@ final class LxSandboxTests: XCTestCase {
     XCTAssertEqual(server.requestCount, requestsBefore, "被拒绝的导航不得抵达本地服务")
     guard try await verifyReachable("after") else { return }
     XCTAssertEqual(server.requestCount, requestsBefore + 1, "负向对照之后服务仍须可用")
+  }
+}
+
+@MainActor
+private final class LxControlNavigation: NSObject, WKNavigationDelegate {
+  private var completion: (() -> Void)?
+  private(set) var finished = false
+
+  init(completion: @escaping () -> Void) { self.completion = completion }
+
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    finished = true
+    finish()
+  }
+
+  func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    finish()
+  }
+
+  func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+               withError error: Error) {
+    finish()
+  }
+
+  private func finish() {
+    let callback = completion
+    completion = nil
+    callback?()
   }
 }
 
