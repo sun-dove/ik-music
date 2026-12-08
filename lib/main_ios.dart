@@ -49,6 +49,7 @@ import 'l10n/video_strings.dart';
 import 'video_app/data/video_auth_notifier.dart';
 import 'video_app/data/ik_qq_authenticated_playback_api.dart';
 import 'video_app/data/ik_qq_guest_standard_recovery.dart';
+import 'video_app/data/ik_public_recommendations.dart';
 import 'video_app/data/video_session_http.dart';
 import 'video_app/data/video_kugou_catalog.dart';
 import 'video_app/custom_source/custom_source_client.dart';
@@ -310,6 +311,11 @@ Future<void> _startIos() async {
       ),
       recommendationsProvider.overrideWith(
         (ref) => IkRecommendationsNotifier(),
+      ),
+      ikDiscoveryRadiosProvider.overrideWith(
+        (ref) => ref
+            .watch(ikPublicRecommendationsProvider)
+            .recommendedRadioCatalog(),
       ),
       authProvider.overrideWith((ref) => VideoAuthNotifier()),
       downloadProvider.overrideWith(

@@ -226,9 +226,9 @@ class IkMobileMiniPlayer extends ConsumerWidget {
                     key: const ValueKey('ik-mobile-mini-next'),
                     label: VideoStrings.nextSong,
                     icon: Icons.skip_next_rounded,
-                    onPressed: ref
-                        .read(playerProvider.notifier)
-                        .nextFromControl,
+                    onPressed: ikIosUiEnabled
+                        ? ref.read(playerProvider.notifier).nextQueueEntry
+                        : ref.read(playerProvider.notifier).nextFromControl,
                   ),
               ],
             ),
@@ -1241,7 +1241,9 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
                         key: const ValueKey('ik-mobile-player-previous'),
                         label: VideoStrings.previousSong,
                         icon: Icons.skip_previous_rounded,
-                        onPressed: notifier.previousFromControl,
+                        onPressed: ikIosUiEnabled
+                            ? notifier.previousQueueEntry
+                            : notifier.previousFromControl,
                       ),
                       SizedBox(
                         width: 56,
@@ -1287,7 +1289,9 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
                         key: const ValueKey('ik-mobile-player-next'),
                         label: VideoStrings.nextSong,
                         icon: Icons.skip_next_rounded,
-                        onPressed: notifier.nextFromControl,
+                        onPressed: ikIosUiEnabled
+                            ? notifier.nextQueueEntry
+                            : notifier.nextFromControl,
                       ),
                       queueButton,
                     ],

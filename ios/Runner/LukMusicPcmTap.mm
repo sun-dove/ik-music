@@ -13,6 +13,13 @@ struct PcmState {
   std::atomic<uint64_t> callbacks{0};
   std::atomic<uint64_t> prepareCount{0};
   std::atomic<uint64_t> startOfStreamCount{0};
+  std::atomic<uint64_t> resetRequested{0};
+  std::atomic<uint64_t> resetApplied{0};
+  std::atomic<uint64_t> framesSinceReset{0};
+  std::atomic<uint64_t> resetCallback{0};
+  std::atomic<double> resetTargetSeconds{-1};
+  std::atomic<double> resetFirstSourceSeconds{-1};
+  std::atomic<double> lastSourceEndSeconds{-1};
   std::atomic<double> inputEnergy{0};
   std::atomic<double> outputEnergy{0};
   std::atomic<double> sampleRate{0};
@@ -56,14 +63,18 @@ void processTap(MTAudioProcessingTapRef tap, CMItemCount requested,
                 MTAudioProcessingTapFlags, AudioBufferList *buffers,
                 CMItemCount *frames, MTAudioProcessingTapFlags *flags) {
   auto *state = stateOf(tap);
+  // 在取源音频前读取请求，旧的在途回调不能认领后来提交的 seek 重置。
+  const uint64_t resetRequest = state->resetRequested.load();
+  const double resetTarget = state->resetTargetSeconds.load();
+  CMTimeRange sourceRange = kCMTimeRangeInvalid;
   const OSStatus result = MTAudioProcessingTapGetSourceAudio(
-      tap, requested, buffers, flags, nullptr, frames);
+      tap, requested, buffers, flags, &sourceRange, frames);
   if (result != noErr) {
     state->status.store(result);
     *frames = 0;
     return;
   }
-  state->callbacks.fetch_add(1);
+  const uint64_t callback = state->callbacks.fetch_add(1) + 1;
   if (*frames <= 0) return;
   state->receivedFrames.fetch_add(static_cast<uint64_t>(*frames));
   if ((*flags & kMTAudioProcessingTapFlag_StartOfStream) != 0) {
@@ -71,16 +82,35 @@ void processTap(MTAudioProcessingTapRef tap, CMItemCount requested,
   }
   if (!state->supported.load()) return;
 
+  // 先验证整个 buffer list，确保一次回调不会只改写部分声道。
+  for (UInt32 index = 0; index < buffers->mNumberBuffers; ++index) {
+    const AudioBuffer &buffer = buffers->mBuffers[index];
+    const size_t samples = static_cast<size_t>(*frames) * buffer.mNumberChannels;
+    if (buffer.mData == nullptr || buffer.mDataByteSize < samples * sizeof(float)) {
+      state->status.store(-2);
+      return;
+    }
+  }
+  const double sourceStart = CMTimeGetSeconds(sourceRange.start);
+  const double sourceEnd = CMTimeGetSeconds(CMTimeRangeGetEnd(sourceRange));
+  const bool consumeReset = resetRequest != 0 &&
+      resetRequest == state->resetRequested.load() &&
+      resetRequest != state->resetApplied.load() &&
+      std::isfinite(sourceStart) &&
+      sourceStart + 1.0 / state->sampleRate.load() >= resetTarget &&
+      sourceStart < resetTarget + 1.0;
+  if (consumeReset) {
+    // 后续 DSP 的历史也必须在此处理线程清空；控制线程只提交请求。
+    state->framesSinceReset.store(0);
+    state->resetFirstSourceSeconds.store(sourceStart);
+    state->resetCallback.store(callback);
+  }
   const float gain = state->gain.load();
   double inputEnergy = 0;
   double outputEnergy = 0;
   for (UInt32 index = 0; index < buffers->mNumberBuffers; ++index) {
     AudioBuffer &buffer = buffers->mBuffers[index];
     const size_t samples = static_cast<size_t>(*frames) * buffer.mNumberChannels;
-    if (buffer.mData == nullptr || buffer.mDataByteSize < samples * sizeof(float)) {
-      state->status.store(-2);
-      return;
-    }
     auto *values = static_cast<float *>(buffer.mData);
     for (size_t sample = 0; sample < samples; ++sample) {
       const float input = values[sample];
@@ -93,6 +123,12 @@ void processTap(MTAudioProcessingTapRef tap, CMItemCount requested,
   state->inputEnergy.store(state->inputEnergy.load() + inputEnergy);
   state->outputEnergy.store(state->outputEnergy.load() + outputEnergy);
   state->processedFrames.fetch_add(static_cast<uint64_t>(*frames));
+  if (std::isfinite(sourceEnd)) state->lastSourceEndSeconds.store(sourceEnd);
+  if (consumeReset || state->resetApplied.load() != 0) {
+    state->framesSinceReset.fetch_add(static_cast<uint64_t>(*frames));
+  }
+  // 只有完成真实 PCM 写回后才发布确认，不能把控制请求当成已处理。
+  if (consumeReset) state->resetApplied.store(resetRequest);
 }
 
 NSError *tapError(NSInteger code, NSString *message) {
@@ -175,6 +211,13 @@ NSError *tapError(NSInteger code, NSString *message) {
   _item = nil;
 }
 
+- (uint64_t)requestHistoryResetAfterSeekToTime:(CMTime)time {
+  const double seconds = CMTimeGetSeconds(time);
+  if (!std::isfinite(seconds) || seconds < 0) return 0;
+  _state->resetTargetSeconds.store(seconds);
+  return _state->resetRequested.fetch_add(1) + 1;
+}
+
 - (NSDictionary<NSString *, NSNumber *> *)snapshot {
   auto state = _state;
   return @{
@@ -183,6 +226,12 @@ NSError *tapError(NSInteger code, NSString *message) {
     @"callbacks": @(state->callbacks.load()),
     @"prepareCount": @(state->prepareCount.load()),
     @"startOfStreamCount": @(state->startOfStreamCount.load()),
+    @"resetRequested": @(state->resetRequested.load()),
+    @"resetApplied": @(state->resetApplied.load()),
+    @"framesSinceReset": @(state->framesSinceReset.load()),
+    @"resetCallback": @(state->resetCallback.load()),
+    @"resetFirstSourceSeconds": @(state->resetFirstSourceSeconds.load()),
+    @"lastSourceEndSeconds": @(state->lastSourceEndSeconds.load()),
     @"sampleRate": @(state->sampleRate.load()),
     @"channels": @(state->channels.load()),
     @"formatSupported": @(state->supported.load()),

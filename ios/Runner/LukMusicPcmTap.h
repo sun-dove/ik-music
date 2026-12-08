@@ -14,6 +14,9 @@ NS_ASSUME_NONNULL_BEGIN
           completion:(void (^)(NSError * _Nullable error))completion
     NS_SWIFT_NAME(attach(to:completion:));
 - (void)detach;
+/// 必须在 seek 完成后提交；只由随后实际处理新时间范围 PCM 的回调确认。
+- (uint64_t)requestHistoryResetAfterSeekToTime:(CMTime)time
+    NS_SWIFT_NAME(requestHistoryReset(afterSeekTo:));
 - (NSDictionary<NSString *, NSNumber *> *)snapshot;
 
 @end

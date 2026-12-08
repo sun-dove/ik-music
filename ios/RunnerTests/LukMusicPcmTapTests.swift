@@ -53,6 +53,61 @@ final class LukMusicPcmTapTests: XCTestCase {
     throw GateError("AVPlayer produced no processable PCM: \(tap.snapshot())")
   }
 
+  private func pauseAndDrain(_ player: AVPlayer, tap: LukMusicPcmTap) async throws {
+    player.pause()
+    let position = player.currentTime().seconds
+    let first = tap.snapshot()
+    let initialFrames = first["processedFrames"]!.uint64Value
+    let maximumPrefetch = UInt64(first["sampleRate"]!.doubleValue * 4)
+    let deadline = Date().addingTimeInterval(5)
+    var lastFrames = initialFrames
+    var stableSince = Date()
+    while Date() < deadline {
+      try await Task.sleep(nanoseconds: 50_000_000)
+      guard player.rate == 0, player.timeControlStatus == .paused,
+            abs(player.currentTime().seconds - position) <= 0.02 else {
+        throw GateError("暂停后实际播放时钟仍推进：\(position) -> \(player.currentTime().seconds)")
+      }
+      let frames = tap.snapshot()["processedFrames"]!.uint64Value
+      guard frames >= initialFrames, frames - initialFrames <= maximumPrefetch else {
+        throw GateError("暂停后的 PCM 预取超过四秒音频上限：\(initialFrames) -> \(frames)")
+      }
+      if frames != lastFrames {
+        lastFrames = frames
+        stableSince = Date()
+      } else if Date().timeIntervalSince(stableSince) >= 0.5 {
+        print("LUKMUSIC_IOS_PCM_PAUSE_PASS=position:\(position),prefetched:\(frames - initialFrames)")
+        return
+      }
+    }
+    throw GateError("暂停后五秒内 PCM 预取未停止：\(tap.snapshot())")
+  }
+
+  private func waitForReset(_ tap: LukMusicPcmTap, player: AVPlayer,
+                            epoch: UInt64, target: Double,
+                            afterCallback: UInt64) async throws {
+    let deadline = Date().addingTimeInterval(15)
+    while Date() < deadline {
+      let snapshot = tap.snapshot()
+      if let error = player.error ?? player.currentItem?.error { throw error }
+      guard snapshot["status"]?.intValue == 0 else {
+        throw GateError("seek 后 PCM 处理失败：\(snapshot)")
+      }
+      if snapshot["resetApplied"]?.uint64Value == epoch,
+         (snapshot["framesSinceReset"]?.uint64Value ?? 0) >= 4096 {
+        guard snapshot["resetRequested"]?.uint64Value == epoch,
+              (snapshot["resetCallback"]?.uint64Value ?? 0) > afterCallback,
+              let start = snapshot["resetFirstSourceSeconds"]?.doubleValue,
+              start >= target - 0.0001, start < target + 1 else {
+          throw GateError("seek 重置未由新时间范围的真实 PCM 确认：\(snapshot)")
+        }
+        return
+      }
+      try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    throw GateError("seek 重置没有后续 PCM 确认：\(tap.snapshot())")
+  }
+
   private func verify(_ snapshot: [String: NSNumber], sampleRate: Int,
                       context: String) throws {
     // AVFoundation 可以重采样；首门记录实际采样率，后续 DSP 必须据此配置。
@@ -136,29 +191,54 @@ final class LukMusicPcmTapTests: XCTestCase {
     player.insert(firstItem, after: nil)
     player.play()
     try await waitForFrames(firstTap, player: player)
-    player.pause()
-    try await Task.sleep(nanoseconds: 500_000_000)
-    let paused = firstTap.snapshot()["processedFrames"]!.uint64Value
-    try await Task.sleep(nanoseconds: 300_000_000)
-    XCTAssertEqual(firstTap.snapshot()["processedFrames"]!.uint64Value, paused,
-                   "暂停稳定后不能继续处理音频")
+    try await pauseAndDrain(player, tap: firstTap)
 
+    // 选择尚未预取的明确时间范围，防止旧 PCM 误认领新 seek epoch。
+    let target = 6.0
+    guard firstTap.snapshot()["lastSourceEndSeconds"]!.doubleValue < target else {
+      throw GateError("seek 目标已被旧预取覆盖，不能验证新 PCM 所有权")
+    }
     let sought = await withCheckedContinuation { continuation in
-      player.seek(to: CMTime(seconds: 2, preferredTimescale: 48000),
+      player.seek(to: CMTime(seconds: target, preferredTimescale: 48000),
                   toleranceBefore: .zero, toleranceAfter: .zero) {
         continuation.resume(returning: $0)
       }
     }
-    XCTAssertTrue(sought)
-    XCTAssertEqual(player.currentTime().seconds, 2, accuracy: 0.1)
-    let beforeResume = firstTap.snapshot()["processedFrames"]!.uint64Value
+    guard sought, abs(player.currentTime().seconds - target) < 0.1 else {
+      throw GateError("seek 未成功定位到目标时间")
+    }
+    // 顺序必须是 seek completion -> 请求重置 -> play；不在旧预取期间预先确认。
+    let beforeReset = firstTap.snapshot()["callbacks"]!.uint64Value
+    let epoch = firstTap.requestHistoryReset(
+      afterSeekTo: CMTime(seconds: target, preferredTimescale: 48000))
+    guard epoch > 0 else { throw GateError("seek 重置请求没有生成 epoch") }
     player.play()
-    try await waitForFrames(firstTap, player: player, after: beforeResume)
-    player.pause()
-    try await Task.sleep(nanoseconds: 300_000_000)
+    try await waitForReset(firstTap, player: player, epoch: epoch,
+                           target: target, afterCallback: beforeReset)
+    try await pauseAndDrain(player, tap: firstTap)
     try verify(firstTap.snapshot(), sampleRate: 48000, context: "seek")
-    XCTAssertGreaterThanOrEqual(firstTap.snapshot()["startOfStreamCount"]!.uint64Value, 2,
-                                "seek 必须提供重置 DSP 历史的流起始标记")
+    print("LUKMUSIC_IOS_PCM_SEEK_PASS=\(firstTap.snapshot())")
+
+    let backwardTarget = 1.0
+    let backward = await withCheckedContinuation { continuation in
+      player.seek(to: CMTime(seconds: backwardTarget, preferredTimescale: 48000),
+                  toleranceBefore: .zero, toleranceAfter: .zero) {
+        continuation.resume(returning: $0)
+      }
+    }
+    guard backward, abs(player.currentTime().seconds - backwardTarget) < 0.1 else {
+      throw GateError("向后 seek 未成功定位")
+    }
+    let beforeBackwardReset = firstTap.snapshot()["callbacks"]!.uint64Value
+    let backwardEpoch = firstTap.requestHistoryReset(
+      afterSeekTo: CMTime(seconds: backwardTarget, preferredTimescale: 48000))
+    guard backwardEpoch > epoch else { throw GateError("向后 seek 未生成新 epoch") }
+    player.play()
+    try await waitForReset(firstTap, player: player, epoch: backwardEpoch,
+                           target: backwardTarget, afterCallback: beforeBackwardReset)
+    try await pauseAndDrain(player, tap: firstTap)
+    try verify(firstTap.snapshot(), sampleRate: 48000, context: "backward-seek")
+    print("LUKMUSIC_IOS_PCM_BACKWARD_SEEK_PASS=\(firstTap.snapshot())")
 
     let secondItem = AVPlayerItem(url: server.url("tone-44100.flac"))
     secondTap.probeGain = 0.5
@@ -168,8 +248,7 @@ final class LukMusicPcmTapTests: XCTestCase {
     player.insert(secondItem, after: nil)
     player.play()
     try await waitForFrames(secondTap, player: player)
-    player.pause()
-    try await Task.sleep(nanoseconds: 300_000_000)
+    try await pauseAndDrain(player, tap: secondTap)
     let oldFrames = firstTap.snapshot()["processedFrames"]!.uint64Value
     try verify(secondTap.snapshot(), sampleRate: 44100, context: "switch")
     player.removeAllItems()
@@ -188,12 +267,12 @@ final class LukMusicPcmTapTests: XCTestCase {
     rebuilt.insert(rebuiltItem, after: nil)
     rebuilt.play()
     try await waitForFrames(rebuiltTap, player: rebuilt)
-    rebuilt.pause()
-    try await Task.sleep(nanoseconds: 300_000_000)
+    try await pauseAndDrain(rebuilt, tap: rebuiltTap)
     try verify(rebuiltTap.snapshot(), sampleRate: 48000, context: "rebuild")
-    XCTAssertEqual(firstTap.snapshot()["processedFrames"]!.uint64Value, oldFrames,
-                   "被替换播放器的 PCM 状态不能串入新会话")
-    print("LUKMUSIC_IOS_PCM_LIFECYCLE_PASS=pause,seek,switch,rebuild")
+    guard firstTap.snapshot()["processedFrames"]!.uint64Value == oldFrames else {
+      throw GateError("被替换播放器的 PCM 状态串入新会话")
+    }
+    print("LUKMUSIC_IOS_PCM_LIFECYCLE_PASS=pause,forward-seek,backward-seek,switch,rebuild")
   }
 }
 

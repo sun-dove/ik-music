@@ -4,7 +4,7 @@ import 'dart:async';
 
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -36,6 +36,7 @@ import 'package:mconnect/video_app/ik/mobile/ik_mobile_scope.dart';
 import 'package:mconnect/video_app/ik/mobile/ik_mobile_playback.dart';
 import 'package:mconnect/video_app/ios/ios_ui_capabilities.dart';
 import 'package:mconnect/video_app/lx_source/lx_source.dart';
+import 'package:mconnect/video_app/multi_source/multi_source_player.dart';
 import 'package:mconnect/video_app/multi_source/source_collection.dart';
 import 'package:mconnect/video_app/ui/source_manager_page.dart';
 import 'package:mconnect/video_app/video_preferences.dart';
@@ -407,6 +408,61 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('iPhone 手动上下首采用队列动作，不受单曲循环和已播放时长影响', (tester) async {
+    final player = _UiPlayer(initial: _transportState());
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          playerProvider.overrideWith((ref) => player),
+          likesProvider.overrideWith((ref) => _Likes()),
+          lyricsProvider.overrideWith((ref) async => null),
+          lyricsOffsetProvider.overrideWith((ref) => LyricsOffsetNotifier()),
+        ],
+        child: MaterialApp(
+          home: IkMobileScope.configured(
+            onRecent: () {},
+            compactDetails: true,
+            refinedPages: true,
+            child: IkMobilePlayerPage(onAudio: () {}),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tap(tester, find.byKey(const ValueKey('ik-mobile-player-previous')));
+    await tap(tester, find.byKey(const ValueKey('ik-mobile-player-next')));
+    expect(player.transportActions, ['queue.previous', 'queue.next']);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('iPhone 失败后的迷你播放器下一首采用队列动作', (tester) async {
+    final player = _UiPlayer(initial: _transportState(error: '当前歌曲准备失败'));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          playerProvider.overrideWith((ref) => player),
+          sourcePlaybackViewProvider.overrideWith(
+            (ref) => const SourcePlaybackView(automatic: true),
+          ),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: IkMobileMiniPlayer(onOpen: () {}),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tap(tester, find.byKey(const ValueKey('ik-mobile-mini-next')));
+    expect(player.transportActions, ['queue.next']);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('准备期间草稿不被覆盖，失败可重试，退出后在播放边界发布且重进一致', (tester) async {
     const script = '// iOS catalog acceptance';
     final bytes = utf8.encode(script);
@@ -585,19 +641,67 @@ class _Engine implements LxSourceEngine {
 }
 
 class _UiPlayer extends StateNotifier<PlayerState> implements PlayerNotifier {
-  _UiPlayer()
+  _UiPlayer({PlayerState? initial})
     : super(
-        const PlayerState(
-          currentSong: Song(
-            id: '/gate/music.mp3',
-            platform: PlatformType.local,
-            name: '验收歌曲',
-            artists: [],
-          ),
-        ),
+        initial ??
+            const PlayerState(
+              currentSong: Song(
+                id: '/gate/music.mp3',
+                platform: PlatformType.local,
+                name: '验收歌曲',
+                artists: [],
+              ),
+            ),
       );
+  final transportActions = <String>[];
+
+  @override
+  Future<void> previousQueueEntry() async =>
+      transportActions.add('queue.previous');
+
+  @override
+  Future<void> nextQueueEntry() async => transportActions.add('queue.next');
+
+  @override
+  Future<void> skipToPrevious() async => transportActions.add('skip.previous');
+
+  @override
+  Future<void> skipToNext() async => transportActions.add('skip.next');
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+PlayerState _transportState({String? error}) {
+  const songs = [
+    Song(
+      id: '/gate/previous.mp3',
+      platform: PlatformType.local,
+      name: '上一首',
+      artists: [],
+    ),
+    Song(
+      id: '/gate/current.mp3',
+      platform: PlatformType.local,
+      name: '当前歌曲',
+      artists: [],
+    ),
+    Song(
+      id: '/gate/next.mp3',
+      platform: PlatformType.local,
+      name: '下一首',
+      artists: [],
+    ),
+  ];
+  return PlayerState(
+    currentSong: songs[1],
+    playlist: songs,
+    currentIndex: 1,
+    position: const Duration(seconds: 10),
+    duration: const Duration(minutes: 3),
+    repeatMode: RepeatMode.one,
+    error: error,
+  );
 }
 
 class _Likes extends StateNotifier<LikesState> implements LikesNotifier {
