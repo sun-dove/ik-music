@@ -1,3 +1,6 @@
+import Foundation
+import Network
+import WebKit
 import XCTest
 @testable import Runner
 
@@ -32,6 +35,22 @@ final class LxSandboxTests: XCTestCase {
     switch result {
     case .success: XCTFail("Expected \(code)", file: file, line: line)
     case .failure(let error): XCTAssertEqual(error.code, code, file: file, line: line)
+    }
+  }
+
+  private func evaluate(_ code: String, in view: WKWebView) async throws -> String {
+    try await withCheckedThrowingContinuation { continuation in
+      view.evaluateJavaScript(code, in: nil, in: .world(name: "LukMusicLxSandbox")) { result in
+        switch result {
+        case .success(let value):
+          if let text = value as? String {
+            continuation.resume(returning: text)
+          } else {
+            continuation.resume(throwing: LxSandboxFailure.script)
+          }
+        case .failure(let error): continuation.resume(throwing: error)
+        }
+      }
     }
   }
 
@@ -186,28 +205,137 @@ final class LxSandboxTests: XCTestCase {
     XCTAssertEqual(value, "recovered")
   }
 
-  func testCSPBlocksDirectFetchEvenAfterMetaRemoval() async throws {
+  func testNetworkIsolationBlocksReachableEndpointAfterMetaRemoval() async throws {
+    let server = try LxLoopbackHTTPServer()
+    defer { server.close() }
+    let listening = expectation(description: "本地 HTTP 对照服务就绪")
+    server.listener.stateUpdateHandler = { state in
+      switch state {
+      case .ready, .failed:
+        server.listener.stateUpdateHandler = nil
+        listening.fulfill()
+      default: break
+      }
+    }
+    server.listener.start(queue: .main)
+    await fulfillment(of: [listening], timeout: 5)
+    guard case .ready = server.listener.state else {
+      XCTFail("本地 HTTP 对照服务未能启动：\(server.listener.state)")
+      return
+    }
+    let port = try XCTUnwrap(server.listener.port).rawValue
+    let endpoint = "http://127.0.0.1:\(port)/\(server.nonce)"
+
+    // 相同文档、隔离世界和临时存储；对照视图仅省去沙箱的内容规则与 CSP。
+    let configuration = WKWebViewConfiguration()
+    configuration.websiteDataStore = .nonPersistent()
+    let control = WKWebView(frame: .zero, configuration: configuration)
+    defer { control.stopLoading(); control.removeFromSuperview() }
+    control.loadHTMLString("<!doctype html><body></body>", baseURL: URL(string: "about:blank"))
+    for _ in 0..<500 {
+      if !control.isLoading, control.url?.absoluteString == "about:blank" { break }
+      try await Task.sleep(nanoseconds: 20_000_000)
+    }
+    guard !control.isLoading, control.url?.absoluteString == "about:blank" else {
+      XCTFail("网络正向对照文档未能加载")
+      return
+    }
+    func verifyReachable(_ phase: String) async throws -> Bool {
+      _ = try await evaluate("""
+        globalThis.fixtureControlState='pending';
+        fetch('\(endpoint)?\(phase)',{cache:'no-store',credentials:'omit'}).then(response=>{
+          if(!response.ok)throw Error('HTTP '+response.status);return response.text();
+        }).then(value=>{fixtureControlState='received:'+value;},
+          error=>{fixtureControlState='error:'+error;});'requested';
+        """, in: control)
+      var state = "pending"
+      for _ in 0..<250 {
+        state = try await evaluate("fixtureControlState", in: control)
+        if state != "pending" { break }
+        try await Task.sleep(nanoseconds: 20_000_000)
+      }
+      let expected = "received:" + server.nonce
+      XCTAssertEqual(state, expected, "正向对照必须实际读到 nonce，不能把 ATS、CORS 或网络失败当作隔离成功")
+      return state == expected
+    }
+    guard try await verifyReachable("before") else { return }
+    XCTAssertEqual(server.requestCount, 1)
+    let requestsBefore = server.requestCount
+
     let pool = LxWKSessionPool()
     defer { pool.closeAll() }
     try await create(in: pool)
     _ = try await evaluate("""
-      let fixtureNetwork='pending',fixtureViolation='';
-      document.addEventListener('securitypolicyviolation',e=>{fixtureViolation=e.effectiveDirective;});
+      let fixtureNetwork='pending';
       document.querySelector('meta[http-equiv]').remove();
-      fetch('https://127.0.0.1:9/lukmusic-isolation-gate').then(
+      fetch('\(endpoint)?sandbox',{cache:'no-store',credentials:'omit'}).then(
         ()=>{fixtureNetwork='unexpected';},()=>{fixtureNetwork='blocked';});
       'requested';
       """, in: pool)
-    var state = ""
-    for _ in 0..<50 {
-      state = try await evaluate("fixtureNetwork+':'+fixtureViolation", in: pool)
-      if state == "blocked:connect-src" { break }
+    var state = "pending"
+    for _ in 0..<250 {
+      state = try await evaluate("fixtureNetwork", in: pool)
+      if state != "pending" { break }
       try await Task.sleep(nanoseconds: 20_000_000)
     }
-    XCTAssertEqual(state, "blocked:connect-src")
-    _ = try await evaluate("location.href='https://127.0.0.1:9/navigation';'requested'", in: pool)
-    try await Task.sleep(nanoseconds: 100_000_000)
+    XCTAssertEqual(state, "blocked")
+    try await Task.sleep(nanoseconds: 250_000_000)
+    XCTAssertEqual(server.requestCount, requestsBefore, "被隔离的 fetch 不得抵达本地服务")
+
+    _ = try await evaluate("location.href='\(endpoint)?navigation';'requested'", in: pool)
+    try await Task.sleep(nanoseconds: 250_000_000)
     let location = try await evaluate("location.href", in: pool)
     XCTAssertEqual(location, "about:blank")
+    XCTAssertEqual(server.requestCount, requestsBefore, "被拒绝的导航不得抵达本地服务")
+    guard try await verifyReachable("after") else { return }
+    XCTAssertEqual(server.requestCount, requestsBefore + 1, "负向对照之后服务仍须可用")
+  }
+}
+
+/// 所有回调都在主队列执行；仅监听回环地址，验收结束后关闭监听与连接。
+private final class LxLoopbackHTTPServer {
+  let nonce = UUID().uuidString
+  let listener: NWListener
+  private(set) var requestCount = 0
+  private var connections: [NWConnection] = []
+
+  init() throws {
+    let parameters = NWParameters.tcp
+    parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+    listener = try NWListener(using: parameters, on: .any)
+    listener.newConnectionHandler = { [weak self] connection in
+      guard let self = self else { connection.cancel(); return }
+      self.connections.append(connection)
+      connection.start(queue: .main)
+      self.receiveHeader(connection)
+    }
+  }
+
+  private func receiveHeader(_ connection: NWConnection, buffered: Data = Data()) {
+    connection.receive(minimumIncompleteLength: 1, maximumLength: 8_192) { [weak self] data, _, complete, error in
+      guard let self = self, error == nil, let data = data, !data.isEmpty else {
+        connection.cancel()
+        return
+      }
+      let request = buffered + data
+      guard request.count <= 8_192 else { connection.cancel(); return }
+      guard request.range(of: Data("\r\n\r\n".utf8)) != nil else {
+        if complete { connection.cancel() } else { self.receiveHeader(connection, buffered: request) }
+        return
+      }
+      self.requestCount += 1
+      let response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n"
+        + "Access-Control-Allow-Origin: *\r\nCache-Control: no-store\r\n"
+        + "Content-Length: \(self.nonce.utf8.count)\r\nConnection: close\r\n\r\n\(self.nonce)"
+      connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in connection.cancel() })
+    }
+  }
+
+  func close() {
+    listener.stateUpdateHandler = nil
+    listener.newConnectionHandler = nil
+    listener.cancel()
+    connections.forEach { $0.cancel() }
+    connections.removeAll()
   }
 }
