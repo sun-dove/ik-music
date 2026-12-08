@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 
+import '../../l10n/video_strings.dart';
 import 'lx_source.dart';
 
 typedef LxDiagnosticSink = void Function(
@@ -29,6 +30,13 @@ Map<String, Object?> lxDiagnosticFailure(Object error) {
       'errorCode': RegExp(r'^[a-zA-Z][a-zA-Z0-9_]{0,63}$').hasMatch(error.code)
           ? error.code
           : 'unknown',
+      // 只匹配本机既有常量，转换为固定类别；不输出异常文本或 DNS 地址。
+      if (error.code == 'network' &&
+          error.message == VideoStrings.lxPrivateNetwork)
+        'reason': 'non_public_dns',
+      if (error.code == 'network' &&
+          error.message == VideoStrings.lxInvalidLink)
+        'reason': 'invalid_connection_uri',
     };
   }
   if (error is HandshakeException) return {'errorKind': 'tlsHandshake'};

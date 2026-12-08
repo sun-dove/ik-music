@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mconnect/models/audio_quality.dart';
 import 'package:mconnect/models/platform_type.dart';
 import 'package:mconnect/models/song.dart';
+import 'package:mconnect/l10n/video_strings.dart';
 import 'package:mconnect/video_app/built_in/catalog.dart';
 import 'package:mconnect/video_app/built_in/fixed_importer.dart';
 import 'package:mconnect/video_app/custom_source/custom_source_models.dart';
@@ -462,6 +463,35 @@ void main() {
     expect(
       lxDiagnosticFailure(const LxSourceException('https://secret', 'token')),
       {'errorKind': 'source', 'errorCode': 'unknown'},
+    );
+  });
+
+  test('下载连接前的地址拒绝可诊断，原 network 分类及隐私边界保留', () {
+    expect(
+      lxDiagnosticFailure(
+        const LxSourceException('network', VideoStrings.lxPrivateNetwork),
+      ),
+      {
+        'errorKind': 'source',
+        'errorCode': 'network',
+        'reason': 'non_public_dns',
+      },
+    );
+    expect(
+      lxDiagnosticFailure(
+        const LxSourceException('network', VideoStrings.lxInvalidLink),
+      ),
+      {
+        'errorKind': 'source',
+        'errorCode': 'network',
+        'reason': 'invalid_connection_uri',
+      },
+    );
+    expect(
+      lxDiagnosticFailure(
+        const LxSourceException('network', 'secret private address'),
+      ),
+      {'errorKind': 'source', 'errorCode': 'network'},
     );
   });
 }
