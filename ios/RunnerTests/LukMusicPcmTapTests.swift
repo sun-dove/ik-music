@@ -38,42 +38,46 @@ final class LukMusicPcmTapTests: XCTestCase {
   }
 
   private func waitForFrames(_ tap: LukMusicPcmTap, player: AVPlayer,
-                             after prior: UInt64 = 0) async throws {
+                             from position: Double = 0,
+                             afterNonzeroSamples prior: UInt64 = 0) async throws {
     let deadline = Date().addingTimeInterval(15)
     while Date() < deadline {
       let snapshot = tap.snapshot()
-      if (snapshot["processedFrames"]?.uint64Value ?? 0) >= prior + 4096,
-         (snapshot["callbacks"]?.uint64Value ?? 0) > 1 { return }
+      if player.rate > 0, player.timeControlStatus == .playing,
+         player.currentTime().seconds >= position + 0.25,
+         (snapshot["nonzeroSamples"]?.uint64Value ?? 0) >= prior + 4096,
+         (snapshot["audibleCallbacks"]?.uint64Value ?? 0) >= 2,
+         (snapshot["lastAudibleSourceEndSeconds"]?.doubleValue ?? -1) >= position + 0.25 {
+        tap.markProbeEvent(18, at: player.currentTime())
+        return
+      }
       if let error = player.error ?? player.currentItem?.error { throw error }
       if (snapshot["status"]?.intValue ?? 0) != 0 {
         throw GateError("unsupported PCM format or callback error: \(snapshot)")
       }
       try await Task.sleep(nanoseconds: 50_000_000)
     }
-    throw GateError("AVPlayer produced no processable PCM: \(tap.snapshot())")
+    throw GateError("实际播放未推进0.25秒或缺少后续非零PCM：clock=\(player.currentTime().seconds),\(tap.snapshot())")
   }
 
   private func pauseAndDrain(_ player: AVPlayer, tap: LukMusicPcmTap) async throws {
     player.pause()
     let position = player.currentTime().seconds
     let first = tap.snapshot()
-    let initialFrames = first["processedFrames"]!.uint64Value
+    let initialSamples = first["nonzeroSamples"]!.uint64Value
     let sampleRate = first["sampleRate"]!.doubleValue
+    let channels = first["channels"]!.uint64Value
     let duration = player.currentItem?.duration.seconds ?? .nan
-    let resetEpoch = first["resetApplied"]!.uint64Value
-    let sourceOrigin = resetEpoch > 0 ? first["resetFirstSourceSeconds"]!.doubleValue : 0
-    let initialEpochFrames = resetEpoch > 0
-      ? first["framesSinceReset"]!.uint64Value : initialFrames
-    guard duration.isFinite, duration > 0, sampleRate > 0,
-          sourceOrigin >= 0, sourceOrigin <= duration else {
+    guard duration.isFinite, duration > 0, sampleRate > 0, channels > 0,
+          initialSamples > 0 else {
       throw GateError("有限音频暂停门缺少有效时长或 PCM 时间：duration=\(duration),\(first)")
     }
-    // AVPlayer 可继续解码整个有限素材；上限由剩余媒体时长决定。
-    // 额外容差只允许一个实际观测到的 callback block，用于解码尾块 padding。
-    let assetFrames = UInt64(ceil((duration - sourceOrigin) * sampleRate))
+    // 暂停后 sink 可以持续输出零样本；只有非零输入计入预取工作量。
+    // duration=0 也可能含排出的残余音频，故绝不据时间范围把它归作静音。
+    let assetSamples = UInt64(ceil(duration * sampleRate)) * channels
     let observationSeconds = max(5, duration - position + 1)
     let deadline = Date().addingTimeInterval(observationSeconds)
-    var lastFrames = initialFrames
+    var lastSamples = initialSamples
     var stableSince = Date()
     while Date() < deadline {
       try await Task.sleep(nanoseconds: 50_000_000)
@@ -82,27 +86,25 @@ final class LukMusicPcmTapTests: XCTestCase {
         throw GateError("暂停后实际播放时钟仍推进：\(position) -> \(player.currentTime().seconds)")
       }
       let report = tap.snapshot()
-      let frames = report["processedFrames"]!.uint64Value
-      let epochFrames = resetEpoch > 0
-        ? report["framesSinceReset"]!.uint64Value : frames
+      let samples = report["nonzeroSamples"]!.uint64Value
       let paddingFrames = report["maximumCallbackFrames"]!.uint64Value
-      let sourceEnd = report["lastSourceEndSeconds"]!.doubleValue
-      guard report["resetApplied"]!.uint64Value == resetEpoch,
-            frames >= initialFrames, epochFrames >= initialEpochFrames,
-            epochFrames <= assetFrames + paddingFrames,
-            sourceEnd.isFinite, sourceEnd >= sourceOrigin,
+      let sourceEnd = report["lastAudibleSourceEndSeconds"]!.doubleValue
+      guard samples >= initialSamples,
+            samples - initialSamples <= assetSamples + paddingFrames * channels,
+            sourceEnd.isFinite, sourceEnd >= 0,
             sourceEnd <= duration + Double(paddingFrames) / sampleRate else {
-        throw GateError("暂停预取越过有限素材边界：duration=\(duration),origin=\(sourceOrigin),initial=\(initialFrames),\(report)")
+        throw GateError("暂停非零PCM越过有限素材边界：duration=\(duration),initial=\(initialSamples),\(report)")
       }
-      if frames != lastFrames {
-        lastFrames = frames
+      if samples != lastSamples {
+        lastSamples = samples
         stableSince = Date()
       } else if Date().timeIntervalSince(stableSince) >= 0.5 {
-        print("LUKMUSIC_IOS_PCM_PAUSE_PASS=position:\(position),duration:\(duration),total:\(frames),prefetched:\(frames - initialFrames),epochFrames:\(epochFrames),sourceOrigin:\(sourceOrigin),sourceEnd:\(sourceEnd),paddingFrames:\(paddingFrames)")
+        tap.markProbeEvent(19, at: player.currentTime())
+        print("LUKMUSIC_IOS_PCM_PAUSE_PASS=position:\(position),duration:\(duration),nonzeroSamples:\(samples),prefetchedNonzero:\(samples - initialSamples),sourceEnd:\(sourceEnd),totalSinkFrames:\(report["processedFrames"]!)")
         return
       }
     }
-    throw GateError("暂停后 \(observationSeconds) 秒内 PCM 预取未停止：duration=\(duration),\(tap.snapshot())")
+    throw GateError("暂停后 \(observationSeconds) 秒内非零PCM未稳定：duration=\(duration),\(tap.snapshot())")
   }
 
   private func waitForReset(_ tap: LukMusicPcmTap, player: AVPlayer,
@@ -116,18 +118,26 @@ final class LukMusicPcmTapTests: XCTestCase {
         throw GateError("seek 后 PCM 处理失败：\(snapshot)")
       }
       if snapshot["resetApplied"]?.uint64Value == epoch,
-         (snapshot["framesSinceReset"]?.uint64Value ?? 0) >= 4096 {
+         player.rate > 0, player.timeControlStatus == .playing,
+         player.currentTime().seconds >= target + 0.25,
+         (snapshot["nonzeroSamplesSinceReset"]?.uint64Value ?? 0) >= 4096,
+         (snapshot["audibleCallbacksSinceReset"]?.uint64Value ?? 0) >= 2,
+         (snapshot["lastAudibleSourceEndSeconds"]?.doubleValue ?? -1) >= target + 0.25 {
+        let block = snapshot["maximumCallbackFrames"]!.doubleValue / snapshot["sampleRate"]!.doubleValue
+        let input = snapshot["inputEnergySinceReset"]!.doubleValue
+        let output = snapshot["outputEnergySinceReset"]!.doubleValue
         guard snapshot["resetRequested"]?.uint64Value == epoch,
               (snapshot["resetCallback"]?.uint64Value ?? 0) > afterCallback,
               let start = snapshot["resetFirstSourceSeconds"]?.doubleValue,
-              start >= target - 0.0001, start < target + 1 else {
+              start >= target - block, start < target + 1,
+              input > 0, abs(output / input - 0.25) < 0.002 else {
           throw GateError("seek 重置未由新时间范围的真实 PCM 确认：\(snapshot)")
         }
         return
       }
       try await Task.sleep(nanoseconds: 50_000_000)
     }
-    throw GateError("seek 重置没有后续 PCM 确认：\(tap.snapshot())")
+    throw GateError("seek 没有目标后0.25秒播放及非零PCM确认：clock=\(player.currentTime().seconds),\(tap.snapshot())")
   }
 
   private func dumpTrace(_ tap: LukMusicPcmTap, scene: String) throws {
@@ -147,6 +157,7 @@ final class LukMusicPcmTapTests: XCTestCase {
 
   private func runLifecycle(
     _ scene: String,
+    preEffects: Bool = false,
     body: (PcmHTTPFixtureServer, AVQueuePlayer, LukMusicPcmTap) async throws -> Void
   ) async throws {
     try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
@@ -156,6 +167,8 @@ final class LukMusicPcmTapTests: XCTestCase {
     let player = AVQueuePlayer()
     let tap = LukMusicPcmTap()
     tap.probeGain = 0.5
+    tap.probePreEffects = preEffects
+    let scene = "\(preEffects ? "pre" : "post")-\(scene)"
     do {
       try await body(server, player, tap)
       player.pause()
@@ -194,8 +207,10 @@ final class LukMusicPcmTapTests: XCTestCase {
       guard complete else { throw GateError("生命周期初始定位失败") }
     }
     tap.markProbeEvent(10, at: player.currentTime())
+    let nonzeroBefore = tap.snapshot()["nonzeroSamples"]!.uint64Value
     player.play()
-    try await waitForFrames(tap, player: player)
+    try await waitForFrames(tap, player: player, from: initialPosition,
+                            afterNonzeroSamples: nonzeroBefore)
   }
 
   private func probeSeek(_ target: Double, player: AVQueuePlayer,
@@ -224,9 +239,34 @@ final class LukMusicPcmTapTests: XCTestCase {
                            target: target, afterCallback: beforeReset)
     player.pause()
     tap.markProbeEvent(16, at: player.currentTime())
-    // 继续记录足够的回调，判断有声/静音、时间范围及首目标块是否漏过 reset。
-    try await Task.sleep(nanoseconds: 2_500_000_000)
-    try verify(tap.snapshot(), sampleRate: 48000, context: "seek-\(target)")
+    try await Task.sleep(nanoseconds: 500_000_000)
+    // 从 seek begin 起定位第一个目标范围有声块，不能漏掉 reset 前已处理的新数据。
+    let trace = tap.traceSnapshot()
+    let begin = trace.last(where: { $0["event"]?.intValue == 12 })!
+    let completedAtBegin = begin["completed"]!.uint64Value
+    guard trace.allSatisfy({ row in
+      let entered = row["entered"]!.uint64Value
+      let completed = row["completed"]!.uint64Value
+      return row["inFlight"]!.uint64Value <= 1 && entered >= completed && entered - completed <= 1
+    }) else {
+      throw GateError("出现并发或异常回调边界，不能确认首个目标PCM的reset顺序")
+    }
+    let report = tap.snapshot()
+    let block = report["maximumCallbackFrames"]!.doubleValue / report["sampleRate"]!.doubleValue
+    let firstTarget = trace.first { row in
+      guard row["event"]?.intValue == 1, row["callback"]!.uint64Value > completedAtBegin,
+            row["nonzeroSamples"]!.uint64Value > 0,
+            row["startScale"]!.doubleValue > 0, row["durationScale"]!.doubleValue > 0 else { return false }
+      let start = row["startValue"]!.doubleValue / row["startScale"]!.doubleValue
+      let duration = row["durationValue"]!.doubleValue / row["durationScale"]!.doubleValue
+      return start >= target - block && start < target + 1 &&
+        start + duration + 1 / report["sampleRate"]!.doubleValue >= target
+    }
+    guard let firstTarget,
+          firstTarget["callback"]!.uint64Value == report["resetCallback"]!.uint64Value,
+          firstTarget["resetConsumed"]!.uint64Value == epoch else {
+      throw GateError("第一个目标有声PCM未消费对应reset，不能进入有状态DSP：\(String(describing: firstTarget))")
+    }
   }
 
   private func verify(_ snapshot: [String: NSNumber], sampleRate: Int,
@@ -247,7 +287,7 @@ final class LukMusicPcmTapTests: XCTestCase {
     }
   }
 
-  func testAllLocalAndHTTPFormatsProduceModifiedPCM() async throws {
+  private func verifyAllFormats(preEffects: Bool) async throws {
     try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
     try AVAudioSession.sharedInstance().setActive(true)
     let directory = try fixtureDirectory()
@@ -260,11 +300,12 @@ final class LukMusicPcmTapTests: XCTestCase {
     var completed = 0
     for remote in [false, true] {
       for fixture in fixtures {
-        let context = "\(remote ? "http" : "local")/\(fixture.name)"
+        let context = "\(preEffects ? "pre" : "post")/\(remote ? "http" : "local")/\(fixture.name)"
         let url = remote ? server.url(fixture.name) : directory.appendingPathComponent(fixture.name)
         let item = AVPlayerItem(url: url)
         let tap = LukMusicPcmTap()
         tap.probeGain = 0.5
+        tap.probePreEffects = preEffects
         let player = AVQueuePlayer()
         defer {
           player.pause()
@@ -291,31 +332,45 @@ final class LukMusicPcmTapTests: XCTestCase {
     XCTAssertEqual(completed, 16, "格式失败不能静默跳过或截断其余验收项")
   }
 
-  func testPauseHasFrozenClockAndBoundedPrefetch() async throws {
-    try await runLifecycle("pause") { server, player, tap in
+  func testAllPostEffectsLocalAndHTTPFormatsProduceModifiedPCM() async throws {
+    try await verifyAllFormats(preEffects: false)
+  }
+
+  func testAllPreEffectsLocalAndHTTPFormatsProduceModifiedPCM() async throws {
+    try await verifyAllFormats(preEffects: true)
+  }
+
+  private func verifyPause(preEffects: Bool) async throws {
+    try await runLifecycle("pause", preEffects: preEffects) { server, player, tap in
       try await startProbe("probe-48000.m4a", server: server, player: player, tap: tap)
       tap.markProbeEvent(11, at: player.currentTime())
       try await pauseAndDrain(player, tap: tap)
+      let pausedPosition = player.currentTime().seconds
+      let beforeResume = tap.snapshot()["nonzeroSamples"]!.uint64Value
+      tap.markProbeEvent(20, at: player.currentTime())
+      player.play()
+      try await waitForFrames(tap, player: player, from: pausedPosition,
+                              afterNonzeroSamples: beforeResume)
     }
   }
 
-  func testForwardSeekReportsFreshPCMReset() async throws {
-    try await runLifecycle("forward-seek") { server, player, tap in
+  private func verifyForwardSeek(preEffects: Bool) async throws {
+    try await runLifecycle("forward-seek", preEffects: preEffects) { server, player, tap in
       try await startProbe("probe-48000.m4a", server: server, player: player, tap: tap)
       try await probeSeek(6, player: player, tap: tap)
     }
   }
 
-  func testBackwardSeekReportsFreshPCMReset() async throws {
-    try await runLifecycle("backward-seek") { server, player, tap in
+  private func verifyBackwardSeek(preEffects: Bool) async throws {
+    try await runLifecycle("backward-seek", preEffects: preEffects) { server, player, tap in
       try await startProbe("probe-48000.m4a", server: server,
                            player: player, tap: tap, initialPosition: 6)
       try await probeSeek(1, player: player, tap: tap)
     }
   }
 
-  func testSwitchKeepsPCMItemOwnership() async throws {
-    try await runLifecycle("switch") { server, player, tap in
+  private func verifySwitch(preEffects: Bool) async throws {
+    try await runLifecycle("switch", preEffects: preEffects) { server, player, tap in
       try await startProbe("probe-48000.m4a", server: server, player: player, tap: tap)
       tap.markProbeEvent(17, at: player.currentTime())
       player.pause()
@@ -325,6 +380,7 @@ final class LukMusicPcmTapTests: XCTestCase {
       let oldFrames = tap.snapshot()["processedFrames"]!.uint64Value
       let next = LukMusicPcmTap()
       next.probeGain = 0.5
+      next.probePreEffects = preEffects
       defer { player.pause(); player.removeAllItems(); next.detach() }
       try await startProbe("probe-44100.flac", server: server, player: player, tap: next)
       player.pause()
@@ -336,12 +392,12 @@ final class LukMusicPcmTapTests: XCTestCase {
       player.removeAllItems()
       next.detach()
       try await Task.sleep(nanoseconds: 300_000_000)
-      try dumpTrace(next, scene: "switch-new")
+      try dumpTrace(next, scene: "\(preEffects ? "pre" : "post")-switch-new")
     }
   }
 
-  func testRebuildKeepsPCMPlayerOwnership() async throws {
-    try await runLifecycle("rebuild") { server, player, tap in
+  private func verifyRebuild(preEffects: Bool) async throws {
+    try await runLifecycle("rebuild", preEffects: preEffects) { server, player, tap in
       try await startProbe("probe-48000.m4a", server: server, player: player, tap: tap)
       player.pause()
       player.removeAllItems()
@@ -351,6 +407,7 @@ final class LukMusicPcmTapTests: XCTestCase {
       let rebuilt = AVQueuePlayer()
       let next = LukMusicPcmTap()
       next.probeGain = 0.5
+      next.probePreEffects = preEffects
       defer { rebuilt.pause(); rebuilt.removeAllItems(); next.detach() }
       try await startProbe("probe-48000.mp3", server: server, player: rebuilt, tap: next)
       rebuilt.pause()
@@ -362,9 +419,20 @@ final class LukMusicPcmTapTests: XCTestCase {
       rebuilt.removeAllItems()
       next.detach()
       try await Task.sleep(nanoseconds: 300_000_000)
-      try dumpTrace(next, scene: "rebuild-new")
+      try dumpTrace(next, scene: "\(preEffects ? "pre" : "post")-rebuild-new")
     }
   }
+
+  func testPostEffectsPause() async throws { try await verifyPause(preEffects: false) }
+  func testPreEffectsPause() async throws { try await verifyPause(preEffects: true) }
+  func testPostEffectsForwardSeek() async throws { try await verifyForwardSeek(preEffects: false) }
+  func testPreEffectsForwardSeek() async throws { try await verifyForwardSeek(preEffects: true) }
+  func testPostEffectsBackwardSeek() async throws { try await verifyBackwardSeek(preEffects: false) }
+  func testPreEffectsBackwardSeek() async throws { try await verifyBackwardSeek(preEffects: true) }
+  func testPostEffectsSwitch() async throws { try await verifySwitch(preEffects: false) }
+  func testPreEffectsSwitch() async throws { try await verifySwitch(preEffects: true) }
+  func testPostEffectsRebuild() async throws { try await verifyRebuild(preEffects: false) }
+  func testPreEffectsRebuild() async throws { try await verifyRebuild(preEffects: true) }
 }
 
 /// 真实 HTTP progressive download，支持 AVFoundation 的 HEAD / byte-range 请求。

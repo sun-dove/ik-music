@@ -38,10 +38,17 @@ struct PcmState {
   std::atomic<uint64_t> resetRequested{0};
   std::atomic<uint64_t> resetApplied{0};
   std::atomic<uint64_t> framesSinceReset{0};
+  std::atomic<uint64_t> nonzeroSamples{0};
+  std::atomic<uint64_t> audibleCallbacks{0};
+  std::atomic<uint64_t> nonzeroSamplesSinceReset{0};
+  std::atomic<uint64_t> audibleCallbacksSinceReset{0};
+  std::atomic<double> inputEnergySinceReset{0};
+  std::atomic<double> outputEnergySinceReset{0};
   std::atomic<uint64_t> resetCallback{0};
   std::atomic<double> resetTargetSeconds{-1};
   std::atomic<double> resetFirstSourceSeconds{-1};
   std::atomic<double> lastSourceEndSeconds{-1};
+  std::atomic<double> lastAudibleSourceEndSeconds{-1};
   std::atomic<double> inputEnergy{0};
   std::atomic<double> outputEnergy{0};
   std::atomic<double> sampleRate{0};
@@ -182,19 +189,6 @@ void processTap(MTAudioProcessingTapRef tap, CMItemCount requested,
   }
   const double sourceStart = CMTimeGetSeconds(sourceRange.start);
   const double sourceEnd = CMTimeGetSeconds(CMTimeRangeGetEnd(sourceRange));
-  const bool consumeReset = resetRequest != 0 &&
-      resetRequest == state->resetRequested.load() &&
-      resetRequest != state->resetApplied.load() &&
-      std::isfinite(sourceStart) &&
-      sourceStart + 1.0 / state->sampleRate.load() >= resetTarget &&
-      sourceStart < resetTarget + 1.0;
-  if (consumeReset) {
-    // 后续 DSP 的历史也必须在此处理线程清空；控制线程只提交请求。
-    state->framesSinceReset.store(0);
-    state->resetFirstSourceSeconds.store(sourceStart);
-    state->resetCallback.store(callback);
-  }
-  trace.set(ResetConsumed, consumeReset ? resetRequest : 0);
   const float gain = state->gain.load();
   double inputEnergy = 0;
   double outputEnergy = 0;
@@ -217,14 +211,9 @@ void processTap(MTAudioProcessingTapRef tap, CMItemCount requested,
       if (input != 0) ++nonzeroSamples;
       if (sample < 16) head = (head ^ bits) * 16777619u;
       if (sample + 16 >= samples) tail = (tail ^ bits) * 16777619u;
-      const float output = input * gain;
       inputEnergy += static_cast<double>(input) * input;
-      outputEnergy += static_cast<double>(output) * output;
-      values[sample] = output;
     }
   }
-  state->inputEnergy.store(state->inputEnergy.load() + inputEnergy);
-  state->outputEnergy.store(state->outputEnergy.load() + outputEnergy);
   int64_t energyBits = 0;
   std::memcpy(&energyBits, &inputEnergy, sizeof(energyBits));
   trace.set(InputEnergyBits, energyBits);
@@ -234,10 +223,52 @@ void processTap(MTAudioProcessingTapRef tap, CMItemCount requested,
   trace.set(TailFingerprint, tail);
   trace.set(FirstSampleBits, firstBits);
   trace.set(LastSampleBits, lastBits);
+  // 这是无状态增益首门的真实输入证据；暂停产生的全零 sink buffer 不能确认 seek。
+  const bool audible = nonzeroSamples > 0 && inputEnergy > 0;
+  const double blockSeconds = static_cast<double>(*frames) / state->sampleRate.load();
+  const bool consumeReset = audible && resetRequest != 0 &&
+      resetRequest == state->resetRequested.load() &&
+      resetRequest != state->resetApplied.load() &&
+      std::isfinite(sourceStart) && std::isfinite(sourceEnd) &&
+      sourceEnd + 1.0 / state->sampleRate.load() >= resetTarget &&
+      sourceStart >= resetTarget - blockSeconds &&
+      sourceStart < resetTarget + 1.0;
+  if (consumeReset) {
+    state->framesSinceReset.store(0);
+    state->nonzeroSamplesSinceReset.store(0);
+    state->audibleCallbacksSinceReset.store(0);
+    state->inputEnergySinceReset.store(0);
+    state->outputEnergySinceReset.store(0);
+    state->resetFirstSourceSeconds.store(sourceStart);
+    state->resetCallback.store(callback);
+  }
+  trace.set(ResetConsumed, consumeReset ? resetRequest : 0);
+  // 请求消费先于目标非零 PCM 写回；以后任何有状态处理都必须位于此边界之后。
+  for (UInt32 index = 0; index < buffers->mNumberBuffers; ++index) {
+    AudioBuffer &buffer = buffers->mBuffers[index];
+    const size_t samples = static_cast<size_t>(*frames) * buffer.mNumberChannels;
+    auto *values = static_cast<float *>(buffer.mData);
+    for (size_t sample = 0; sample < samples; ++sample) {
+      const float output = values[sample] * gain;
+      outputEnergy += static_cast<double>(output) * output;
+      values[sample] = output;
+    }
+  }
+  state->inputEnergy.store(state->inputEnergy.load() + inputEnergy);
+  state->outputEnergy.store(state->outputEnergy.load() + outputEnergy);
   state->processedFrames.fetch_add(static_cast<uint64_t>(*frames));
   if (std::isfinite(sourceEnd)) state->lastSourceEndSeconds.store(sourceEnd);
+  state->nonzeroSamples.fetch_add(nonzeroSamples);
+  if (audible) {
+    state->audibleCallbacks.fetch_add(1);
+    if (std::isfinite(sourceEnd)) state->lastAudibleSourceEndSeconds.store(sourceEnd);
+  }
   if (consumeReset || state->resetApplied.load() != 0) {
     state->framesSinceReset.fetch_add(static_cast<uint64_t>(*frames));
+    state->nonzeroSamplesSinceReset.fetch_add(nonzeroSamples);
+    if (audible) state->audibleCallbacksSinceReset.fetch_add(1);
+    state->inputEnergySinceReset.store(state->inputEnergySinceReset.load() + inputEnergy);
+    state->outputEnergySinceReset.store(state->outputEnergySinceReset.load() + outputEnergy);
   }
   // 只有完成真实 PCM 写回后才发布确认，不能把控制请求当成已处理。
   if (consumeReset) state->resetApplied.store(resetRequest);
@@ -280,6 +311,7 @@ NSError *tapError(NSInteger code, NSString *message) {
   _item = item;
   _state = std::make_shared<PcmState>();
   _state->gain.store(_probeGain);
+  const BOOL preEffects = self.probePreEffects;
   __weak LukMusicPcmTap *weakSelf = self;
   [item.asset loadTracksWithMediaType:AVMediaTypeAudio
                    completionHandler:^(NSArray<AVAssetTrack *> *tracks, NSError *error) {
@@ -300,7 +332,9 @@ NSError *tapError(NSInteger code, NSString *message) {
           initializeTap, finalizeTap, prepareTap, unprepareTap, processTap};
       MTAudioProcessingTapRef tap = nullptr;
       OSStatus result = MTAudioProcessingTapCreate(
-          kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &tap);
+          kCFAllocatorDefault, &callbacks,
+          preEffects ? kMTAudioProcessingTapCreationFlag_PreEffects
+                     : kMTAudioProcessingTapCreationFlag_PostEffects, &tap);
       if (result != noErr || !tap) {
         delete context;
         completion(tapError(result, @"Could not create the PCM processing tap"));
@@ -384,9 +418,17 @@ NSError *tapError(NSInteger code, NSString *message) {
     @"resetRequested": @(state->resetRequested.load()),
     @"resetApplied": @(state->resetApplied.load()),
     @"framesSinceReset": @(state->framesSinceReset.load()),
+    @"nonzeroSamples": @(state->nonzeroSamples.load()),
+    @"audibleCallbacks": @(state->audibleCallbacks.load()),
+    @"nonzeroSamplesSinceReset": @(state->nonzeroSamplesSinceReset.load()),
+    @"audibleCallbacksSinceReset": @(state->audibleCallbacksSinceReset.load()),
+    @"inputEnergySinceReset": @(state->inputEnergySinceReset.load()),
+    @"outputEnergySinceReset": @(state->outputEnergySinceReset.load()),
     @"resetCallback": @(state->resetCallback.load()),
     @"resetFirstSourceSeconds": @(state->resetFirstSourceSeconds.load()),
     @"lastSourceEndSeconds": @(state->lastSourceEndSeconds.load()),
+    @"lastAudibleSourceEndSeconds": @(state->lastAudibleSourceEndSeconds.load()),
+    @"probePreEffects": @(self.probePreEffects),
     @"sampleRate": @(state->sampleRate.load()),
     @"channels": @(state->channels.load()),
     @"formatSupported": @(state->supported.load()),

@@ -9,6 +9,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// 首门使用非单位增益验证 PCM 确实被改写；默认保持原样。
 @property(nonatomic) float probeGain;
+/// 仅用于首门对照；缺省仍为 PostEffects，不改变正式播放器。
+@property(nonatomic) BOOL probePreEffects;
 
 - (void)attachToItem:(AVPlayerItem *)item
           completion:(void (^)(NSError * _Nullable error))completion
