@@ -433,6 +433,553 @@ final class LukMusicPcmTapTests: XCTestCase {
   func testPreEffectsSwitch() async throws { try await verifySwitch(preEffects: true) }
   func testPostEffectsRebuild() async throws { try await verifyRebuild(preEffects: false) }
   func testPreEffectsRebuild() async throws { try await verifyRebuild(preEffects: true) }
+
+  // 以下五门独立收证，只回答 PCM 内容连续性；不改变旧首门和 reset 消费条件。
+  private struct ReferenceChunk {
+    let first: Int
+    let frames: Int
+    let pts: CMTime
+    let format: [String: Any]
+
+    var report: [String: Any] {
+      ["first": first, "frames": frames, "ptsValue": pts.value,
+       "ptsScale": pts.timescale, "ptsFlags": pts.flags.rawValue,
+       "ptsEpoch": pts.epoch, "asbd": format]
+    }
+  }
+
+  private struct ContentReference {
+    var left: [UInt32] = []
+    var right: [UInt32] = []
+    var chunks: [ReferenceChunk] = []
+
+    func timelineFrame(_ index: Int) -> Double {
+      guard let chunk = chunks.last(where: { $0.first <= index }) else { return .nan }
+      return chunk.pts.seconds * 48000 + Double(index - chunk.first)
+    }
+
+    func indexAtTimelineFrame(_ frame: Double) -> Int? {
+      for chunk in chunks {
+        let relative = frame - chunk.pts.seconds * 48000
+        if relative >= 0, relative < Double(chunk.frames) {
+          let offset = Int(relative.rounded())
+          return offset < chunk.frames ? chunk.first + offset : nil
+        }
+      }
+      return nil
+    }
+
+    func matching(_ words: [UInt32]) -> [Int] {
+      guard !words.isEmpty, words.count % 2 == 0,
+            words.count / 2 <= left.count else { return [] }
+      let frames = words.count / 2
+      var matches: [Int] = []
+      for start in 0...(left.count - frames) {
+        if left[start] != words[0] || right[start] != words[1] { continue }
+        var same = true
+        for frame in 0..<frames {
+          if left[start + frame] != words[frame * 2] ||
+             right[start + frame] != words[frame * 2 + 1] {
+            same = false
+            break
+          }
+        }
+        if same { matches.append(start) }
+      }
+      return matches
+    }
+
+    func hash(start: Int, frames: Int, first: Int, last: Int) -> UInt64? {
+      guard first >= 0, last < frames, first <= last,
+            start + first >= 0, start + last < left.count else { return nil }
+      var hash: UInt64 = 14695981039346656037
+      for channel in [left, right] {
+        for frame in 0..<frames {
+          let word: UInt32 = frame >= first && frame <= last ? channel[start + frame] : 0
+          hash = (hash ^ UInt64(word)) &* 1099511628211
+        }
+      }
+      return hash
+    }
+  }
+
+  private func decodeContentReference(_ url: URL) throws -> ContentReference {
+    let asset = AVURLAsset(url: url)
+    let reader = try AVAssetReader(asset: asset)
+    let track = try XCTUnwrap(asset.tracks(withMediaType: .audio).first)
+    let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+      AVFormatIDKey: kAudioFormatLinearPCM,
+      AVSampleRateKey: 48000,
+      AVNumberOfChannelsKey: 2,
+      AVLinearPCMBitDepthKey: 32,
+      AVLinearPCMIsFloatKey: true,
+      AVLinearPCMIsBigEndianKey: false,
+      AVLinearPCMIsNonInterleaved: false,
+    ])
+    output.alwaysCopiesSampleData = false
+    guard reader.canAdd(output) else { throw GateError("参考解码器不能添加Float32输出") }
+    reader.add(output)
+    guard reader.startReading() else {
+      throw reader.error ?? GateError("参考解码器启动失败")
+    }
+    var reference = ContentReference()
+    while let sample = output.copyNextSampleBuffer() {
+      let frames = CMSampleBufferGetNumSamples(sample)
+      let description = try XCTUnwrap(CMSampleBufferGetFormatDescription(sample))
+      let asbd = try XCTUnwrap(CMAudioFormatDescriptionGetStreamBasicDescription(description)).pointee
+      let format: [String: Any] = [
+        "sampleRate": asbd.mSampleRate, "formatID": asbd.mFormatID,
+        "flags": asbd.mFormatFlags, "bytesPerFrame": asbd.mBytesPerFrame,
+        "channels": asbd.mChannelsPerFrame, "bits": asbd.mBitsPerChannel,
+      ]
+      guard asbd.mSampleRate == 48000, asbd.mChannelsPerFrame == 2,
+            asbd.mFormatID == kAudioFormatLinearPCM, asbd.mBitsPerChannel == 32,
+            asbd.mBytesPerFrame == 8,
+            asbd.mFormatFlags & kAudioFormatFlagIsFloat != 0,
+            asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved == 0,
+            asbd.mFormatFlags & kAudioFormatFlagIsBigEndian == 0 else {
+        throw GateError("参考解码ASBD不符：\(format)")
+      }
+      let pts = CMSampleBufferGetPresentationTimeStamp(sample)
+      guard pts.isNumeric, frames > 0 else {
+        throw GateError("参考解码缺少数值PTS或样本数：\(pts)/\(frames)")
+      }
+      let block = try XCTUnwrap(CMSampleBufferGetDataBuffer(sample))
+      guard CMBlockBufferGetDataLength(block) == frames * 8 else {
+        throw GateError("参考PCM长度不等于样本数×声道数×4")
+      }
+      var words = [UInt32](repeating: 0, count: frames * 2)
+      let status = words.withUnsafeMutableBytes { bytes in
+        CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: frames * 8,
+                                   destination: bytes.baseAddress!)
+      }
+      guard status == kCMBlockBufferNoErr else {
+        throw GateError("参考PCM拷贝失败：\(status)")
+      }
+      reference.chunks.append(ReferenceChunk(first: reference.left.count,
+        frames: frames, pts: pts, format: format))
+      for frame in 0..<frames {
+        reference.left.append(words[frame * 2])
+        reference.right.append(words[frame * 2 + 1])
+      }
+    }
+    guard reader.status == .completed, !reference.left.isEmpty else {
+      throw reader.error ?? GateError("参考未完整解码：\(reader.status.rawValue)")
+    }
+    return reference
+  }
+
+  private func contentClock(_ player: AVQueuePlayer, atLeast seconds: Double) async throws {
+    let deadline = Date().addingTimeInterval(15)
+    while Date() < deadline {
+      if let error = player.error ?? player.currentItem?.error { throw error }
+      if player.rate > 0, player.timeControlStatus == .playing,
+         player.currentTime().seconds >= seconds { return }
+      try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    throw GateError("内容门播放时钟未到\(seconds)：\(player.currentTime().seconds)")
+  }
+
+  private func alignContent(_ tap: LukMusicPcmTap, reference: ContentReference,
+                            scene: String, initial: Double,
+                            seekTarget: Double?) -> ([String: Any], [String]) {
+    let trace = tap.traceSnapshot()
+    let captured = tap.contentSnapshot()
+    let snapshot = tap.snapshot()
+    var issues: [String] = []
+    var rows: [[String: Any]] = []
+    let payloads = Dictionary(uniqueKeysWithValues: captured.compactMap { row -> (Int, [[NSNumber]])? in
+      guard let sequence = row["sequence"] as? NSNumber,
+            let windows = row["windows"] as? [[NSNumber]] else { return nil }
+      return (sequence.intValue, windows)
+    })
+    let count = snapshot["traceCount"]!.intValue
+    if count > snapshot["traceCapacity"]!.intValue || trace.count != count {
+      issues.append("固定记录容量溢出或发布不完整：\(trace.count)/\(count)")
+    }
+    if snapshot["status"]?.intValue != 0 || trace.contains(where: {
+      $0["event"]?.intValue == 1 && $0["result"]?.intValue != 0
+    }) { issues.append("原生PCM状态或GetSourceAudio返回错误，不能以已匹配片段掩盖") }
+    if snapshot["inFlight"]?.intValue != 0 ||
+       snapshot["callbacksEntered"]?.uint64Value != snapshot["callbacksCompleted"]?.uint64Value {
+      issues.append("提取时仍有未完成回调，记录不能视为完整")
+    }
+    if reference.chunks.contains(where: { !$0.pts.isNumeric }) {
+      issues.append("参考含无效PTS")
+    }
+    for pair in zip(reference.chunks, reference.chunks.dropFirst()) {
+      let expected = pair.0.pts.seconds * 48000 + Double(pair.0.frames)
+      if abs(pair.1.pts.seconds * 48000 - expected) > 0.000001 {
+        issues.append("参考PTS不连续：\(pair.0.report) -> \(pair.1.report)")
+      }
+    }
+    let seekBegin = trace.first(where: { $0["event"]?.intValue == 12 })
+    let seekCompletedBefore = seekBegin?["completed"]?.uint64Value
+    let resume = trace.first(where: { $0["event"]?.intValue == 20 })
+    let pauseBoundary = trace.first(where: { $0["event"]?.intValue == 21 })
+    let removeBoundary = trace.first(where: { $0["event"]?.intValue == 22 })
+    var lastContentEnd: Double?
+    var matched = 0
+    var afterSeek = false
+    var firstInEpoch = true
+    var zeroDurationContent = 0
+    var positiveDurationZeros = 0
+    var resumedMatched = 0
+    var pauseCallbacks = 0
+    var removeCallbacks = 0
+    var boundaryInFlightCallbacks = 0
+    var pauseZeroDurationContent = 0
+    var removeZeroDurationContent = 0
+    var pauseContentCallbacks = 0
+    var removeContentCallbacks = 0
+    var postSeekMatched = 0
+    for row in trace where row["event"]?.intValue == 1 && row["returned"]!.intValue > 0 {
+      let sequence = row["sequence"]!.intValue
+      let callback = row["callback"]!.uint64Value
+      let frames = row["returned"]!.intValue
+      let startScale = row["startScale"]!.doubleValue
+      let durationScale = row["durationScale"]!.doubleValue
+      let labelFrame = startScale > 0 ? row["startValue"]!.doubleValue * 48000 / startScale : nil
+      let durationFrames = durationScale > 0 ? row["durationValue"]!.doubleValue * 48000 / durationScale : nil
+      var evidence: [String: Any] = ["sequence": sequence, "callback": callback,
+        "returned": frames, "labelFrame": labelFrame as Any? ?? NSNull(),
+        "durationFrames": durationFrames as Any? ?? NSNull(),
+        "flagsOut": row["flagsOut"]!, "resetConsumed": row["resetConsumed"]!]
+      let afterRemove = removeBoundary.map { callback > $0["entered"]!.uint64Value } ?? false
+      let afterPause = !afterRemove && (pauseBoundary.map {
+        callback > $0["entered"]!.uint64Value
+      } ?? false)
+      let inFlightAtBoundary = [pauseBoundary, removeBoundary].compactMap { $0 }.contains {
+        callback > $0["completed"]!.uint64Value && callback <= $0["entered"]!.uint64Value
+      }
+      if afterRemove { removeCallbacks += 1 }
+      else if afterPause { pauseCallbacks += 1 }
+      if inFlightAtBoundary { boundaryInFlightCallbacks += 1 }
+      evidence["controlRegion"] = afterRemove ? "entered_after_remove_marker" :
+        afterPause ? "entered_after_pause_marker" : "before_control_markers"
+      evidence["inFlightAtControlBoundary"] = inFlightAtBoundary
+      if row["inFlight"]!.intValue > 1 || row["entered"]!.uint64Value < row["completed"]!.uint64Value ||
+         row["entered"]!.uint64Value - row["completed"]!.uint64Value > 1 {
+        issues.append("cb\(callback)：并发/异常边界，不能断言内容顺序")
+      }
+      guard row["contentCapture"]?.intValue == 1,
+            [1, 2].contains(row["contentLayout"]?.intValue ?? 0),
+            let windows = payloads[sequence], windows.count == 5 else {
+        evidence["classification"] = "missing_capture"
+        rows.append(evidence)
+        issues.append("cb\(callback)：缺少固定内容采样或布局不支持")
+        continue
+      }
+      let first = row["firstNonzeroFrame"]!.intValue
+      let last = row["lastNonzeroFrame"]!.intValue
+      let actualHash = UInt64(bitPattern: row["contentHash"]!.int64Value)
+      evidence["contentHash"] = String(actualHash, radix: 16)
+      evidence["firstNonzeroFrame"] = first
+      evidence["lastNonzeroFrame"] = last
+      if first < 0 {
+        var zeroHash: UInt64 = 14695981039346656037
+        for _ in 0..<(frames * 2) { zeroHash = zeroHash &* 1099511628211 }
+        let allZero = windows.flatMap { $0 }.allSatisfy { $0.uint32Value == 0 }
+        if actualHash != zeroHash || !allZero || row["paddingZeroBits"]!.intValue != 1 {
+          issues.append("cb\(callback)：零块的位模式或全块hash不符")
+        }
+        if let durationFrames, durationFrames > 0 {
+          positiveDurationZeros += 1
+          issues.append("cb\(callback)：有时间长度的全零PCM不能唯一映射，合法静音仍需独立验收")
+        }
+        evidence["classification"] = "unmapped_zero_sink"
+        rows.append(evidence)
+        continue
+      }
+      let windowStart = row["window3Start"]!.intValue
+      let words = windows[3].map { $0.uint32Value }
+      let candidates = reference.matching(words).map { $0 - windowStart }
+      var verified: [(start: Int, first: Int, last: Int, padding: Bool)] = []
+      for candidate in candidates {
+        if reference.hash(start: candidate, frames: frames, first: 0, last: frames - 1) == actualHash {
+          verified.append((candidate, 0, frames - 1, false))
+        } else if row["paddingZeroBits"]!.intValue == 1,
+                  reference.hash(start: candidate, frames: frames, first: first, last: last) == actualHash {
+          verified.append((candidate, first, last, true))
+        }
+      }
+      evidence["candidateOffsets"] = candidates
+      evidence["verifiedCount"] = verified.count
+      guard verified.count == 1, let match = verified.first else {
+        evidence["classification"] = "unclassified"
+        let candidate = candidates.first ?? labelFrame.flatMap { reference.indexAtTimelineFrame($0) }
+        if let candidate {
+          difference: for window in 0..<windows.count {
+            let offset = row["window\(window)Start"]!.intValue
+            for sample in 0..<windows[window].count {
+              let index = candidate + offset + sample / 2
+              if index < 0 || index >= reference.left.count { continue }
+              let expected = sample % 2 == 0 ? reference.left[index] : reference.right[index]
+              let actual = windows[window][sample].uint32Value
+              if expected != actual {
+                evidence["firstCapturedDifference"] = ["window": window,
+                  "callbackFrame": offset + sample / 2, "referenceFrame": index,
+                  "channel": sample % 2, "expectedBits": String(expected, radix: 16),
+                  "actualBits": String(actual, radix: 16)]
+                break difference
+              }
+            }
+          }
+          if evidence["firstCapturedDifference"] == nil {
+            evidence["firstCapturedDifference"] = "窗口未包含差异；完整块hash不符，不能猜测内部样本"
+          }
+        } else {
+          evidence["firstCapturedDifference"] = "无可比较参考offset；原始窗口和ASBD/PTS见附件"
+        }
+        issues.append("cb\(callback)：内容未唯一整块匹配，候选\(candidates)，整块通过\(verified.count)")
+        rows.append(evidence)
+        continue
+      }
+      let contentFirst = reference.timelineFrame(match.start + match.first)
+      let contentEnd = reference.timelineFrame(match.start + match.last) + 1
+      guard contentFirst.isFinite, contentEnd.isFinite else {
+        evidence["classification"] = "invalid_reference_time"
+        rows.append(evidence)
+        issues.append("cb\(callback)：参考内容时间无效")
+        continue
+      }
+      evidence["classification"] = match.padding ? "matched_with_zero_padding" : "matched"
+      evidence["referenceOffset"] = match.start
+      evidence["contentFirstFrame"] = contentFirst
+      evidence["contentEndFrame"] = contentEnd
+      let contentBlockStart = contentFirst - Double(match.first)
+      evidence["labelMinusContentFrames"] = labelFrame.map { $0 - contentBlockStart } as Any? ?? NSNull()
+      if let resume, callback > resume["entered"]!.uint64Value { resumedMatched += 1 }
+      if afterRemove { removeContentCallbacks += 1 }
+      else if afterPause { pauseContentCallbacks += 1 }
+      if durationFrames == 0 {
+        zeroDurationContent += 1
+        if afterRemove { removeZeroDurationContent += 1 }
+        else if afterPause { pauseZeroDurationContent += 1 }
+      }
+      if let seekCompletedBefore, callback > seekCompletedBefore, !afterSeek {
+        let targetFrame = seekTarget! * 48000
+        let startsTarget = abs(contentFirst - targetFrame) <= 0.000001
+        let continuesOld = lastContentEnd.map { abs(contentFirst - $0) <= 0.000001 } ?? false
+        if startsTarget && !continuesOld {
+          afterSeek = true
+          firstInEpoch = true
+          lastContentEnd = nil
+        } else if continuesOld && !startsTarget &&
+                    !(contentFirst < targetFrame && contentEnd > targetFrame) {
+          evidence["seekBoundary"] = "old_contiguous_tail"
+        } else {
+          evidence["seekBoundary"] = "unclassified_or_ambiguous"
+          evidence["targetDeltaFrames"] = contentFirst - targetFrame
+          issues.append("cb\(callback)：seek边界内容既非确定旧连续尾部，也非精确目标首帧，内容\(contentFirst)..<\(contentEnd)，目标\(targetFrame)")
+          rows.append(evidence)
+          matched += 1
+          continue
+        }
+      }
+      if firstInEpoch {
+        let expectedFirst = (afterSeek ? seekTarget! : initial) * 48000
+        evidence["epochFirstDeltaFrames"] = contentFirst - expectedFirst
+        if abs(contentFirst - expectedFirst) > 0.000001 {
+          issues.append("cb\(callback)：\(afterSeek ? "seek" : "起播")首内容帧\(contentFirst)，应为\(expectedFirst)，差\(contentFirst - expectedFirst)帧")
+        }
+        if afterSeek, row["resetConsumed"]?.uint64Value != snapshot["resetRequested"]?.uint64Value {
+          issues.append("cb\(callback)：首目标内容块未先消费对应reset")
+        }
+        firstInEpoch = false
+      }
+      if let lastContentEnd {
+        evidence["contentGapFrames"] = contentFirst - lastContentEnd
+        if abs(contentFirst - lastContentEnd) > 0.000001 {
+          issues.append("cb\(callback)：相邻内容gap/overlap=\(contentFirst - lastContentEnd)帧")
+        }
+      }
+      lastContentEnd = contentEnd
+      if afterSeek { postSeekMatched += 1 }
+      matched += 1
+      rows.append(evidence)
+    }
+    if matched < 2 { issues.append("唯一整块内容不足2块：\(matched)") }
+    if seekTarget != nil && (!afterSeek || postSeekMatched < 2) {
+      issues.append("缺少seek后从精确目标起连续的至少两块内容：\(postSeekMatched)")
+    }
+    if scene == "pause-resume" && (resume == nil || resumedMatched < 2) {
+      issues.append("恢复播放后缺少至少两个新内容块：\(resumedMatched)")
+    }
+    if scene == "baseline" {
+      let expectedEnd = reference.timelineFrame(reference.left.count - 1) + 1
+      if lastContentEnd == nil || abs(lastContentEnd! - expectedEnd) > 0.000001 {
+        issues.append("连续基线未完整覆盖参考尾部：\(String(describing: lastContentEnd))/\(expectedEnd)")
+      }
+    }
+    let prepares = trace.filter { $0["event"]?.intValue == 2 }
+    if prepares.isEmpty || prepares.contains(where: {
+      $0["sampleRate"]?.intValue != 48000 || $0["channels"]?.intValue != 2
+    }) { issues.append("tap prepare缺失或非48k双声道，不能与参考直接bit匹配") }
+    let report: [String: Any] = ["scene": scene, "matchedCallbacks": matched,
+      "zeroDurationContentCallbacks": zeroDurationContent,
+      "positiveDurationZeroCallbacks": positiveDurationZeros,
+      "resumedMatchedCallbacks": resumedMatched,
+      "pauseBoundary": pauseBoundary as Any? ?? NSNull(),
+      "removeBoundary": removeBoundary as Any? ?? NSNull(),
+      "afterPauseCallbacks": pauseCallbacks, "afterRemoveCallbacks": removeCallbacks,
+      "afterPauseContentCallbacks": pauseContentCallbacks,
+      "afterRemoveContentCallbacks": removeContentCallbacks,
+      "inFlightAtControlBoundaryCallbacks": boundaryInFlightCallbacks,
+      "pauseZeroDurationContentCallbacks": pauseZeroDurationContent,
+      "removeZeroDurationContentCallbacks": removeZeroDurationContent,
+      "removeTailBranch": removeZeroDurationContent > 0 ? "observed_and_matched" : "not_reproduced",
+      "postSeekMatchedCallbacks": postSeekMatched,
+      "referenceFrames": reference.left.count,
+      "referenceChunks": reference.chunks.map { $0.report },
+      "prepare": prepares, "snapshot": snapshot, "alignment": rows,
+      "trace": trace, "capturedWindows": captured, "issues": issues,
+      "legalSilenceGate": "pending_not_covered"]
+    return (report, issues)
+  }
+
+  private func runContentScene(_ scene: String, initial: Double = 0,
+                               seekTarget: Double? = nil) async throws {
+    try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+    try AVAudioSession.sharedInstance().setActive(true)
+    let directory = try fixtureDirectory()
+    var reference: ContentReference?
+    var referenceError: Error?
+    do { reference = try decodeContentReference(directory.appendingPathComponent("probe-48000.m4a")) }
+    catch { referenceError = error }
+    let server = try PcmHTTPFixtureServer(directory: directory)
+    try await server.start()
+    let tap = LukMusicPcmTap()
+    tap.probePreEffects = true
+    tap.probeContentCapture = true
+    tap.probeGain = 0.5
+    let player = AVQueuePlayer()
+    var executionError: Error?
+    do {
+      let item = AVPlayerItem(url: server.url("probe-48000.m4a"))
+      try await attach(tap, to: item)
+      player.insert(item, after: nil)
+      if initial > 0 {
+        let result = await withCheckedContinuation { continuation in
+          player.seek(to: CMTime(seconds: initial, preferredTimescale: 48000),
+                      toleranceBefore: .zero, toleranceAfter: .zero) {
+            continuation.resume(returning: $0)
+          }
+        }
+        guard result else { throw GateError("内容门初始seek失败") }
+      }
+      tap.markProbeEvent(10, at: player.currentTime())
+      player.play()
+      try await contentClock(player, atLeast: initial + 0.3)
+      tap.markProbeEvent(18, at: player.currentTime())
+      if scene == "baseline" {
+        let deadline = Date().addingTimeInterval(12)
+        while Date() < deadline && player.currentItem != nil {
+          if let error = player.error ?? item.error { throw error }
+          try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        guard player.currentItem == nil else { throw GateError("连续参考播放未自然结束") }
+      } else if let seekTarget {
+        player.pause()
+        tap.markProbeEvent(11, at: player.currentTime())
+        tap.markProbeEvent(12, at: CMTime(seconds: seekTarget, preferredTimescale: 48000))
+        let result = await withCheckedContinuation { continuation in
+          player.seek(to: CMTime(seconds: seekTarget, preferredTimescale: 48000),
+                      toleranceBefore: .zero, toleranceAfter: .zero) {
+            tap.markProbeEvent(13, at: CMTime(seconds: seekTarget, preferredTimescale: 48000))
+            continuation.resume(returning: $0)
+          }
+        }
+        guard result else { throw GateError("内容门seek失败") }
+        _ = tap.requestHistoryReset(afterSeekTo: CMTime(seconds: seekTarget, preferredTimescale: 48000))
+        tap.markProbeEvent(15, at: player.currentTime())
+        player.play()
+        try await contentClock(player, atLeast: seekTarget + 0.3)
+        tap.markProbeEvent(16, at: player.currentTime())
+      } else if scene == "pause-resume" {
+        player.pause()
+        let position = player.currentTime().seconds
+        tap.markProbeEvent(11, at: player.currentTime())
+        try await Task.sleep(nanoseconds: 600_000_000)
+        guard player.rate == 0, player.timeControlStatus == .paused,
+              abs(player.currentTime().seconds - position) <= 0.02 else {
+          throw GateError("内容门暂停时钟仍推进")
+        }
+        tap.markProbeEvent(20, at: player.currentTime())
+        player.play()
+        try await contentClock(player, atLeast: position + 0.3)
+        tap.markProbeEvent(18, at: player.currentTime())
+      }
+    } catch { executionError = error }
+    // 分别标记调用完成的边界；在途回调单列，不能把 pause 尾块说成 remove 尾块。
+    player.pause()
+    tap.markProbeEvent(21, at: player.currentTime())
+    try? await Task.sleep(nanoseconds: 600_000_000)
+    let beforeRemove = player.currentTime()
+    player.removeAllItems()
+    tap.detach()
+    tap.markProbeEvent(22, at: beforeRemove)
+    try? await Task.sleep(nanoseconds: 300_000_000)
+    server.stop()
+    var report: [String: Any]
+    var issues: [String]
+    if let reference {
+      (report, issues) = alignContent(tap, reference: reference, scene: scene,
+                                     initial: initial, seekTarget: seekTarget)
+    } else {
+      issues = ["离线参考失败，已保留独立播放原始证据：\(String(describing: referenceError))"]
+      report = ["scene": scene, "referenceFrames": 0, "prepare": tap.traceSnapshot().filter {
+        $0["event"]?.intValue == 2
+      }, "alignment": [], "trace": tap.traceSnapshot(),
+        "capturedWindows": tap.contentSnapshot(), "snapshot": tap.snapshot()]
+    }
+    if let executionError { issues.insert("执行失败：\(executionError)", at: 0) }
+    var attachmentReport = report
+    attachmentReport["issues"] = issues
+    let data = try JSONSerialization.data(withJSONObject: attachmentReport, options: [.sortedKeys])
+    let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
+    attachment.name = "LukMusic-PCM-content-\(scene)"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+    let concise: [String: Any] = ["scene": scene,
+      "referenceFrames": reference?.left.count ?? 0,
+      "referenceFirstChunk": reference?.chunks.first?.report as Any? ?? NSNull(),
+      "prepare": report["prepare"]!, "alignment": report["alignment"]!, "issues": issues,
+      "afterPauseCallbacks": report["afterPauseCallbacks"] ?? NSNull(),
+      "afterRemoveCallbacks": report["afterRemoveCallbacks"] ?? NSNull(),
+      "afterPauseContentCallbacks": report["afterPauseContentCallbacks"] ?? NSNull(),
+      "afterRemoveContentCallbacks": report["afterRemoveContentCallbacks"] ?? NSNull(),
+      "pauseZeroDurationContentCallbacks": report["pauseZeroDurationContentCallbacks"] ?? NSNull(),
+      "removeZeroDurationContentCallbacks": report["removeZeroDurationContentCallbacks"] ?? NSNull(),
+      "removeTailBranch": report["removeTailBranch"] ?? NSNull(),
+      "legalSilenceGate": "pending_not_covered"]
+    let summary = try JSONSerialization.data(withJSONObject: concise, options: [.sortedKeys])
+    print("LUKMUSIC_IOS_PCM_CONTENT=\(String(decoding: summary, as: UTF8.self))")
+    guard issues.isEmpty else {
+      throw GateError("\(scene)：内容门失败，\(issues.count)项：\(issues.joined(separator: "; "))")
+    }
+    if scene == "stop-tail", report["removeTailBranch"] as? String != "observed_and_matched" {
+      print("LUKMUSIC_IOS_PCM_CONTENT_NOT_REPRODUCED=stop-tail/remove-duration0-content")
+      throw XCTSkip("本轮remove完成后未复现duration=0有声尾块；已保留pause/remove边界证据，此分支尚未通过")
+    }
+    print("LUKMUSIC_IOS_PCM_CONTENT_PASS=\(scene)")
+  }
+
+  func testPreEffectsContentBaseline() async throws {
+    try await runContentScene("baseline")
+  }
+  func testPreEffectsContentPauseResume() async throws {
+    try await runContentScene("pause-resume")
+  }
+  func testPreEffectsContentForwardSeek() async throws {
+    try await runContentScene("forward-seek", seekTarget: 6)
+  }
+  func testPreEffectsContentBackwardSeek() async throws {
+    try await runContentScene("backward-seek", initial: 6, seekTarget: 1)
+  }
+  func testPreEffectsContentStopTail() async throws {
+    try await runContentScene("stop-tail")
+  }
 }
 
 /// 真实 HTTP progressive download，支持 AVFoundation 的 HEAD / byte-range 请求。

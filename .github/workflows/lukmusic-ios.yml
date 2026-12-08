@@ -7,6 +7,10 @@ on:
         description: 仅验证真实 PCM 通路，不生成安装包
         type: boolean
         default: false
+      pcm-content-only:
+        description: 仅核对五个 PreEffects PCM 内容边界场景，不生成安装包
+        type: boolean
+        default: false
       skip-package:
         description: 执行全部验收和联网报告后停止，不生成安装包
         type: boolean
@@ -30,7 +34,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: lukmusic-ios-${{ github.ref }}-${{ inputs.pcm-only && 'pcm' || 'full' }}
+  group: lukmusic-ios-${{ github.ref }}-${{ (inputs.pcm-only || inputs.pcm-content-only) && 'pcm' || 'full' }}
   cancel-in-progress: true
 
 env:
@@ -64,6 +68,7 @@ jobs:
 
       - name: 检查 iOS 接线与相关共享接口
         id: preflight
+        if: ${{ !inputs.pcm-content-only }}
         run: |
           checked=(lib/main_ios.dart lib/main_video.dart lib/video_app/ios lib/video_app/video_app.dart lib/video_app/ik/ik_settings_workspace.dart lib/video_app/ik/mobile/ik_mobile_playback.dart lib/video_app/ik/mobile/ik_mobile_lyric_fonts.dart lib/video_app/built_in/fixed_importer.dart lib/video_app/lx_source/lx_runtime_v3.dart lib/video_app/lx_source/lx_diagnostics.dart lib/video_app/multi_source/expanded_source_player.dart lib/video_app/built_in/catalog_player.dart lib/video_app/ik/ik_quick_effects_button.dart ios/acceptance)
           dart analyze "${checked[@]}"
@@ -115,9 +120,18 @@ jobs:
       - name: 执行真实 WebKit 沙箱与 PCM 音频门
         run: |
           flutter build ios --config-only --simulator --debug --no-codesign --no-pub --target ios/acceptance/native_host.dart --dart-define-from-file=ios/lukmusic-defines.json --build-name "$LUKMUSIC_VERSION" --build-number "$LUKMUSIC_BUILD"
+          selected_tests=()
+          if [ "${{ inputs.pcm-content-only }}" = "true" ]; then
+            echo "定向范围：五个 PreEffects 内容边界场景；其余格式、沙箱及 Dart 门复用相同条件下的已有结果，本次不重新执行。"
+            for scenario in Baseline PauseResume ForwardSeek BackwardSeek StopTail; do
+              selected_tests+=("-only-testing:RunnerTests/LukMusicPcmTapTests/testPreEffectsContent${scenario}")
+            done
+          fi
           set -o pipefail
-          xcodebuild -quiet test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/LukMusic-Sandbox.xcresult" -clonedSourcePackagesDirPath "$GITHUB_WORKSPACE/build/ios/SourcePackages" BUILD_DIR="$GITHUB_WORKSPACE/build/ios" COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES 2>&1 | tee "$RUNNER_TEMP/LukMusic-XCTest.log"
-          echo "IOS_NATIVE_GATE_PASSED=1" >> "$GITHUB_ENV"
+          xcodebuild -quiet test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/LukMusic-Sandbox.xcresult" -clonedSourcePackagesDirPath "$GITHUB_WORKSPACE/build/ios/SourcePackages" "${selected_tests[@]}" BUILD_DIR="$GITHUB_WORKSPACE/build/ios" COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES 2>&1 | tee "$RUNNER_TEMP/LukMusic-XCTest.log"
+          if [ "${{ inputs.pcm-content-only }}" != "true" ]; then
+            echo "IOS_NATIVE_GATE_PASSED=1" >> "$GITHUB_ENV"
+          fi
 
       - name: 提取原生场景结果
         if: ${{ !cancelled() }}
@@ -127,33 +141,42 @@ jobs:
             xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/LukMusic-Sandbox.xcresult" --format json > "$RUNNER_TEMP/LukMusic-XCTest-tests.json"
             cat "$RUNNER_TEMP/LukMusic-XCTest-summary.json"
           fi
+          if [ "${{ inputs.pcm-content-only }}" = "true" ]; then
+            python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          summary = json.loads((Path(os.environ['RUNNER_TEMP']) / 'LukMusic-XCTest-summary.json').read_text())
+          if summary.get('totalTestCount') != 5 or summary.get('skippedTests') != 0 or summary.get('expectedFailures') != 0:
+              raise SystemExit('PCM 内容门必须实际执行完整五项，不能缺失、跳过或标为预期失败。')
+          PY
+          fi
 
       - name: 执行完整 Dart 音源运行时门
-        if: ${{ !cancelled() && !inputs.pcm-only && steps.preflight.outcome == 'success' && steps.simulator.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.pcm-only && !inputs.pcm-content-only && steps.preflight.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: |
           python3 scripts/verify_ios_runtime.py --device "$IOS_DEVICE" --log "$RUNNER_TEMP/LukMusic-Runtime.log" --dart-define-from-file=ios/lukmusic-defines.json --build-timeout 1800
           echo "IOS_RUNTIME_GATE_PASSED=1" >> "$GITHUB_ENV"
 
       - name: 执行正式入口启动与首页门
-        if: ${{ !cancelled() && !inputs.pcm-only && steps.preflight.outcome == 'success' && steps.simulator.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.pcm-only && !inputs.pcm-content-only && steps.preflight.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: |
           python3 scripts/verify_ios_runtime.py --gate app --device "$IOS_DEVICE" --log "$RUNNER_TEMP/LukMusic-App.log" --dart-define-from-file=ios/lukmusic-defines.json --build-timeout 1800
           echo "IOS_APP_GATE_PASSED=1" >> "$GITHUB_ENV"
 
       - name: 完整报告全部音源实际联网结果
-        if: ${{ !cancelled() && !inputs.pcm-only && steps.preflight.outcome == 'success' && steps.simulator.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.pcm-only && !inputs.pcm-content-only && steps.preflight.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: |
           python3 scripts/verify_ios_runtime.py --gate network --device "$IOS_DEVICE" --log "$RUNNER_TEMP/LukMusic-Network.log" --network-report "$RUNNER_TEMP/LukMusic-Network.json" --dart-define-from-file=ios/lukmusic-defines.json --build-timeout 1800
           echo "IOS_NETWORK_REPORT=$RUNNER_TEMP/LukMusic-Network.json" >> "$GITHUB_ENV"
 
       - name: 构建 iPhone arm64 自用安装包
-        if: ${{ !inputs.pcm-only && !inputs.skip-package }}
+        if: ${{ !inputs.pcm-only && !inputs.pcm-content-only && !inputs.skip-package }}
         run: |
           flutter build ios --release --no-codesign --no-pub --target lib/main_ios.dart --dart-define-from-file=ios/lukmusic-defines.json --build-name "$LUKMUSIC_VERSION" --build-number "$LUKMUSIC_BUILD"
           python3 scripts/package_ios.py
 
       - uses: actions/upload-artifact@v4
-        if: ${{ !inputs.pcm-only && !inputs.skip-package }}
+        if: ${{ !inputs.pcm-only && !inputs.pcm-content-only && !inputs.skip-package }}
         with:
           name: LukMusic-iPhone-unsigned
           if-no-files-found: error

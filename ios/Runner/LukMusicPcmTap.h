@@ -11,6 +11,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic) float probeGain;
 /// 仅用于首门对照；缺省仍为 PostEffects，不改变正式播放器。
 @property(nonatomic) BOOL probePreEffects;
+/// 仅内容对齐验收开启；固定容量采样，回调内不分配或输出日志。
+@property(nonatomic) BOOL probeContentCapture;
 
 - (void)attachToItem:(AVPlayerItem *)item
           completion:(void (^)(NSError * _Nullable error))completion
@@ -22,6 +24,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSDictionary<NSString *, NSNumber *> *)snapshot;
 /// 正式首门诊断：固定容量原子记录；回调内不分配、不输出日志。
 - (NSArray<NSDictionary<NSString *, NSNumber *> *> *)traceSnapshot;
+/// 主线程提取固定窗口的原始 Float32 位模式；只供正式原生验收附件。
+- (NSArray<NSDictionary<NSString *, id> *> *)contentSnapshot;
 - (void)markProbeEvent:(NSInteger)event atTime:(CMTime)time
     NS_SWIFT_NAME(markProbeEvent(_:at:));
 

@@ -1,6 +1,7 @@
 #import "LukMusicPcmTap.h"
 #import <MediaToolbox/MediaToolbox.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -15,13 +16,20 @@ enum TraceField {
   ResetBefore, ResetAfterSource, ResetAfterProcess, ResetConsumed,
   InputEnergyBits, NonzeroSamples, HeadFingerprint, TailFingerprint,
   FirstSampleBits, LastSampleBits, Buffers, SampleCount,
-  SampleRate, FormatFlags, BytesPerFrame, Channels, MaximumFrames,
+  SampleRate, FormatFlags, BytesPerFrame, Channels, MaximumFrames, FormatID, BitsPerChannel,
+  ContentCapture, ContentLayout, ContentHash, FirstNonzeroFrame, LastNonzeroFrame,
+  PaddingZeroBits, ContentWindow0Start, ContentWindow0Count,
+  ContentWindow1Start, ContentWindow1Count, ContentWindow2Start, ContentWindow2Count,
+  ContentWindow3Start, ContentWindow3Count, ContentWindow4Start, ContentWindow4Count,
   TraceFieldCount
 };
 constexpr size_t kTraceCapacity = 512;
+constexpr size_t kContentWindows = 5;
+constexpr size_t kContentWindowFrames = 32;
 struct TraceEntry {
   std::atomic<uint64_t> stamp{0};
   std::atomic<int64_t> fields[TraceFieldCount];
+  std::atomic<uint32_t> content[kContentWindows][kContentWindowFrames * 2];
 };
 
 struct PcmState {
@@ -55,6 +63,7 @@ struct PcmState {
   std::atomic<uint32_t> channels{0};
   std::atomic<int32_t> status{0};
   std::atomic<bool> supported{false};
+  std::atomic<bool> captureContent{false};
   std::atomic<uint64_t> traceCount{0};
   TraceEntry trace[kTraceCapacity];
 };
@@ -132,10 +141,74 @@ void prepareTap(MTAudioProcessingTapRef tap, CMItemCount maximumFrames,
   trace.set(BytesPerFrame, format->mBytesPerFrame);
   trace.set(Channels, format->mChannelsPerFrame);
   trace.set(MaximumFrames, maximumFrames);
+  trace.set(FormatID, format->mFormatID);
+  trace.set(BitsPerChannel, format->mBitsPerChannel);
 }
 
 void unprepareTap(MTAudioProcessingTapRef tap) {
   TraceWriter trace(stateOf(tap), 3);
+}
+
+// 内容门统一按左声道全块、右声道全块计算位模式 hash，窗口按 LR 交错保存。
+// 只读原始输入，固定上限 5×32 帧；禁止在音频回调中分配、写文件或打印。
+void captureContent(TraceWriter& trace, const AudioBufferList *buffers,
+                    size_t frames) {
+  trace.set(ContentCapture, 1);
+  const bool planar = buffers->mNumberBuffers == 2 &&
+      buffers->mBuffers[0].mNumberChannels == 1 &&
+      buffers->mBuffers[1].mNumberChannels == 1;
+  const bool interleaved = buffers->mNumberBuffers == 1 &&
+      buffers->mBuffers[0].mNumberChannels == 2;
+  trace.set(ContentLayout, planar ? 1 : interleaved ? 2 : 0);
+  if (!planar && !interleaved) return;
+  auto word = [buffers, planar](size_t frame, size_t channel) {
+    const float *values = static_cast<const float *>(
+        buffers->mBuffers[planar ? channel : 0].mData);
+    uint32_t bits = 0;
+    std::memcpy(&bits, values + (planar ? frame : frame * 2 + channel), sizeof(bits));
+    return bits;
+  };
+  uint64_t hash = 14695981039346656037ull;
+  int64_t first = -1, last = -1;
+  bool canonicalZeros = true;
+  for (size_t channel = 0; channel < 2; ++channel) {
+    for (size_t frame = 0; frame < frames; ++frame) {
+      const uint32_t bits = word(frame, channel);
+      hash = (hash ^ bits) * 1099511628211ull;
+      if ((bits & 0x7fffffffu) != 0) {
+        if (first < 0 || static_cast<int64_t>(frame) < first) first = frame;
+        if (static_cast<int64_t>(frame) > last) last = frame;
+      } else if (bits != 0) {
+        // 非规范负零仍保留真实 hash；不能默认为可重建的正零 padding。
+        canonicalZeros = false;
+      }
+    }
+  }
+  int64_t hashBits = 0;
+  std::memcpy(&hashBits, &hash, sizeof(hash));
+  trace.set(ContentHash, hashBits);
+  trace.set(FirstNonzeroFrame, first);
+  trace.set(LastNonzeroFrame, last);
+  trace.set(PaddingZeroBits, canonicalZeros ? 1 : 0);
+  const size_t activeCount = first >= 0 ? static_cast<size_t>(last - first + 1) : 0;
+  const size_t starts[kContentWindows] = {
+    0, frames > kContentWindowFrames ? (frames - kContentWindowFrames) / 2 : 0,
+    frames > kContentWindowFrames ? frames - kContentWindowFrames : 0,
+    first >= 0 ? static_cast<size_t>(first) : 0,
+    activeCount > kContentWindowFrames ? static_cast<size_t>(last + 1) - kContentWindowFrames
+                                      : first >= 0 ? static_cast<size_t>(first) : 0
+  };
+  for (size_t window = 0; window < kContentWindows; ++window) {
+    const size_t available = window >= 3 ? activeCount : frames - starts[window];
+    const size_t count = std::min(kContentWindowFrames, available);
+    trace.entry->fields[ContentWindow0Start + window * 2].store(starts[window]);
+    trace.entry->fields[ContentWindow0Count + window * 2].store(count);
+    for (size_t frame = 0; frame < count; ++frame) {
+      for (size_t channel = 0; channel < 2; ++channel) {
+        trace.entry->content[window][frame * 2 + channel].store(word(starts[window] + frame, channel));
+      }
+    }
+  }
 }
 
 void processTap(MTAudioProcessingTapRef tap, CMItemCount requested,
@@ -223,6 +296,7 @@ void processTap(MTAudioProcessingTapRef tap, CMItemCount requested,
   trace.set(TailFingerprint, tail);
   trace.set(FirstSampleBits, firstBits);
   trace.set(LastSampleBits, lastBits);
+  if (state->captureContent.load()) captureContent(trace, buffers, static_cast<size_t>(*frames));
   // 这是无状态增益首门的真实输入证据；暂停产生的全零 sink buffer 不能确认 seek。
   const bool audible = nonzeroSamples > 0 && inputEnergy > 0;
   const double blockSeconds = static_cast<double>(*frames) / state->sampleRate.load();
@@ -311,6 +385,7 @@ NSError *tapError(NSInteger code, NSString *message) {
   _item = item;
   _state = std::make_shared<PcmState>();
   _state->gain.store(_probeGain);
+  _state->captureContent.store(self.probeContentCapture);
   const BOOL preEffects = self.probePreEffects;
   __weak LukMusicPcmTap *weakSelf = self;
   [item.asset loadTracksWithMediaType:AVMediaTypeAudio
@@ -386,7 +461,10 @@ NSError *tapError(NSInteger code, NSString *message) {
     @"resetBefore", @"resetAfterSource", @"resetAfterProcess", @"resetConsumed",
     @"inputEnergyBits", @"nonzeroSamples", @"headHash", @"tailHash",
     @"firstSampleBits", @"lastSampleBits", @"buffers", @"sampleCount",
-    @"sampleRate", @"formatFlags", @"bytesPerFrame", @"channels", @"maximumFrames"
+    @"sampleRate", @"formatFlags", @"bytesPerFrame", @"channels", @"maximumFrames", @"formatID", @"bitsPerChannel",
+    @"contentCapture", @"contentLayout", @"contentHash", @"firstNonzeroFrame", @"lastNonzeroFrame",
+    @"paddingZeroBits", @"window0Start", @"window0Count", @"window1Start", @"window1Count",
+    @"window2Start", @"window2Count", @"window3Start", @"window3Count", @"window4Start", @"window4Count"
   ];
   NSMutableArray *rows = [NSMutableArray array];
   for (uint64_t sequence = first; sequence <= count; ++sequence) {
@@ -397,6 +475,32 @@ NSError *tapError(NSInteger code, NSString *message) {
       row[keys[i]] = @(entry.fields[i].load());
     }
     if (entry.stamp.load() == sequence * 2) [rows addObject:row];
+  }
+  return rows;
+}
+
+- (NSArray<NSDictionary<NSString *, id> *> *)contentSnapshot {
+  auto state = _state;
+  const uint64_t count = state->traceCount.load();
+  const uint64_t first = count > kTraceCapacity ? count - kTraceCapacity + 1 : 1;
+  NSMutableArray *rows = [NSMutableArray array];
+  for (uint64_t sequence = first; sequence <= count; ++sequence) {
+    TraceEntry &entry = state->trace[(sequence - 1) % kTraceCapacity];
+    if (entry.stamp.load() != sequence * 2 || entry.fields[ContentCapture].load() != 1) continue;
+    NSMutableArray *windows = [NSMutableArray array];
+    for (size_t window = 0; window < kContentWindows; ++window) {
+      const int64_t frames = entry.fields[ContentWindow0Count + window * 2].load();
+      NSMutableArray *words = [NSMutableArray array];
+      if (frames >= 0 && frames <= static_cast<int64_t>(kContentWindowFrames)) {
+        for (int64_t sample = 0; sample < frames * 2; ++sample) {
+          [words addObject:@(entry.content[window][sample].load())];
+        }
+      }
+      [windows addObject:words];
+    }
+    if (entry.stamp.load() == sequence * 2) {
+      [rows addObject:@{@"sequence": @(sequence), @"windows": windows}];
+    }
   }
   return rows;
 }
