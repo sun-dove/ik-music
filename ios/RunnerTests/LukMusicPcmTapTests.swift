@@ -198,7 +198,7 @@ final class LukMusicPcmTapTests: XCTestCase {
 }
 
 /// 真实 HTTP progressive download，支持 AVFoundation 的 HEAD / byte-range 请求。
-@MainActor
+/// 所有网络回调均使用主队列，不让 Network 的 Sendable 回调跨 actor。
 private final class PcmHTTPFixtureServer {
   private let listener: NWListener
   private let directory: URL
