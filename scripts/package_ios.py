@@ -49,6 +49,7 @@ finally:
     shutil.rmtree(payload_root)
 record = {
     'name': 'LukMusic', 'version': version['version'], 'build': version['build'],
+    'purpose': 'iPhone 界面与音源真机排查候选，音效尚未接入',
     'bundleId': info['CFBundleIdentifier'], 'minimumIOS': info['MinimumOSVersion'],
     'architecture': architecture, 'signedForDevice': False,
     'installation': '使用自己的 Apple 账户通过 AltStore Classic 重新签名安装',
@@ -57,6 +58,7 @@ record = {
     'dartDefines': json.loads((root / 'ios/lukmusic-defines.json').read_text(encoding='utf-8')),
     'validation': {
         'nativeSandbox': 'passed', 'pcmTransport': 'passed', 'dartRuntime': 'passed',
+        'pcmStatefulLifecycle': 'pending', 'nativeAudioEffects': 'not_implemented',
         'appStartupAndSettings': 'passed', 'physicalDevice': 'pending',
         'sourceNetwork': {'outcome': network['outcome'], 'summary': network['summary']},
     },
