@@ -1,0 +1,21 @@
+#import <AVFoundation/AVFoundation.h>
+#import <Foundation/Foundation.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+/// iOS PCM 可行性门。只有真实 AVPlayer 回调才增加帧数。
+/// 目前不向 Flutter 声明 EQ、空间或卷积能力。
+@interface LukMusicPcmTap : NSObject
+
+/// 首门使用非单位增益验证 PCM 确实被改写；默认保持原样。
+@property(nonatomic) float probeGain;
+
+- (void)attachToItem:(AVPlayerItem *)item
+          completion:(void (^)(NSError * _Nullable error))completion
+    NS_SWIFT_NAME(attach(to:completion:));
+- (void)detach;
+- (NSDictionary<NSString *, NSNumber *> *)snapshot;
+
+@end
+
+NS_ASSUME_NONNULL_END

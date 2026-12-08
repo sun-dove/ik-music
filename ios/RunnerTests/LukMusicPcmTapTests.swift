@@ -1,0 +1,297 @@
+import AVFoundation
+import Foundation
+import Network
+import XCTest
+@testable import Runner
+
+/// 正式 PCM 首门：素材由 ffmpeg 生成，必须经真实 AVPlayer 解码和音频回调。
+/// 此门证明 PCM 通路，不能代替真机听感、后台或完整 DSP 验收。
+@MainActor
+final class LukMusicPcmTapTests: XCTestCase {
+  private struct Fixture: Decodable {
+    let name: String
+    let sampleRate: Int
+  }
+
+  private struct GateError: Error, CustomStringConvertible {
+    let description: String
+    init(_ description: String) { self.description = description }
+  }
+
+  private func fixtureDirectory() throws -> URL {
+    try XCTUnwrap(Bundle(for: Self.self).url(
+      forResource: "lukmusic-pcm-fixtures", withExtension: nil))
+  }
+
+  private func attach(_ tap: LukMusicPcmTap, to item: AVPlayerItem) async throws {
+    let ready = expectation(description: "PCM audio track prepared")
+    var completed = false
+    var failure: Error?
+    tap.attach(to: item) { error in
+      failure = error
+      completed = true
+      ready.fulfill()
+    }
+    await fulfillment(of: [ready], timeout: 15)
+    guard completed else { throw GateError("audio track loading timed out") }
+    if let failure { throw failure }
+  }
+
+  private func waitForFrames(_ tap: LukMusicPcmTap, player: AVPlayer,
+                             after prior: UInt64 = 0) async throws {
+    let deadline = Date().addingTimeInterval(15)
+    while Date() < deadline {
+      let snapshot = tap.snapshot()
+      if (snapshot["processedFrames"]?.uint64Value ?? 0) >= prior + 4096,
+         (snapshot["callbacks"]?.uint64Value ?? 0) > 1 { return }
+      if let error = player.error ?? player.currentItem?.error { throw error }
+      if (snapshot["status"]?.intValue ?? 0) != 0 {
+        throw GateError("unsupported PCM format or callback error: \(snapshot)")
+      }
+      try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    throw GateError("AVPlayer produced no processable PCM: \(tap.snapshot())")
+  }
+
+  private func verify(_ snapshot: [String: NSNumber], sampleRate: Int,
+                      context: String) throws {
+    // AVFoundation 可以重采样；首门记录实际采样率，后续 DSP 必须据此配置。
+    guard snapshot["formatSupported"]?.boolValue == true,
+          [44100, 48000].contains(snapshot["sampleRate"]?.intValue ?? 0),
+          snapshot["channels"]?.intValue == 2,
+          snapshot["status"]?.intValue == 0,
+          (snapshot["callbacks"]?.uint64Value ?? 0) > 1,
+          (snapshot["processedFrames"]?.uint64Value ?? 0) >= 4096 else {
+      throw GateError("\(context), source=\(sampleRate): invalid PCM report \(snapshot)")
+    }
+    let input = snapshot["inputEnergy"]?.doubleValue ?? 0
+    let output = snapshot["outputEnergy"]?.doubleValue ?? 0
+    guard input > 0, abs(output / input - 0.25) < 0.002 else {
+      throw GateError("\(context): PCM gain was not applied to real audio, energy \(input)/\(output)")
+    }
+  }
+
+  func testAllLocalAndHTTPFormatsProduceModifiedPCM() async throws {
+    try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+    try AVAudioSession.sharedInstance().setActive(true)
+    let directory = try fixtureDirectory()
+    let fixtures = try JSONDecoder().decode([Fixture].self,
+      from: Data(contentsOf: directory.appendingPathComponent("manifest.json")))
+    XCTAssertEqual(fixtures.count, 8, "必须覆盖全部 44.1/48kHz × WAV/MP3/AAC/FLAC")
+    let server = try PcmHTTPFixtureServer(directory: directory)
+    try await server.start()
+    defer { server.stop() }
+    var completed = 0
+    for remote in [false, true] {
+      for fixture in fixtures {
+        let context = "\(remote ? "http" : "local")/\(fixture.name)"
+        let url = remote ? server.url(fixture.name) : directory.appendingPathComponent(fixture.name)
+        let item = AVPlayerItem(url: url)
+        let tap = LukMusicPcmTap()
+        tap.probeGain = 0.5
+        let player = AVQueuePlayer()
+        defer {
+          player.pause()
+          player.removeAllItems()
+          tap.detach()
+        }
+        do {
+          try await attach(tap, to: item)
+          player.insert(item, after: nil)
+          player.play()
+          try await waitForFrames(tap, player: player)
+          // 暂停后读取累计能量，避免取两次原子读时跨入同一回调。
+          player.pause()
+          try await Task.sleep(nanoseconds: 300_000_000)
+          try verify(tap.snapshot(), sampleRate: fixture.sampleRate, context: context)
+          completed += 1
+          print("LUKMUSIC_IOS_PCM_PASS=\(context):\(tap.snapshot())")
+        } catch {
+          XCTFail("\(context): \(error)")
+          print("LUKMUSIC_IOS_PCM_FAILURE=\(context):\(error)")
+        }
+      }
+    }
+    XCTAssertEqual(completed, 16, "格式失败不能静默跳过或截断其余验收项")
+  }
+
+  func testPauseSeekSwitchAndRebuildKeepPCMOwnership() async throws {
+    try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+    try AVAudioSession.sharedInstance().setActive(true)
+    let server = try PcmHTTPFixtureServer(directory: fixtureDirectory())
+    try await server.start()
+    defer { server.stop() }
+    let player = AVQueuePlayer()
+    let firstTap = LukMusicPcmTap()
+    let secondTap = LukMusicPcmTap()
+    defer {
+      player.pause()
+      player.removeAllItems()
+      firstTap.detach()
+      secondTap.detach()
+    }
+    firstTap.probeGain = 0.5
+    let firstItem = AVPlayerItem(url: server.url("tone-48000.m4a"))
+    try await attach(firstTap, to: firstItem)
+    player.insert(firstItem, after: nil)
+    player.play()
+    try await waitForFrames(firstTap, player: player)
+    player.pause()
+    try await Task.sleep(nanoseconds: 500_000_000)
+    let paused = firstTap.snapshot()["processedFrames"]!.uint64Value
+    try await Task.sleep(nanoseconds: 300_000_000)
+    XCTAssertEqual(firstTap.snapshot()["processedFrames"]!.uint64Value, paused,
+                   "暂停稳定后不能继续处理音频")
+
+    let sought = await withCheckedContinuation { continuation in
+      player.seek(to: CMTime(seconds: 2, preferredTimescale: 48000),
+                  toleranceBefore: .zero, toleranceAfter: .zero) {
+        continuation.resume(returning: $0)
+      }
+    }
+    XCTAssertTrue(sought)
+    XCTAssertEqual(player.currentTime().seconds, 2, accuracy: 0.1)
+    let beforeResume = firstTap.snapshot()["processedFrames"]!.uint64Value
+    player.play()
+    try await waitForFrames(firstTap, player: player, after: beforeResume)
+    player.pause()
+    try await Task.sleep(nanoseconds: 300_000_000)
+    try verify(firstTap.snapshot(), sampleRate: 48000, context: "seek")
+    XCTAssertGreaterThanOrEqual(firstTap.snapshot()["startOfStreamCount"]!.uint64Value, 2,
+                                "seek 必须提供重置 DSP 历史的流起始标记")
+
+    let secondItem = AVPlayerItem(url: server.url("tone-44100.flac"))
+    secondTap.probeGain = 0.5
+    try await attach(secondTap, to: secondItem)
+    player.removeAllItems()
+    firstTap.detach()
+    player.insert(secondItem, after: nil)
+    player.play()
+    try await waitForFrames(secondTap, player: player)
+    player.pause()
+    try await Task.sleep(nanoseconds: 300_000_000)
+    let oldFrames = firstTap.snapshot()["processedFrames"]!.uint64Value
+    try verify(secondTap.snapshot(), sampleRate: 44100, context: "switch")
+    player.removeAllItems()
+    secondTap.detach()
+
+    let rebuilt = AVQueuePlayer()
+    let rebuiltTap = LukMusicPcmTap()
+    rebuiltTap.probeGain = 0.5
+    defer {
+      rebuilt.pause()
+      rebuilt.removeAllItems()
+      rebuiltTap.detach()
+    }
+    let rebuiltItem = AVPlayerItem(url: server.url("tone-48000.mp3"))
+    try await attach(rebuiltTap, to: rebuiltItem)
+    rebuilt.insert(rebuiltItem, after: nil)
+    rebuilt.play()
+    try await waitForFrames(rebuiltTap, player: rebuilt)
+    rebuilt.pause()
+    try await Task.sleep(nanoseconds: 300_000_000)
+    try verify(rebuiltTap.snapshot(), sampleRate: 48000, context: "rebuild")
+    XCTAssertEqual(firstTap.snapshot()["processedFrames"]!.uint64Value, oldFrames,
+                   "被替换播放器的 PCM 状态不能串入新会话")
+    print("LUKMUSIC_IOS_PCM_LIFECYCLE_PASS=pause,seek,switch,rebuild")
+  }
+}
+
+/// 真实 HTTP progressive download，支持 AVFoundation 的 HEAD / byte-range 请求。
+@MainActor
+private final class PcmHTTPFixtureServer {
+  private let listener: NWListener
+  private let directory: URL
+  private var connections: [NWConnection] = []
+
+  init(directory: URL) throws {
+    self.directory = directory
+    let parameters = NWParameters.tcp
+    parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+    listener = try NWListener(using: parameters)
+  }
+
+  func start() async throws {
+    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+      var resumed = false
+      listener.stateUpdateHandler = { state in
+        guard !resumed else { return }
+        switch state {
+        case .ready:
+          resumed = true
+          continuation.resume()
+        case .failed(let error):
+          resumed = true
+          continuation.resume(throwing: error)
+        default: break
+        }
+      }
+      listener.newConnectionHandler = { [weak self] connection in
+        guard let self else { connection.cancel(); return }
+        self.connections.append(connection)
+        connection.start(queue: .main)
+        self.receive(connection, data: Data())
+      }
+      listener.start(queue: .main)
+    }
+  }
+
+  func stop() {
+    connections.forEach { $0.cancel() }
+    connections.removeAll()
+    listener.cancel()
+  }
+
+  func url(_ name: String) -> URL {
+    URL(string: "http://127.0.0.1:\(listener.port!.rawValue)/\(name)")!
+  }
+
+  private func receive(_ connection: NWConnection, data: Data) {
+    connection.receive(minimumIncompleteLength: 1, maximumLength: 16384) {
+      [weak self] received, _, complete, error in
+      guard let self, error == nil else { connection.cancel(); return }
+      var request = data
+      if let received { request.append(received) }
+      if let text = String(data: request, encoding: .utf8), text.contains("\r\n\r\n") {
+        self.respond(connection, request: text)
+      } else if !complete, request.count < 16384 {
+        self.receive(connection, data: request)
+      } else {
+        connection.cancel()
+      }
+    }
+  }
+
+  private func respond(_ connection: NWConnection, request: String) {
+    let lines = request.components(separatedBy: "\r\n")
+    let first = (lines.first ?? "").split(separator: " ")
+    guard first.count >= 2 else { connection.cancel(); return }
+    let name = String(first[1].dropFirst())
+    guard !name.contains("/"), !name.contains(".."),
+          let content = try? Data(contentsOf: directory.appendingPathComponent(name)),
+          !content.isEmpty else { connection.cancel(); return }
+    let mime = ["wav": "audio/wav", "mp3": "audio/mpeg",
+                "m4a": "audio/mp4", "flac": "audio/flac"]
+    var lower = 0
+    var upper = content.count - 1
+    var partial = false
+    if let line = lines.first(where: { $0.lowercased().hasPrefix("range: bytes=") }),
+       let value = line.components(separatedBy: "=").last {
+      let range = value.split(separator: "-", omittingEmptySubsequences: false)
+      if range.count == 2, let start = Int(range[0]), start >= 0, start < content.count {
+        lower = start
+        upper = min(Int(range[1]) ?? upper, upper)
+        partial = true
+      }
+    }
+    guard upper >= lower else { connection.cancel(); return }
+    var headers = "HTTP/1.1 \(partial ? "206 Partial Content" : "200 OK")\r\n"
+    headers += "Content-Type: \(mime[(name as NSString).pathExtension] ?? "application/octet-stream")\r\n"
+    headers += "Accept-Ranges: bytes\r\nContent-Length: \(upper - lower + 1)\r\n"
+    if partial { headers += "Content-Range: bytes \(lower)-\(upper)/\(content.count)\r\n" }
+    headers += "Connection: close\r\n\r\n"
+    var response = Data(headers.utf8)
+    if first[0] != "HEAD" { response.append(content.subdata(in: lower..<(upper + 1))) }
+    connection.send(content: response, completion: .contentProcessed { _ in connection.cancel() })
+  }
+}
