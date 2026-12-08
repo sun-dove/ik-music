@@ -4,6 +4,7 @@ import '../../../l10n/ik_strings.dart';
 import '../../../l10n/ik_mobile_strings.dart';
 import '../../../l10n/ik_workspace_strings.dart';
 import '../../../l10n/video_strings.dart';
+import '../../ios/ios_ui_capabilities.dart';
 import 'ik_mobile_scope.dart';
 
 class IkMobileShell extends StatelessWidget {
@@ -36,6 +37,15 @@ class IkMobileShell extends StatelessWidget {
     final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
     final primary = index < 3;
     final theme = Theme.of(context);
+    final media = MediaQuery.of(context);
+    // 导航文字自身还有 10px 底部内边距，iPhone 手势区再保留最多 16px。
+    final navigationMedia = ikIosUiEnabled
+        ? media.copyWith(
+            padding: media.padding.copyWith(
+              bottom: media.padding.bottom.clamp(0.0, 16.0),
+            ),
+          )
+        : media;
     final titles = [
       IkWorkspaceStrings.discovery,
       VideoStrings.search,
@@ -102,76 +112,89 @@ class IkMobileShell extends StatelessWidget {
                   child: IndexedStack(index: index, children: pages),
                 ),
                 bottomNavigationBar: primary && !keyboard
-                    ? SafeArea(
-                        top: false,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            miniPlayer,
-                            Material(
-                              key: const ValueKey('ik-mobile-navigation'),
-                              color: theme.colorScheme.surface,
-                              child: Row(
-                                children: [
-                                  for (
-                                    var destination = 0;
-                                    destination < 3;
-                                    destination++
-                                  )
-                                    Expanded(
-                                      child: Semantics(
-                                        selected: index == destination,
-                                        child: InkWell(
-                                          key: ValueKey(
-                                            'ik-mobile-nav-$destination',
-                                          ),
-                                          onTap: () => onSelect(destination),
-                                          child: Padding(
-                                            padding: const EdgeInsets.symmetric(
-                                              vertical: 10,
-                                            ),
-                                            child: Column(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Container(
-                                                  padding:
-                                                      const EdgeInsets.symmetric(
-                                                        horizontal: 16,
-                                                        vertical: 5,
+                    ? ColoredBox(
+                        color: ikIosUiEnabled
+                            ? theme.colorScheme.surface
+                            : Colors.transparent,
+                        child: MediaQuery(
+                          data: navigationMedia,
+                          child: SafeArea(
+                            top: false,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                miniPlayer,
+                                Material(
+                                  key: const ValueKey('ik-mobile-navigation'),
+                                  color: theme.colorScheme.surface,
+                                  child: Row(
+                                    children: [
+                                      for (
+                                        var destination = 0;
+                                        destination < 3;
+                                        destination++
+                                      )
+                                        Expanded(
+                                          child: Semantics(
+                                            selected: index == destination,
+                                            child: InkWell(
+                                              key: ValueKey(
+                                                'ik-mobile-nav-$destination',
+                                              ),
+                                              onTap: () =>
+                                                  onSelect(destination),
+                                              child: Padding(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      vertical: 10,
+                                                    ),
+                                                child: Column(
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: [
+                                                    Container(
+                                                      padding:
+                                                          const EdgeInsets.symmetric(
+                                                            horizontal: 16,
+                                                            vertical: 5,
+                                                          ),
+                                                      decoration: BoxDecoration(
+                                                        borderRadius:
+                                                            BorderRadius.circular(
+                                                              20,
+                                                            ),
+                                                        color:
+                                                            index == destination
+                                                            ? theme
+                                                                  .colorScheme
+                                                                  .primaryContainer
+                                                            : Colors
+                                                                  .transparent,
                                                       ),
-                                                  decoration: BoxDecoration(
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                          20,
-                                                        ),
-                                                    color: index == destination
-                                                        ? theme
-                                                              .colorScheme
-                                                              .primaryContainer
-                                                        : Colors.transparent,
-                                                  ),
-                                                  child: Icon(
-                                                    icons[destination],
-                                                    size: 22,
-                                                  ),
+                                                      child: Icon(
+                                                        icons[destination],
+                                                        size: 22,
+                                                      ),
+                                                    ),
+                                                    const SizedBox(height: 3),
+                                                    Text(
+                                                      titles[destination],
+                                                      style: theme
+                                                          .textTheme
+                                                          .labelMedium,
+                                                    ),
+                                                  ],
                                                 ),
-                                                const SizedBox(height: 3),
-                                                Text(
-                                                  titles[destination],
-                                                  style: theme
-                                                      .textTheme
-                                                      .labelMedium,
-                                                ),
-                                              ],
+                                              ),
                                             ),
                                           ),
                                         ),
-                                      ),
-                                    ),
-                                ],
-                              ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ),
-                          ],
+                          ),
                         ),
                       )
                     : null,

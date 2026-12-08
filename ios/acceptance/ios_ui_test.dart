@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart' hide RepeatMode;
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -31,9 +33,11 @@ import 'package:mconnect/video_app/ik/ik_settings_workspace.dart';
 import 'package:mconnect/video_app/ik/ik_player_lyrics_style.dart';
 import 'package:mconnect/video_app/ik/ik_playback_clock.dart';
 import 'package:mconnect/video_app/ik/ik_lyrics_style_panel.dart';
+import 'package:mconnect/video_app/ik/ik_theme.dart';
 import 'package:mconnect/video_app/ik/mobile/ik_mobile_lyric_fonts.dart';
 import 'package:mconnect/video_app/ik/mobile/ik_mobile_scope.dart';
 import 'package:mconnect/video_app/ik/mobile/ik_mobile_playback.dart';
+import 'package:mconnect/video_app/ik/mobile/ik_mobile_shell.dart';
 import 'package:mconnect/video_app/ios/ios_ui_capabilities.dart';
 import 'package:mconnect/video_app/lx_source/lx_source.dart';
 import 'package:mconnect/video_app/multi_source/multi_source_player.dart';
@@ -185,6 +189,108 @@ void main() {
         IkLyricsStyleStrings.sansChinese,
       );
     }
+  });
+
+  testWidgets('iPhone 导航贴近屏幕底部并覆盖背景，Android 原间距保留', (tester) async {
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final boundaryKey = GlobalKey();
+    for (final platform in [AppPlatform.ios, AppPlatform.android]) {
+      // ignore: invalid_use_of_visible_for_testing_member
+      PlatformUtils.setDebugOverride(platform);
+      for (final brightness in Brightness.values) {
+        final theme = IkTheme.from(
+          ThemeData(
+            brightness: brightness,
+            platform: platform == AppPlatform.ios
+                ? TargetPlatform.iOS
+                : TargetPlatform.android,
+          ),
+        );
+        for (final inset
+            in platform == AppPlatform.ios ? [0.0, 34.0] : [34.0]) {
+          final scenario = '${platform.name}/${brightness.name}/$inset';
+          var selected = -1;
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: theme,
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  padding: EdgeInsets.only(bottom: inset),
+                  viewPadding: EdgeInsets.only(bottom: inset),
+                ),
+                child: child!,
+              ),
+              home: RepaintBoundary(
+                key: boundaryKey,
+                child: IkMobileShell(
+                  index: 0,
+                  onSelect: (index) => selected = index,
+                  onBack: () {},
+                  onSettings: () {},
+                  onAccount: () {},
+                  pages: const [
+                    SizedBox(),
+                    SizedBox(),
+                    SizedBox(),
+                    SizedBox(),
+                    SizedBox(),
+                  ],
+                  miniPlayer: const SizedBox.shrink(),
+                  showRouteBody: false,
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          for (var index = 0; index < 3; index++) {
+            final button = find.byKey(ValueKey('ik-mobile-nav-$index'));
+            final bottom = platform == AppPlatform.ios
+                ? inset.clamp(0.0, 16.0)
+                : inset;
+            expect(
+              tester.getRect(button).bottom,
+              852 - bottom,
+              reason: scenario,
+            );
+            await tester.tap(button);
+            expect(selected, index, reason: scenario);
+          }
+          await tester.pumpAndSettle();
+          final bottomColor = await tester.runAsync(() async {
+            final boundary =
+                boundaryKey.currentContext!.findRenderObject()!
+                    as RenderRepaintBoundary;
+            final image = await boundary.toImage(pixelRatio: 1);
+            try {
+              final pixels = (await image.toByteData(
+                format: ui.ImageByteFormat.rawRgba,
+              ))!;
+              final offset = ((image.height - 2) * image.width + 2) * 4;
+              return Color.fromARGB(
+                pixels.getUint8(offset + 3),
+                pixels.getUint8(offset),
+                pixels.getUint8(offset + 1),
+                pixels.getUint8(offset + 2),
+              );
+            } finally {
+              image.dispose();
+            }
+          });
+          expect(
+            bottomColor,
+            platform == AppPlatform.ios
+                ? theme.colorScheme.surface
+                : theme.scaffoldBackgroundColor,
+            reason: scenario,
+          );
+          expect(tester.takeException(), isNull, reason: scenario);
+        }
+      }
+    }
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('字体与背景入口可点，取消系统选择不写偏好', (tester) async {
