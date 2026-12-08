@@ -89,10 +89,28 @@ jobs:
           subprocess.run(['xcrun', 'simctl', 'bootstatus', device['udid'], '-b'], check=True)
           PY
 
-      - name: 准备全部 PCM 格式验收素材
+      - name: 恢复全部 PCM 验收素材缓存
+        id: pcm-fixtures-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: build/ios/lukmusic-pcm-fixtures
+          key: lukmusic-pcm-fixtures-ffmpeg-epoch1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/prepare_ios_audio.py') }}
+
+      - name: 准备并核验全部 PCM 验收素材
         run: |
-          if ! command -v ffmpeg >/dev/null; then HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg; fi
-          python3 scripts/prepare_ios_audio.py --pcm-fixtures-only
+          if ! python3 scripts/prepare_ios_audio.py --verify-pcm-fixtures; then
+            echo "PCM 素材缺失或校验未通过，重新生成全部格式与生命周期素材。"
+            if ! command -v ffmpeg >/dev/null; then HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg; fi
+            python3 scripts/prepare_ios_audio.py --pcm-fixtures-only
+          fi
+          python3 scripts/prepare_ios_audio.py --verify-pcm-fixtures
+
+      - name: 保存已核验的 PCM 验收素材缓存
+        if: ${{ steps.pcm-fixtures-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: build/ios/lukmusic-pcm-fixtures
+          key: ${{ steps.pcm-fixtures-cache.outputs.cache-primary-key }}
 
       - name: 执行真实 WebKit 沙箱与 PCM 音频门
         run: |

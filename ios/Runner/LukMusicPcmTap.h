@@ -18,6 +18,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (uint64_t)requestHistoryResetAfterSeekToTime:(CMTime)time
     NS_SWIFT_NAME(requestHistoryReset(afterSeekTo:));
 - (NSDictionary<NSString *, NSNumber *> *)snapshot;
+/// 正式首门诊断：固定容量原子记录；回调内不分配、不输出日志。
+- (NSArray<NSDictionary<NSString *, NSNumber *> *> *)traceSnapshot;
+- (void)markProbeEvent:(NSInteger)event atTime:(CMTime)time
+    NS_SWIFT_NAME(markProbeEvent(_:at:));
 
 @end
 

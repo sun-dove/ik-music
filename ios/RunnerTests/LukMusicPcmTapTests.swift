@@ -130,6 +130,105 @@ final class LukMusicPcmTapTests: XCTestCase {
     throw GateError("seek 重置没有后续 PCM 确认：\(tap.snapshot())")
   }
 
+  private func dumpTrace(_ tap: LukMusicPcmTap, scene: String) throws {
+    let rows = tap.traceSnapshot()
+    let report = tap.snapshot()
+    let payload: [String: Any] = ["scene": scene, "snapshot": report, "trace": rows]
+    if let json = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
+       let text = String(data: json, encoding: .utf8) {
+      print("LUKMUSIC_IOS_PCM_TRACE=\(text)")
+    }
+    let count = report["traceCount"]!.uint64Value
+    let capacity = report["traceCapacity"]!.uint64Value
+    guard count <= capacity, UInt64(rows.count) == count else {
+      throw GateError("\(scene): trace 不完整，不能据此确认生命周期；\(rows.count)/\(count)，容量\(capacity)")
+    }
+  }
+
+  private func runLifecycle(
+    _ scene: String,
+    body: (PcmHTTPFixtureServer, AVQueuePlayer, LukMusicPcmTap) async throws -> Void
+  ) async throws {
+    try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+    try AVAudioSession.sharedInstance().setActive(true)
+    let server = try PcmHTTPFixtureServer(directory: fixtureDirectory())
+    try await server.start()
+    let player = AVQueuePlayer()
+    let tap = LukMusicPcmTap()
+    tap.probeGain = 0.5
+    do {
+      try await body(server, player, tap)
+      player.pause()
+      player.removeAllItems()
+      tap.detach()
+      try await Task.sleep(nanoseconds: 300_000_000)
+      try dumpTrace(tap, scene: scene)
+      server.stop()
+      print("LUKMUSIC_IOS_PCM_SCENE_PASS=\(scene)")
+    } catch {
+      player.pause()
+      player.removeAllItems()
+      tap.detach()
+      try? await Task.sleep(nanoseconds: 300_000_000)
+      do { try dumpTrace(tap, scene: scene) }
+      catch { print("LUKMUSIC_IOS_PCM_TRACE_FAILURE=\(scene):\(error)") }
+      server.stop()
+      print("LUKMUSIC_IOS_PCM_SCENE_FAILURE=\(scene):\(error)")
+      throw error
+    }
+  }
+
+  private func startProbe(_ name: String, server: PcmHTTPFixtureServer,
+                          player: AVQueuePlayer, tap: LukMusicPcmTap,
+                          initialPosition: Double = 0) async throws {
+    let item = AVPlayerItem(url: server.url(name))
+    try await attach(tap, to: item)
+    player.insert(item, after: nil)
+    if initialPosition > 0 {
+      let complete = await withCheckedContinuation { continuation in
+        player.seek(to: CMTime(seconds: initialPosition, preferredTimescale: 48000),
+                    toleranceBefore: .zero, toleranceAfter: .zero) {
+          continuation.resume(returning: $0)
+        }
+      }
+      guard complete else { throw GateError("生命周期初始定位失败") }
+    }
+    tap.markProbeEvent(10, at: player.currentTime())
+    player.play()
+    try await waitForFrames(tap, player: player)
+  }
+
+  private func probeSeek(_ target: Double, player: AVQueuePlayer,
+                         tap: LukMusicPcmTap) async throws {
+    player.pause()
+    tap.markProbeEvent(11, at: player.currentTime())
+    // 直接记录实际 seek 边界，不用前置暂停门挡住这个独立场景。
+    tap.markProbeEvent(12, at: CMTime(seconds: target, preferredTimescale: 48000))
+    let sought = await withCheckedContinuation { continuation in
+      player.seek(to: CMTime(seconds: target, preferredTimescale: 48000),
+                  toleranceBefore: .zero, toleranceAfter: .zero) { done in
+        tap.markProbeEvent(13, at: CMTime(seconds: target, preferredTimescale: 48000))
+        continuation.resume(returning: done)
+      }
+    }
+    guard sought, abs(player.currentTime().seconds - target) < 0.1 else {
+      throw GateError("seek 未成功定位到 \(target)")
+    }
+    let beforeReset = tap.snapshot()["callbacks"]!.uint64Value
+    let epoch = tap.requestHistoryReset(
+      afterSeekTo: CMTime(seconds: target, preferredTimescale: 48000))
+    guard epoch > 0 else { throw GateError("seek 重置请求没有生成 epoch") }
+    tap.markProbeEvent(15, at: player.currentTime())
+    player.play()
+    try await waitForReset(tap, player: player, epoch: epoch,
+                           target: target, afterCallback: beforeReset)
+    player.pause()
+    tap.markProbeEvent(16, at: player.currentTime())
+    // 继续记录足够的回调，判断有声/静音、时间范围及首目标块是否漏过 reset。
+    try await Task.sleep(nanoseconds: 2_500_000_000)
+    try verify(tap.snapshot(), sampleRate: 48000, context: "seek-\(target)")
+  }
+
   private func verify(_ snapshot: [String: NSNumber], sampleRate: Int,
                       context: String) throws {
     // AVFoundation 可以重采样；首门记录实际采样率，后续 DSP 必须据此配置。
@@ -192,106 +291,79 @@ final class LukMusicPcmTapTests: XCTestCase {
     XCTAssertEqual(completed, 16, "格式失败不能静默跳过或截断其余验收项")
   }
 
-  func testPauseSeekSwitchAndRebuildKeepPCMOwnership() async throws {
-    try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-    try AVAudioSession.sharedInstance().setActive(true)
-    let server = try PcmHTTPFixtureServer(directory: fixtureDirectory())
-    try await server.start()
-    defer { server.stop() }
-    let player = AVQueuePlayer()
-    let firstTap = LukMusicPcmTap()
-    let secondTap = LukMusicPcmTap()
-    defer {
+  func testPauseHasFrozenClockAndBoundedPrefetch() async throws {
+    try await runLifecycle("pause") { server, player, tap in
+      try await startProbe("probe-48000.m4a", server: server, player: player, tap: tap)
+      tap.markProbeEvent(11, at: player.currentTime())
+      try await pauseAndDrain(player, tap: tap)
+    }
+  }
+
+  func testForwardSeekReportsFreshPCMReset() async throws {
+    try await runLifecycle("forward-seek") { server, player, tap in
+      try await startProbe("probe-48000.m4a", server: server, player: player, tap: tap)
+      try await probeSeek(6, player: player, tap: tap)
+    }
+  }
+
+  func testBackwardSeekReportsFreshPCMReset() async throws {
+    try await runLifecycle("backward-seek") { server, player, tap in
+      try await startProbe("probe-48000.m4a", server: server,
+                           player: player, tap: tap, initialPosition: 6)
+      try await probeSeek(1, player: player, tap: tap)
+    }
+  }
+
+  func testSwitchKeepsPCMItemOwnership() async throws {
+    try await runLifecycle("switch") { server, player, tap in
+      try await startProbe("probe-48000.m4a", server: server, player: player, tap: tap)
+      tap.markProbeEvent(17, at: player.currentTime())
       player.pause()
       player.removeAllItems()
-      firstTap.detach()
-      secondTap.detach()
-    }
-    firstTap.probeGain = 0.5
-    let firstItem = AVPlayerItem(url: server.url("tone-48000.m4a"))
-    try await attach(firstTap, to: firstItem)
-    player.insert(firstItem, after: nil)
-    player.play()
-    try await waitForFrames(firstTap, player: player)
-    try await pauseAndDrain(player, tap: firstTap)
-
-    // 预取已稳定，seek 后仍须由新 callback 和目标 sourceRange 确认新 epoch。
-    let target = 6.0
-    let sought = await withCheckedContinuation { continuation in
-      player.seek(to: CMTime(seconds: target, preferredTimescale: 48000),
-                  toleranceBefore: .zero, toleranceAfter: .zero) {
-        continuation.resume(returning: $0)
+      tap.detach()
+      try await Task.sleep(nanoseconds: 300_000_000)
+      let oldFrames = tap.snapshot()["processedFrames"]!.uint64Value
+      let next = LukMusicPcmTap()
+      next.probeGain = 0.5
+      defer { player.pause(); player.removeAllItems(); next.detach() }
+      try await startProbe("probe-44100.flac", server: server, player: player, tap: next)
+      player.pause()
+      try await Task.sleep(nanoseconds: 500_000_000)
+      try verify(next.snapshot(), sampleRate: 44100, context: "switch")
+      guard tap.snapshot()["processedFrames"]!.uint64Value == oldFrames else {
+        throw GateError("旧item在换歌后继续处理PCM")
       }
+      player.removeAllItems()
+      next.detach()
+      try await Task.sleep(nanoseconds: 300_000_000)
+      try dumpTrace(next, scene: "switch-new")
     }
-    guard sought, abs(player.currentTime().seconds - target) < 0.1 else {
-      throw GateError("seek 未成功定位到目标时间")
-    }
-    // 顺序必须是 seek completion -> 请求重置 -> play；不在旧预取期间预先确认。
-    let beforeReset = firstTap.snapshot()["callbacks"]!.uint64Value
-    let epoch = firstTap.requestHistoryReset(
-      afterSeekTo: CMTime(seconds: target, preferredTimescale: 48000))
-    guard epoch > 0 else { throw GateError("seek 重置请求没有生成 epoch") }
-    player.play()
-    try await waitForReset(firstTap, player: player, epoch: epoch,
-                           target: target, afterCallback: beforeReset)
-    try await pauseAndDrain(player, tap: firstTap)
-    try verify(firstTap.snapshot(), sampleRate: 48000, context: "seek")
-    print("LUKMUSIC_IOS_PCM_SEEK_PASS=\(firstTap.snapshot())")
+  }
 
-    let backwardTarget = 1.0
-    let backward = await withCheckedContinuation { continuation in
-      player.seek(to: CMTime(seconds: backwardTarget, preferredTimescale: 48000),
-                  toleranceBefore: .zero, toleranceAfter: .zero) {
-        continuation.resume(returning: $0)
-      }
-    }
-    guard backward, abs(player.currentTime().seconds - backwardTarget) < 0.1 else {
-      throw GateError("向后 seek 未成功定位")
-    }
-    let beforeBackwardReset = firstTap.snapshot()["callbacks"]!.uint64Value
-    let backwardEpoch = firstTap.requestHistoryReset(
-      afterSeekTo: CMTime(seconds: backwardTarget, preferredTimescale: 48000))
-    guard backwardEpoch > epoch else { throw GateError("向后 seek 未生成新 epoch") }
-    player.play()
-    try await waitForReset(firstTap, player: player, epoch: backwardEpoch,
-                           target: backwardTarget, afterCallback: beforeBackwardReset)
-    try await pauseAndDrain(player, tap: firstTap)
-    try verify(firstTap.snapshot(), sampleRate: 48000, context: "backward-seek")
-    print("LUKMUSIC_IOS_PCM_BACKWARD_SEEK_PASS=\(firstTap.snapshot())")
-
-    let secondItem = AVPlayerItem(url: server.url("tone-44100.flac"))
-    secondTap.probeGain = 0.5
-    try await attach(secondTap, to: secondItem)
-    player.removeAllItems()
-    firstTap.detach()
-    player.insert(secondItem, after: nil)
-    player.play()
-    try await waitForFrames(secondTap, player: player)
-    try await pauseAndDrain(player, tap: secondTap)
-    let oldFrames = firstTap.snapshot()["processedFrames"]!.uint64Value
-    try verify(secondTap.snapshot(), sampleRate: 44100, context: "switch")
-    player.removeAllItems()
-    secondTap.detach()
-
-    let rebuilt = AVQueuePlayer()
-    let rebuiltTap = LukMusicPcmTap()
-    rebuiltTap.probeGain = 0.5
-    defer {
+  func testRebuildKeepsPCMPlayerOwnership() async throws {
+    try await runLifecycle("rebuild") { server, player, tap in
+      try await startProbe("probe-48000.m4a", server: server, player: player, tap: tap)
+      player.pause()
+      player.removeAllItems()
+      tap.detach()
+      try await Task.sleep(nanoseconds: 300_000_000)
+      let oldFrames = tap.snapshot()["processedFrames"]!.uint64Value
+      let rebuilt = AVQueuePlayer()
+      let next = LukMusicPcmTap()
+      next.probeGain = 0.5
+      defer { rebuilt.pause(); rebuilt.removeAllItems(); next.detach() }
+      try await startProbe("probe-48000.mp3", server: server, player: rebuilt, tap: next)
       rebuilt.pause()
+      try await Task.sleep(nanoseconds: 500_000_000)
+      try verify(next.snapshot(), sampleRate: 48000, context: "rebuild")
+      guard tap.snapshot()["processedFrames"]!.uint64Value == oldFrames else {
+        throw GateError("旧播放器在重建后继续处理PCM")
+      }
       rebuilt.removeAllItems()
-      rebuiltTap.detach()
+      next.detach()
+      try await Task.sleep(nanoseconds: 300_000_000)
+      try dumpTrace(next, scene: "rebuild-new")
     }
-    let rebuiltItem = AVPlayerItem(url: server.url("tone-48000.mp3"))
-    try await attach(rebuiltTap, to: rebuiltItem)
-    rebuilt.insert(rebuiltItem, after: nil)
-    rebuilt.play()
-    try await waitForFrames(rebuiltTap, player: rebuilt)
-    try await pauseAndDrain(rebuilt, tap: rebuiltTap)
-    try verify(rebuiltTap.snapshot(), sampleRate: 48000, context: "rebuild")
-    guard firstTap.snapshot()["processedFrames"]!.uint64Value == oldFrames else {
-      throw GateError("被替换播放器的 PCM 状态串入新会话")
-    }
-    print("LUKMUSIC_IOS_PCM_LIFECYCLE_PASS=pause,forward-seek,backward-seek,switch,rebuild")
   }
 }
 
