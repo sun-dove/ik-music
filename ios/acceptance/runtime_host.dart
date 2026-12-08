@@ -97,6 +97,53 @@ Future<void> _run() async {
         'sources_mismatch',
       );
     });
+    final initializationEvents = <(String, Map<String, Object?>)>[];
+    final initializationEngine = LxSourceRuntimeV3(sandbox: sandbox, dio: dio)
+      ..enableNetworkDiagnostics(
+        (event, fields) => initializationEvents.add((event, fields)),
+      );
+    await _step('initialize_http', '正在检查初始化 HTTP 响应后的真实就绪', () async {
+      final initialized = await initializationEngine.inspect(
+        _initializationHttpScript,
+      );
+      _require(
+        jsonEncode(initialized) ==
+            jsonEncode({
+              'tx': ['128k'],
+            }),
+        'initialize_sources_mismatch',
+      );
+      _require(adapter.initializations == 1, 'initialize_request_missing');
+      _require(
+        initializationEvents.any(
+          (entry) =>
+              entry.$1 == 'runtime.http.completed' &&
+              entry.$2['phase'] == 'initialize' &&
+              entry.$2['httpStatus'] == 200,
+        ),
+        'initialize_response_missing',
+      );
+    });
+    await _step('initialize_http_rejected', '正在检查初始化请求被拒绝后的错误分类', () async {
+      initializationEvents.clear();
+      await _expectError(
+        'network',
+        () => initializationEngine.inspect(
+          _initializationHttpScript.replaceFirst(
+            'https://fixture.invalid/initialize',
+            'http://fixture.invalid/initialize',
+          ),
+        ),
+      );
+      _require(adapter.initializations == 1, 'rejected_request_was_sent');
+      _require(
+        initializationEvents.length == 1 &&
+            initializationEvents.single.$1 == 'runtime.http.rejected' &&
+            initializationEvents.single.$2['phase'] == 'initialize' &&
+            initializationEvents.single.$2['reason'] == 'https_required',
+        'initialize_rejection_mismatch',
+      );
+    });
     await _step('resolve', '正在检查加密、压缩与异步响应后的取流', () async {
       final config = _config(_fixtureScript, sources);
       for (final platform in [
@@ -248,6 +295,7 @@ class _GateFailure implements Exception {
 
 class _FixtureAdapter implements HttpClientAdapter {
   final finished = <String>[];
+  var initializations = 0;
 
   @override
   Future<ResponseBody> fetch(
@@ -256,6 +304,18 @@ class _FixtureAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     final uri = options.uri;
+    if (options.method == 'GET' &&
+        uri == Uri.parse('https://fixture.invalid/initialize')) {
+      initializations++;
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      return ResponseBody.fromString(
+        jsonEncode({'stage': 'initialized'}),
+        200,
+        headers: {
+          Headers.contentTypeHeader: ['application/json; charset=utf-8'],
+        },
+      );
+    }
     _require(
       options.method == 'GET' &&
           uri.scheme == 'https' &&
@@ -291,6 +351,19 @@ class _FixtureAdapter implements HttpClientAdapter {
 const _waitingScript = r'''
 lx.on('request', () => new Promise(() => {}));
 lx.send('inited', {sources:{tx:{type:'music',actions:['musicUrl'],qualitys:['128k']}}});
+''';
+
+// 必须经真实 WK 的请求队列、Dart HTTP 桥和 JS 回调后才能声明 ready。
+const _initializationHttpScript = r'''
+lx.on('request', () => 'https://fixture.invalid/unused.mp3');
+lx.request('https://fixture.invalid/initialize', (error, response, body) => {
+  if (error) throw error;
+  if (response.statusCode !== 200 || body.stage !== 'initialized' ||
+      JSON.parse(response.raw.toString('utf8')).stage !== 'initialized') {
+    throw Error('initialization response mismatch');
+  }
+  lx.send('inited', {sources:{tx:{type:'music',actions:['musicUrl'],qualitys:['128k']}}});
+});
 ''';
 
 const _fixtureScript = r'''

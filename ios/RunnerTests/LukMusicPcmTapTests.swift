@@ -58,8 +58,21 @@ final class LukMusicPcmTapTests: XCTestCase {
     let position = player.currentTime().seconds
     let first = tap.snapshot()
     let initialFrames = first["processedFrames"]!.uint64Value
-    let maximumPrefetch = UInt64(first["sampleRate"]!.doubleValue * 4)
-    let deadline = Date().addingTimeInterval(5)
+    let sampleRate = first["sampleRate"]!.doubleValue
+    let duration = player.currentItem?.duration.seconds ?? .nan
+    let resetEpoch = first["resetApplied"]!.uint64Value
+    let sourceOrigin = resetEpoch > 0 ? first["resetFirstSourceSeconds"]!.doubleValue : 0
+    let initialEpochFrames = resetEpoch > 0
+      ? first["framesSinceReset"]!.uint64Value : initialFrames
+    guard duration.isFinite, duration > 0, sampleRate > 0,
+          sourceOrigin >= 0, sourceOrigin <= duration else {
+      throw GateError("有限音频暂停门缺少有效时长或 PCM 时间：duration=\(duration),\(first)")
+    }
+    // AVPlayer 可继续解码整个有限素材；上限由剩余媒体时长决定。
+    // 额外容差只允许一个实际观测到的 callback block，用于解码尾块 padding。
+    let assetFrames = UInt64(ceil((duration - sourceOrigin) * sampleRate))
+    let observationSeconds = max(5, duration - position + 1)
+    let deadline = Date().addingTimeInterval(observationSeconds)
     var lastFrames = initialFrames
     var stableSince = Date()
     while Date() < deadline {
@@ -68,19 +81,28 @@ final class LukMusicPcmTapTests: XCTestCase {
             abs(player.currentTime().seconds - position) <= 0.02 else {
         throw GateError("暂停后实际播放时钟仍推进：\(position) -> \(player.currentTime().seconds)")
       }
-      let frames = tap.snapshot()["processedFrames"]!.uint64Value
-      guard frames >= initialFrames, frames - initialFrames <= maximumPrefetch else {
-        throw GateError("暂停后的 PCM 预取超过四秒音频上限：\(initialFrames) -> \(frames)")
+      let report = tap.snapshot()
+      let frames = report["processedFrames"]!.uint64Value
+      let epochFrames = resetEpoch > 0
+        ? report["framesSinceReset"]!.uint64Value : frames
+      let paddingFrames = report["maximumCallbackFrames"]!.uint64Value
+      let sourceEnd = report["lastSourceEndSeconds"]!.doubleValue
+      guard report["resetApplied"]!.uint64Value == resetEpoch,
+            frames >= initialFrames, epochFrames >= initialEpochFrames,
+            epochFrames <= assetFrames + paddingFrames,
+            sourceEnd.isFinite, sourceEnd >= sourceOrigin,
+            sourceEnd <= duration + Double(paddingFrames) / sampleRate else {
+        throw GateError("暂停预取越过有限素材边界：duration=\(duration),origin=\(sourceOrigin),initial=\(initialFrames),\(report)")
       }
       if frames != lastFrames {
         lastFrames = frames
         stableSince = Date()
       } else if Date().timeIntervalSince(stableSince) >= 0.5 {
-        print("LUKMUSIC_IOS_PCM_PAUSE_PASS=position:\(position),prefetched:\(frames - initialFrames)")
+        print("LUKMUSIC_IOS_PCM_PAUSE_PASS=position:\(position),duration:\(duration),total:\(frames),prefetched:\(frames - initialFrames),epochFrames:\(epochFrames),sourceOrigin:\(sourceOrigin),sourceEnd:\(sourceEnd),paddingFrames:\(paddingFrames)")
         return
       }
     }
-    throw GateError("暂停后五秒内 PCM 预取未停止：\(tap.snapshot())")
+    throw GateError("暂停后 \(observationSeconds) 秒内 PCM 预取未停止：duration=\(duration),\(tap.snapshot())")
   }
 
   private func waitForReset(_ tap: LukMusicPcmTap, player: AVPlayer,
@@ -193,11 +215,8 @@ final class LukMusicPcmTapTests: XCTestCase {
     try await waitForFrames(firstTap, player: player)
     try await pauseAndDrain(player, tap: firstTap)
 
-    // 选择尚未预取的明确时间范围，防止旧 PCM 误认领新 seek epoch。
+    // 预取已稳定，seek 后仍须由新 callback 和目标 sourceRange 确认新 epoch。
     let target = 6.0
-    guard firstTap.snapshot()["lastSourceEndSeconds"]!.doubleValue < target else {
-      throw GateError("seek 目标已被旧预取覆盖，不能验证新 PCM 所有权")
-    }
     let sought = await withCheckedContinuation { continuation in
       player.seek(to: CMTime(seconds: target, preferredTimescale: 48000),
                   toleranceBefore: .zero, toleranceAfter: .zero) {

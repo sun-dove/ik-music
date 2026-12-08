@@ -11,6 +11,7 @@ struct PcmState {
   std::atomic<uint64_t> receivedFrames{0};
   std::atomic<uint64_t> processedFrames{0};
   std::atomic<uint64_t> callbacks{0};
+  std::atomic<uint64_t> maximumCallbackFrames{0};
   std::atomic<uint64_t> prepareCount{0};
   std::atomic<uint64_t> startOfStreamCount{0};
   std::atomic<uint64_t> resetRequested{0};
@@ -77,6 +78,10 @@ void processTap(MTAudioProcessingTapRef tap, CMItemCount requested,
   const uint64_t callback = state->callbacks.fetch_add(1) + 1;
   if (*frames <= 0) return;
   state->receivedFrames.fetch_add(static_cast<uint64_t>(*frames));
+  uint64_t maximum = state->maximumCallbackFrames.load();
+  while (static_cast<uint64_t>(*frames) > maximum &&
+         !state->maximumCallbackFrames.compare_exchange_weak(
+             maximum, static_cast<uint64_t>(*frames))) {}
   if ((*flags & kMTAudioProcessingTapFlag_StartOfStream) != 0) {
     state->startOfStreamCount.fetch_add(1);
   }
@@ -224,6 +229,7 @@ NSError *tapError(NSInteger code, NSString *message) {
     @"receivedFrames": @(state->receivedFrames.load()),
     @"processedFrames": @(state->processedFrames.load()),
     @"callbacks": @(state->callbacks.load()),
+    @"maximumCallbackFrames": @(state->maximumCallbackFrames.load()),
     @"prepareCount": @(state->prepareCount.load()),
     @"startOfStreamCount": @(state->startOfStreamCount.load()),
     @"resetRequested": @(state->resetRequested.load()),
