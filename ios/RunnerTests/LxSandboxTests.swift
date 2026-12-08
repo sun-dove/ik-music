@@ -8,13 +8,35 @@ import XCTest
 @MainActor
 final class LxSandboxTests: XCTestCase {
   private let controlWorld = WKContentWorld.world(name: "LukMusicLxSandbox")
+  private static var webKitPrepared = false
+
+  override func setUp() async throws {
+    try await super.setUp()
+    guard !Self.webKitPrepared else { return }
+    // 首次准备模拟器的 WebKit 系统进程；不改变生产会话和脚本的时限。
+    let loaded = expectation(description: "模拟器 WebKit 系统环境就绪")
+    let navigation = LxControlNavigation { loaded.fulfill() }
+    let configuration = WKWebViewConfiguration()
+    configuration.websiteDataStore = .nonPersistent()
+    let view = WKWebView(frame: .zero, configuration: configuration)
+    view.navigationDelegate = navigation
+    defer { view.navigationDelegate = nil; view.stopLoading() }
+    view.loadHTMLString("<!doctype html><body></body>", baseURL: URL(string: "about:blank"))
+    await fulfillment(of: [loaded], timeout: 30)
+    guard navigation.finished else {
+      throw LxSandboxFailure(code: "environment", message: "Simulator WebKit did not become ready")
+    }
+    Self.webKitPrepared = true
+  }
 
   private func create(_ id: String = "fixture", in pool: LxWKSessionPool) async throws {
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
       pool.create(id) { result in
         switch result {
         case .success: continuation.resume(returning: ())
-        case .failure(let error): continuation.resume(throwing: error)
+        case .failure(let error):
+          print("LUKMUSIC_IOS_NATIVE_FAILURE=create/\(error.code):\(error.message)")
+          continuation.resume(throwing: error)
         }
       }
     }
@@ -26,7 +48,9 @@ final class LxSandboxTests: XCTestCase {
       pool.evaluate(id, code: code) { result in
         switch result {
         case .success(let value): continuation.resume(returning: value)
-        case .failure(let error): continuation.resume(throwing: error)
+        case .failure(let error):
+          print("LUKMUSIC_IOS_NATIVE_FAILURE=evaluate/\(error.code):\(error.message)")
+          continuation.resume(throwing: error)
         }
       }
     }
