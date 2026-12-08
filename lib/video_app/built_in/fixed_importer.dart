@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 
+import '../lx_source/lx_diagnostics.dart';
 import '../lx_source/lx_http.dart';
 import '../lx_source/lx_source.dart';
 import 'catalog.dart';
@@ -19,8 +20,16 @@ class IkFixedSourceImporter {
   final LxSourceEngine engine;
   final Dio _dio;
   final IkCatalogFetch? fetch;
+  LxDiagnosticSink? _preparationDiagnostics;
 
-  Future<List<int>> _download(Uri uri, CancelToken token) async {
+  void enablePreparationDiagnostics(LxDiagnosticSink callback) =>
+      _preparationDiagnostics = callback;
+
+  Future<List<int>> _download(
+    Uri uri,
+    CancelToken token,
+    void Function(int?) onResponse,
+  ) async {
     final response = await _dio.getUri<ResponseBody>(
       uri,
       cancelToken: token,
@@ -33,6 +42,7 @@ class IkFixedSourceImporter {
         sendTimeout: const Duration(seconds: 10),
       ),
     );
+    onResponse(response.statusCode);
     if (response.statusCode != 200 || response.data == null) {
       await response.data?.stream.listen(null).cancel();
       throw LxSourceException(
@@ -65,6 +75,13 @@ class IkFixedSourceImporter {
     CancelToken cancelToken, {
     void Function()? onChecking,
   }) async {
+    var phase = 'download';
+    void diagnostic(String event, [Map<String, Object?> fields = const {}]) =>
+        emitLxDiagnostic(_preparationDiagnostics, event, {
+          'sourceKey': entry.sourceKey,
+          'phase': phase,
+          ...fields,
+        });
     final token = CancelToken();
     if (cancelToken.isCancelled) {
       throw const LxSourceException(
@@ -92,8 +109,17 @@ class IkFixedSourceImporter {
           );
         }
         try {
+          diagnostic('catalog.download.begin', {'host': uri.host});
           final bytes = await Future.any<List<int>>([
-            (fetch ?? _download)(uri, token),
+            fetch?.call(uri, token) ??
+                _download(
+                  uri,
+                  token,
+                  (status) => diagnostic('catalog.download.response', {
+                    'host': uri.host,
+                    'httpStatus': status,
+                  }),
+                ),
             token.whenCancel.then(
               (_) => throw const LxSourceException(
                 'cancelled',
@@ -119,15 +145,28 @@ class IkFixedSourceImporter {
               'integrity',
               IkSourceCatalogStrings.integrity,
             );
+            diagnostic('catalog.download.failed', {
+              'host': uri.host,
+              ...lxDiagnosticFailure(failure),
+            });
             continue;
           }
           accepted = bytes;
+          diagnostic('catalog.download.verified', {'host': uri.host});
           break;
         } on LxSourceException catch (error) {
+          diagnostic('catalog.download.failed', {
+            'host': uri.host,
+            ...lxDiagnosticFailure(error),
+          });
           if (token.isCancelled || error.code == 'size') rethrow;
           failure = error;
           if (error.code == 'rateLimited') break;
-        } on DioException {
+        } on DioException catch (error) {
+          diagnostic('catalog.download.failed', {
+            'host': uri.host,
+            ...lxDiagnosticFailure(error),
+          });
           if (token.isCancelled) rethrow;
           failure = const LxSourceException(
             'network',
@@ -137,6 +176,7 @@ class IkFixedSourceImporter {
       }
       if (accepted == null) throw failure;
       timer.cancel(); // 获取最多30秒；受限初始化另沿用运行时的15秒预算。
+      phase = 'decode';
       String script;
       try {
         script = utf8
@@ -155,6 +195,8 @@ class IkFixedSourceImporter {
         );
       }
       onChecking?.call();
+      phase = 'initialize';
+      diagnostic('catalog.initialize.begin');
       final sources = await engine.inspect(script, cancelToken: token);
       if (token.isCancelled) {
         throw const LxSourceException(
@@ -170,6 +212,7 @@ class IkFixedSourceImporter {
           IkSourceCatalogStrings.supportedPlatforms,
         );
       }
+      diagnostic('catalog.prepare.ready');
       return LxSourceConfig(
         name: entry.displayName,
         version: entry.path.split('/').last.replaceFirst(RegExp(r'\.js$'), ''),
@@ -179,14 +222,16 @@ class IkFixedSourceImporter {
         sources: sources,
         enabled: true,
       );
-    } on DioException {
+    } on DioException catch (error) {
+      diagnostic('catalog.prepare.failed', lxDiagnosticFailure(error));
       throw LxSourceException(
         timedOut ? 'timeout' : 'cancelled',
         timedOut
             ? IkSourceCatalogStrings.prepareTimeout
             : IkSourceCatalogStrings.cancelled,
       );
-    } on LxSourceException {
+    } on LxSourceException catch (error) {
+      diagnostic('catalog.prepare.failed', lxDiagnosticFailure(error));
       if (timedOut) {
         throw const LxSourceException(
           'timeout',

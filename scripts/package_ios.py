@@ -12,6 +12,12 @@ root = Path(__file__).resolve().parents[1]
 if any(os.environ.get(key) != '1' for key in ['IOS_NATIVE_GATE_PASSED', 'IOS_RUNTIME_GATE_PASSED', 'IOS_APP_GATE_PASSED']):
     raise SystemExit('先通过本次原生沙箱、完整运行时和正式入口启动门，再生成交付包。')
 version = json.loads((root / 'lukmusic-version.json').read_text(encoding='utf-8'))
+report_path = os.environ.get('IOS_NETWORK_REPORT')
+if not report_path:
+    raise SystemExit('缺少本次完整音源联网报告，停止打包。')
+network = json.loads(Path(report_path).read_text(encoding='utf-8'))
+if network.get('complete') is not True or network.get('outcome') not in ('passed', 'degraded'):
+    raise SystemExit('本次音源联网报告不完整，停止打包。')
 app = root / 'build/ios/iphoneos/Runner.app'
 info = plistlib.loads((app / 'Info.plist').read_bytes())
 expected = {
@@ -48,9 +54,15 @@ record = {
     'installation': '使用自己的 Apple 账户通过 AltStore Classic 重新签名安装',
     'sourceCommit': os.environ.get('GITHUB_SHA', ''),
     'simulator': {'device': os.environ.get('IOS_DEVICE_NAME', ''), 'runtime': os.environ.get('IOS_RUNTIME', '')},
-    'validation': {'nativeSandbox': 'passed', 'dartRuntime': 'passed', 'appStartup': 'passed', 'physicalDevice': 'pending'},
+    'dartDefines': json.loads((root / 'ios/lukmusic-defines.json').read_text(encoding='utf-8')),
+    'validation': {
+        'nativeSandbox': 'passed', 'pcmTransport': 'passed', 'dartRuntime': 'passed',
+        'appStartupAndSettings': 'passed', 'physicalDevice': 'pending',
+        'sourceNetwork': {'outcome': network['outcome'], 'summary': network['summary']},
+    },
     'ipa': ipa.name, 'sha256': hashlib.sha256(ipa.read_bytes()).hexdigest(),
 }
 (output / 'LukMusic-iPhone-build.json').write_text(json.dumps(record, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+(output / 'LukMusic-iPhone-network.json').write_text(json.dumps(network, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
 (output / 'SHA256SUMS').write_text(f"{record['sha256']}  {ipa.name}\n", encoding='utf-8')
 print(f'已生成 {ipa.name}，需个人重签，真机验收待完成。')

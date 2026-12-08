@@ -36,6 +36,7 @@ import '../built_in/managed_settings.dart';
 import '../../models/audio_quality.dart';
 import '../../models/platform_type.dart';
 import '../built_in/catalog_panel.dart';
+import '../ios/ios_ui_capabilities.dart';
 import '../ui/catalog_pages.dart';
 import '../video_preferences.dart';
 import '../windows/windows_appearance.dart';
@@ -278,7 +279,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
         _errors[key] = switch (error) {
           DesktopConfigurationException() => error.toString(),
           FormatException(:final message)
-              when ikAndroidFontImport &&
+              when (ikAndroidFontImport || ikIosUiEnabled) &&
                   (key == 'app-font' || key == 'lyric-style') =>
             message,
           _ => IkWorkspaceStrings.failed,
@@ -1133,7 +1134,8 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
     AudioEffectsSettingsNotifier notifier,
     bool available,
   ) {
-    if (widget.mobileSection && ikAndroidPagePreviewEnabled) {
+    if (widget.mobileSection &&
+        (ikAndroidPagePreviewEnabled || ikIosUiEnabled)) {
       return IkSelect<Object>(
         label: IkWorkspaceStrings.eqPreset,
         value: effects.selectedQuickPreset ?? effects.equalizerPreset,
@@ -1429,9 +1431,11 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
 
   Widget _appearance() {
     final appearance = widget.appearance;
-    final mobileFontPicker = widget.mobileSection && PlatformUtils.isAndroid;
+    final mobileFontPicker =
+        widget.mobileSection && (PlatformUtils.isAndroid || ikIosUiEnabled);
+    final mobileFontImport = ikAndroidFontImport || ikIosUiEnabled;
     final mobileFonts = IkMobileLyricFonts(widget.preferences.box);
-    final selected = mobileFontPicker && ikAndroidFontImport
+    final selected = mobileFontPicker && mobileFontImport
         ? _systemFont ?? mobileFonts.appFamily
         : _font?.selection.family ?? _systemFont ?? appearance?.fontFamily;
     Widget? backgroundPreview;
@@ -1495,7 +1499,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
         if (!ikFixedFont)
           IkSettingCard(
             children: [
-              if (mobileFontPicker && ikAndroidFontImport)
+              if (mobileFontPicker && mobileFontImport)
                 _row(
                   WindowsMusicStrings.font,
                   Row(
@@ -1660,7 +1664,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
                       ? IkWorkspaceStrings.fontUnavailable
                       : IkWorkspaceStrings.fontHint,
                 ),
-              if (!mobileFontPicker || ikAndroidFontImport)
+              if (!mobileFontPicker || mobileFontImport)
                 Padding(
                   padding: EdgeInsets.all(mobileFontPicker ? 12 : 22),
                   child: Column(
@@ -1944,7 +1948,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
           child: MusicColorPalette(
             label: IkWorkspaceStrings.lyricsColor,
             value: selected,
-            touchTargets: PlatformUtils.isAndroid,
+            touchTargets: PlatformUtils.isAndroid || ikIosUiEnabled,
             compactTouchTargets: _compactMobile,
             onChanged: _busy.contains('lyric-style')
                 ? null

@@ -26,6 +26,7 @@ import '../../../l10n/video_strings.dart';
 import '../../../models/song.dart';
 import '../../../lyrics/models/lyrics_line.dart';
 import '../../../lyrics/lyrics_progress.dart';
+import '../../ios/ios_ui_capabilities.dart';
 import '../../multi_source/multi_source_player.dart';
 import '../../playback/video_stream_state.dart';
 import '../../ui/video_shell.dart';
@@ -277,7 +278,7 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
       return style.copyWith(fontFamily: ikSingleFontFamily);
     }
     final family = _fontLibrary.resolveFamily(style.fontFamily);
-    if (ikAndroidPagePreviewEnabled &&
+    if ((ikAndroidPagePreviewEnabled || ikIosUiEnabled) &&
         family != null &&
         !widget.systemFonts.contains(family) &&
         !_fontLibrary.isReady(family)) {
@@ -290,7 +291,9 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
 
   Future<void> _restoreFont() async {
     final family = _fontLibrary.resolveFamily(_savedStyle.fontFamily);
-    if ((!ikAndroidPagePreviewEnabled && !ikSingleFontPreview) ||
+    if ((!ikAndroidPagePreviewEnabled &&
+            !ikSingleFontPreview &&
+            !ikIosUiEnabled) ||
         family == null ||
         !_fontLibrary.manages(family)) {
       return;
@@ -302,7 +305,10 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
         _fontIssue = IkLyricsStyleStrings.savedFontUnavailable;
       }
     }
-    if (mounted && (ikSingleFontPreview || _savedStyle.fontFamily == family)) {
+    if (mounted &&
+        (ikSingleFontPreview ||
+            ikIosUiEnabled ||
+            _savedStyle.fontFamily == family)) {
       setState(() {});
     }
   }
@@ -352,7 +358,8 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
     final pageColors = Theme.of(context).colorScheme;
     final pageAccent = VideoTheme.textAccent(context);
     var saving = false;
-    final fontsEnabled = ikAndroidPagePreviewEnabled && stage;
+    final fontsEnabled =
+        (ikAndroidPagePreviewEnabled || ikIosUiEnabled) && stage;
     String? issue = _fontIssue;
     return _showSheet(
       context,
@@ -541,7 +548,8 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
 
   Future<void> _more(Song song) {
     final refined = IkMobileScope.of(context)?.refinedPages == true;
-    final quickEffects = refined && ikAndroidPagePreviewEnabled;
+    final quickEffects =
+        refined && (ikAndroidPagePreviewEnabled || ikIosUiEnabled);
     return _showSheet(
       context,
       sheetKey: 'ik-mobile-player-more-sheet',
@@ -725,7 +733,8 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
             .any((entry) => _songKey(entry) == _songKey(song));
     final likeAction = ref.watch(ikLikeActionProvider);
     final size = MediaQuery.sizeOf(context);
-    final quickControls = refined && ikAndroidPagePreviewEnabled;
+    final quickControls =
+        refined && (ikAndroidPagePreviewEnabled || ikIosUiEnabled);
     final likeButton = _icon(
       key: const ValueKey('ik-mobile-player-like'),
       label: liked ? VideoStrings.unlike : VideoStrings.like,

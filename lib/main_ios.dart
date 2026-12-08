@@ -2,6 +2,7 @@ import 'l10n/ik_impulse_strings.dart';
 import 'l10n/source_strings.dart';
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
@@ -9,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:dio/dio.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'core/diagnostics/diagnostics_service.dart';
 import 'core/network/platform_http.dart';
@@ -79,6 +81,7 @@ import 'features/local_music/presentation/providers/local_music_provider.dart';
 import 'video_app/ios/ios_audio_service.dart';
 import 'video_app/ios/ios_local_music_picker.dart';
 import 'video_app/ios/ios_lx_sandbox.dart';
+import 'video_app/windows/windows_appearance.dart';
 
 /// iPhone 独立组合入口；Android、Windows 继续使用 main_video.dart。
 Future<void> main() async {
@@ -178,6 +181,10 @@ Future<void> _startIos() async {
     ),
   );
   sourceEngine.enablePlaybackHttpClassification();
+  sourceEngine.enableNetworkDiagnostics(
+    (event, fields) =>
+        diagnostics.record('source_network', event, data: fields),
+  );
   if (const bool.fromEnvironment('IK_SOURCE_TIMING')) {
     sourceEngine.enablePlaybackTiming(
       (event, fields) =>
@@ -186,10 +193,15 @@ Future<void> _startIos() async {
   }
   late final ProviderContainer container;
   final sourceCatalog = await IkSourceCatalog.load();
+  final sourceImporter = IkFixedSourceImporter(engine: sourceEngine)
+    ..enablePreparationDiagnostics(
+      (event, fields) =>
+          diagnostics.record('source_prepare', event, data: fields),
+    );
   final catalogCoordinator = IkSourceCatalogCoordinator(
     catalog: sourceCatalog,
     settings: sourceSettings,
-    importer: IkFixedSourceImporter(engine: sourceEngine),
+    importer: sourceImporter,
     runtimeId: 'ios-lx3',
     isPlaybackActive: () {
       final state = container.read(playerProvider);
@@ -205,6 +217,13 @@ Future<void> _startIos() async {
     preferences,
     sources: sourceSettings,
   )..load();
+  final support = await getApplicationSupportDirectory();
+  final mobileAppearance = WindowsAppearance(
+    preferences: unifiedPreferences,
+    directory: Directory('${support.path}/appearance'),
+    backgroundCacheWidth: 1440,
+  );
+  await mobileAppearance.initializeMobileBackground();
   final effectiveQuality = unifiedPreferences.quality;
   final sourceRouter = PreparedSourceRouter(
     platformResolver: PlatformRegistry.get,
@@ -573,6 +592,7 @@ Future<void> _startIos() async {
         sourceSettings: sourceSettings,
         sourceEngine: sourceEngine,
         unifiedPreferences: unifiedPreferences,
+        mobileAppearance: mobileAppearance,
         onCustomSourceChanged: () {
           playbackCustomSourceFallback.cancel();
           downloadCustomSourceFallback.cancel();

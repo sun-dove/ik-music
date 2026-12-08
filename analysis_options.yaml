@@ -6,6 +6,7 @@ analyzer:
     - scripts/**
     - android/**
     - windows/**
+    - ios/**
 
 linter:
   rules:

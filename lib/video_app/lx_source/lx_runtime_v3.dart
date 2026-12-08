@@ -13,6 +13,7 @@ import '../../models/platform_type.dart';
 import '../custom_source/custom_source_models.dart';
 import 'lx_bootstrap_v2.dart';
 import 'lx_bootstrap_v3.dart';
+import 'lx_diagnostics.dart';
 import 'lx_http.dart';
 import 'lx_runtime.dart';
 import 'lx_source.dart';
@@ -49,8 +50,12 @@ class LxSourceRuntimeV3 implements LxSourceEngine {
   static final _random = Random.secure();
   bool _classifyPlaybackHttp = false;
   void Function(String, Map<String, Object?>)? _playbackTiming;
+  LxDiagnosticSink? _networkDiagnostics;
 
   void enablePlaybackHttpClassification() => _classifyPlaybackHttp = true;
+
+  void enableNetworkDiagnostics(LxDiagnosticSink callback) =>
+      _networkDiagnostics = callback;
 
   void enablePlaybackTiming(
     void Function(String stage, Map<String, Object?> fields) callback,
@@ -330,6 +335,8 @@ class LxSourceRuntimeV3 implements LxSourceEngine {
               final response = await _http(
                 Map<String, dynamic>.from(raw),
                 token,
+                requestId: id,
+                phase: resolving ? 'musicUrl' : 'initialize',
               );
               if (finished || requests[jobId] != token || token.isCancelled) {
                 return;
@@ -422,19 +429,36 @@ class LxSourceRuntimeV3 implements LxSourceEngine {
 
   Future<Map<String, dynamic>> _http(
     Map<String, dynamic> job,
-    CancelToken token,
-  ) async {
+    CancelToken token, {
+    required String requestId,
+    required String phase,
+  }) async {
+    String? host;
+    void diagnostic(String event, [Map<String, Object?> fields = const {}]) =>
+        emitLxDiagnostic(_networkDiagnostics, event, {
+          'requestId': requestId,
+          'phase': phase,
+          'host': ?host,
+          ...fields,
+        });
+    Map<String, dynamic> rejected(String reason) {
+      diagnostic('runtime.http.rejected', {'reason': reason});
+      return {'error': reason};
+    }
+
     try {
       final rawUri = Uri.tryParse('${job['url']}');
-      if (rawUri?.scheme == 'http') return {'error': 'https_required'};
+      if (rawUri != null && rawUri.host.length <= 253) host = rawUri.host;
+      if (rawUri?.scheme == 'http') return rejected('https_required');
       final uri = lxImportUri('${job['url']}');
+      host = uri.host.length <= 253 ? uri.host : null;
       final options = job['options'] is Map
           ? Map<String, dynamic>.from(job['options'] as Map)
           : <String, dynamic>{};
       final method = '${options['method'] ?? 'GET'}'.toUpperCase();
       if (!['GET', 'POST', 'HEAD'].contains(method) ||
           options.containsKey('formData')) {
-        return {'error': 'unsupported_request'};
+        return rejected('unsupported_request');
       }
       final headers = options['headers'] is Map
           ? Map<String, dynamic>.from(options['headers'] as Map)
@@ -457,11 +481,12 @@ class LxSourceRuntimeV3 implements LxSourceEngine {
                 .join('&')
           : options['body'];
       if (utf8.encode(jsonEncode(data)).length > 65536) {
-        return {'error': 'request_size'};
+        return rejected('request_size');
       }
       final milliseconds = options['timeout'] is num
           ? (options['timeout'] as num).toInt().clamp(1, 10000)
           : 10000;
+      diagnostic('runtime.http.begin', {'method': method});
       final response = await dio.requestUri<ResponseBody>(
         uri,
         data: data,
@@ -480,9 +505,9 @@ class LxSourceRuntimeV3 implements LxSourceEngine {
       );
       final bytes = <int>[];
       await for (final chunk in response.data!.stream) {
-        if (token.isCancelled) return {'error': 'cancelled'};
+        if (token.isCancelled) return rejected('cancelled');
         if (bytes.length + chunk.length > 512 * 1024) {
-          return {'error': 'response_size'};
+          return rejected('response_size');
         }
         bytes.addAll(chunk);
       }
@@ -491,6 +516,10 @@ class LxSourceRuntimeV3 implements LxSourceEngine {
       try {
         body = jsonDecode(raw);
       } catch (_) {}
+      diagnostic('runtime.http.completed', {
+        'httpStatus': response.statusCode,
+        'bytes': bytes.length,
+      });
       return {
         'statusCode': response.statusCode,
         'statusMessage': response.statusMessage ?? '',
@@ -501,7 +530,8 @@ class LxSourceRuntimeV3 implements LxSourceEngine {
         'body': body,
         'bytes': bytes.length,
       };
-    } catch (_) {
+    } catch (error) {
+      diagnostic('runtime.http.failed', lxDiagnosticFailure(error));
       return {'error': 'request_failed'};
     }
   }

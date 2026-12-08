@@ -10,13 +10,14 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../../ios/ios_ui_capabilities.dart';
 import '../../windows/windows_appearance.dart';
 import '../ik_single_font_preview.dart';
 import 'ik_mobile_preview.dart';
 
 const ikMobileAppFontPreference = 'ik.mobile.app.font';
 
-/// APK 自带 SC 单字面字体；用户选择的文件复制到应用私有目录，供下次启动使用。
+/// 随包 SC 单字面字体；用户选择的文件复制到应用私有目录，供下次启动使用。
 class IkMobileLyricFonts {
   IkMobileLyricFonts(this.box);
 
@@ -43,7 +44,8 @@ class IkMobileLyricFonts {
     final saved = box?.get(_stored);
     return {
       for (final family in bundled.keys)
-        if (!ikSingleFontPreview || family == pingFangFamily)
+        if ((!ikSingleFontPreview && !ikIosUiEnabled) ||
+            family == pingFangFamily)
           family: family == pingFangFamily
               ? IkLyricsStyleStrings.pingFang
               : family,
@@ -58,7 +60,9 @@ class IkMobileLyricFonts {
 
   String? resolveFamily(String? family) {
     if (ikFixedFont) return pingFangFamily;
-    if (ikAndroidFontImport && family != null && bundled.containsKey(family)) {
+    if ((ikAndroidFontImport || ikIosUiEnabled) &&
+        family != null &&
+        bundled.containsKey(family)) {
       return pingFangFamily;
     }
     return family;
@@ -68,17 +72,23 @@ class IkMobileLyricFonts {
     final saved = box?.get(ikMobileAppFontPreference);
     final family = saved is String ? resolveFamily(saved) : null;
     if (family != null &&
-        (!ikAndroidFontImport || family.isEmpty || manages(family))) {
+        ((!ikAndroidFontImport && !ikIosUiEnabled) ||
+            family.isEmpty ||
+            manages(family))) {
       return family;
     }
-    return ikSingleFontPreview || ikAndroidPagePreviewEnabled
+    return ikSingleFontPreview || ikAndroidPagePreviewEnabled || ikIosUiEnabled
         ? pingFangFamily
         : null;
   }
 
   bool isReady(String family) => _registered.contains(resolveFamily(family));
   bool manages(String family) =>
-      ikFixedFont || bundled.containsKey(family) || _id.hasMatch(family);
+      ikFixedFont ||
+      (ikIosUiEnabled
+          ? family == pingFangFamily
+          : bundled.containsKey(family)) ||
+      _id.hasMatch(family);
 
   Future<File> _file(String family) async {
     if (!_id.hasMatch(family)) {

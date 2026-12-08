@@ -1,0 +1,8 @@
+include: package:flutter_lints/flutter.yaml
+
+# Flutter 自动排除平台目录；正式 Dart 验收使用独立分析上下文。
+linter:
+  rules:
+    avoid_print: true
+    unawaited_futures: true
+    use_build_context_synchronously: true

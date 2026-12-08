@@ -7,6 +7,10 @@ on:
         description: 仅验证真实 PCM 通路，不生成安装包
         type: boolean
         default: false
+      skip-package:
+        description: 执行全部验收和联网报告后停止，不生成安装包
+        type: boolean
+        default: false
   push:
     branches: [codex/ios-personal]
     paths:
@@ -60,10 +64,11 @@ jobs:
 
       - name: 检查 iOS 接线与相关共享接口
         run: |
-          dart analyze lib/main_ios.dart lib/video_app/ios lib/video_app/multi_source/expanded_source_player.dart lib/video_app/built_in/catalog_player.dart lib/video_app/ik/ik_quick_effects_button.dart ios/acceptance
-          dart format --output=none --set-exit-if-changed lib/main_ios.dart lib/video_app/ios lib/video_app/multi_source/expanded_source_player.dart lib/video_app/built_in/catalog_player.dart lib/video_app/ik/ik_quick_effects_button.dart ios/acceptance
+          checked=(lib/main_ios.dart lib/main_video.dart lib/video_app/ios lib/video_app/video_app.dart lib/video_app/ik/ik_settings_workspace.dart lib/video_app/ik/mobile/ik_mobile_playback.dart lib/video_app/ik/mobile/ik_mobile_lyric_fonts.dart lib/video_app/built_in/fixed_importer.dart lib/video_app/lx_source/lx_runtime_v3.dart lib/video_app/lx_source/lx_diagnostics.dart lib/video_app/multi_source/expanded_source_player.dart lib/video_app/built_in/catalog_player.dart lib/video_app/ik/ik_quick_effects_button.dart ios/acceptance)
+          dart analyze "${checked[@]}"
+          dart format --output=none --set-exit-if-changed "${checked[@]}"
           pwsh -NoLogo -NoProfile -File scripts/sync_ik_version.ps1 -Check
-          flutter test --no-pub ios/acceptance/ios_audio_gate.dart ios/acceptance/ios_wiring_test.dart ios/acceptance/ios_effects_test.dart
+          flutter test --no-pub --dart-define-from-file=ios/lukmusic-defines.json ios/acceptance/ios_audio_gate.dart ios/acceptance/ios_wiring_test.dart ios/acceptance/ios_effects_test.dart ios/acceptance/ios_ui_test.dart ios/acceptance/ios_source_diagnostics_test.dart
 
       - name: 选择实际可用的 iPhone 模拟器
         run: |
@@ -89,7 +94,7 @@ jobs:
 
       - name: 执行真实 WebKit 沙箱与 PCM 音频门
         run: |
-          flutter build ios --config-only --simulator --debug --no-codesign --no-pub --target ios/acceptance/native_host.dart --build-name "$LUKMUSIC_VERSION" --build-number "$LUKMUSIC_BUILD"
+          flutter build ios --config-only --simulator --debug --no-codesign --no-pub --target ios/acceptance/native_host.dart --dart-define-from-file=ios/lukmusic-defines.json --build-name "$LUKMUSIC_VERSION" --build-number "$LUKMUSIC_BUILD"
           set -o pipefail
           xcodebuild -quiet test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/LukMusic-Sandbox.xcresult" -clonedSourcePackagesDirPath "$GITHUB_WORKSPACE/build/ios/SourcePackages" BUILD_DIR="$GITHUB_WORKSPACE/build/ios" COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES 2>&1 | tee "$RUNNER_TEMP/LukMusic-XCTest.log"
           echo "IOS_NATIVE_GATE_PASSED=1" >> "$GITHUB_ENV"
@@ -97,23 +102,29 @@ jobs:
       - name: 执行完整 Dart 音源运行时门
         if: ${{ !inputs.pcm-only }}
         run: |
-          python3 scripts/verify_ios_runtime.py --device "$IOS_DEVICE" --log "$RUNNER_TEMP/LukMusic-Runtime.log" --build-timeout 1800
+          python3 scripts/verify_ios_runtime.py --device "$IOS_DEVICE" --log "$RUNNER_TEMP/LukMusic-Runtime.log" --dart-define-from-file=ios/lukmusic-defines.json --build-timeout 1800
           echo "IOS_RUNTIME_GATE_PASSED=1" >> "$GITHUB_ENV"
 
       - name: 执行正式入口启动与首页门
         if: ${{ !inputs.pcm-only }}
         run: |
-          python3 scripts/verify_ios_runtime.py --gate app --device "$IOS_DEVICE" --log "$RUNNER_TEMP/LukMusic-App.log" --build-timeout 1800
+          python3 scripts/verify_ios_runtime.py --gate app --device "$IOS_DEVICE" --log "$RUNNER_TEMP/LukMusic-App.log" --dart-define-from-file=ios/lukmusic-defines.json --build-timeout 1800
           echo "IOS_APP_GATE_PASSED=1" >> "$GITHUB_ENV"
 
-      - name: 构建 iPhone arm64 自用安装包
+      - name: 完整报告全部音源实际联网结果
         if: ${{ !inputs.pcm-only }}
         run: |
-          flutter build ios --release --no-codesign --no-pub --target lib/main_ios.dart --build-name "$LUKMUSIC_VERSION" --build-number "$LUKMUSIC_BUILD"
+          python3 scripts/verify_ios_runtime.py --gate network --device "$IOS_DEVICE" --log "$RUNNER_TEMP/LukMusic-Network.log" --network-report "$RUNNER_TEMP/LukMusic-Network.json" --dart-define-from-file=ios/lukmusic-defines.json --build-timeout 1800
+          echo "IOS_NETWORK_REPORT=$RUNNER_TEMP/LukMusic-Network.json" >> "$GITHUB_ENV"
+
+      - name: 构建 iPhone arm64 自用安装包
+        if: ${{ !inputs.pcm-only && !inputs.skip-package }}
+        run: |
+          flutter build ios --release --no-codesign --no-pub --target lib/main_ios.dart --dart-define-from-file=ios/lukmusic-defines.json --build-name "$LUKMUSIC_VERSION" --build-number "$LUKMUSIC_BUILD"
           python3 scripts/package_ios.py
 
       - uses: actions/upload-artifact@v4
-        if: ${{ !inputs.pcm-only }}
+        if: ${{ !inputs.pcm-only && !inputs.skip-package }}
         with:
           name: LukMusic-iPhone-unsigned
           if-no-files-found: error
@@ -121,7 +132,7 @@ jobs:
           path: build/lukmusic-ios/*
 
       - uses: actions/upload-artifact@v4
-        if: ${{ failure() || inputs.pcm-only }}
+        if: always()
         with:
           name: LukMusic-iPhone-diagnostics
           if-no-files-found: ignore
@@ -130,4 +141,6 @@ jobs:
             ${{ runner.temp }}/LukMusic-XCTest.log
             ${{ runner.temp }}/LukMusic-Runtime.log
             ${{ runner.temp }}/LukMusic-App.log
+            ${{ runner.temp }}/LukMusic-Network.log
+            ${{ runner.temp }}/LukMusic-Network.json
             ${{ runner.temp }}/LukMusic-Sandbox.xcresult

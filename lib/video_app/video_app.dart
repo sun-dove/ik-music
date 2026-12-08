@@ -1,6 +1,7 @@
 import '../l10n/ik_song_comment_strings.dart';
 import '../l10n/ik_library_revision_strings.dart';
 import '../l10n/source_strings.dart';
+import '../l10n/ik_source_catalog_strings.dart';
 
 import '../l10n/video_strings.dart';
 
@@ -43,6 +44,7 @@ import 'ik/ik_song_comments.dart';
 import 'ik/mobile/ik_mobile_scope.dart';
 import 'ik/mobile/ik_mobile_lyric_fonts.dart';
 import 'ik/mobile/ik_mobile_preview.dart';
+import 'ios/ios_ui_capabilities.dart';
 import 'ik/ik_lyric_browse_list.dart';
 import 'ik/mobile/ik_mobile_shell.dart';
 import 'ik/mobile/ik_mobile_song_menu.dart';
@@ -62,6 +64,7 @@ import 'ik/ik_lyrics_style_panel.dart';
 import 'ik/ik_playback_clock.dart';
 import '../features/floating_lyrics/presentation/providers/floating_lyrics_provider.dart';
 import 'built_in/catalog_panel.dart';
+import 'built_in/catalog_coordinator.dart';
 import 'built_in/source_updater.dart';
 import 'built_in/managed_settings.dart';
 import 'built_in/source_update_panel.dart';
@@ -237,7 +240,10 @@ class _VideoMusicAppState extends State<VideoMusicApp> {
   }
 
   void _listenForMobileAppFont() {
-    if (!widget.mobileExperience || !PlatformUtils.isAndroid) return;
+    if (!widget.mobileExperience ||
+        (!PlatformUtils.isAndroid && !ikIosUiEnabled)) {
+      return;
+    }
     _mobileFontSubscription = widget.preferences.box
         .watch(key: ikMobileAppFontPreference)
         .listen((_) {
@@ -246,7 +252,10 @@ class _VideoMusicAppState extends State<VideoMusicApp> {
   }
 
   Future<void> _restoreMobileAppFont() async {
-    if (!widget.mobileExperience || !PlatformUtils.isAndroid) return;
+    if (!widget.mobileExperience ||
+        (!PlatformUtils.isAndroid && !ikIosUiEnabled)) {
+      return;
+    }
     final fonts = IkMobileLyricFonts(widget.preferences.box);
     final family = fonts.appFamily;
     if (family == null || family.isEmpty) return;
@@ -438,7 +447,8 @@ class _VideoMusicAppState extends State<VideoMusicApp> {
                   ? Consumer(
                       builder: (context, ref, content) =>
                           IkMobileScope.configured(
-                            refinedPages: ikAndroidPagePreviewEnabled,
+                            refinedPages:
+                                ikAndroidPagePreviewEnabled || ikIosUiEnabled,
                             compactDetails: ref.watch(
                               ikCompactMobileDetailsProvider,
                             ),
@@ -502,7 +512,8 @@ class _VideoMusicAppState extends State<VideoMusicApp> {
   }
 
   ThemeData _workspaceTheme(ThemeData base) {
-    if (widget.mobileExperience && PlatformUtils.isAndroid) {
+    if (widget.mobileExperience &&
+        (PlatformUtils.isAndroid || ikIosUiEnabled)) {
       base = widget.mobileAppearance?.mobileBackgroundTheme(base) ?? base;
       final fonts = IkMobileLyricFonts(widget.preferences.box);
       final family = fonts.appFamily;
@@ -525,7 +536,7 @@ class _VideoMusicAppState extends State<VideoMusicApp> {
             iconButtonTheme: IconButtonThemeData(
               style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
             ),
-            dialogTheme: ikAndroidPagePreviewEnabled
+            dialogTheme: ikAndroidPagePreviewEnabled || ikIosUiEnabled
                 ? DialogThemeData(
                     backgroundColor: IkTheme.from(base).colorScheme.surface,
                     surfaceTintColor: Colors.transparent,
@@ -550,7 +561,7 @@ class _VideoMusicAppState extends State<VideoMusicApp> {
                     actionsPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
                   )
                 : null,
-            bottomSheetTheme: ikAndroidPagePreviewEnabled
+            bottomSheetTheme: ikAndroidPagePreviewEnabled || ikIosUiEnabled
                 ? BottomSheetThemeData(
                     backgroundColor: IkTheme.from(base).colorScheme.surface,
                     surfaceTintColor: Colors.transparent,
@@ -1291,7 +1302,9 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
   );
 
   Future<void> _play(Song song, List<Song> songs) async {
-    if (!ikWindowsPagePreviewEnabled && !ikAndroidPagePreviewEnabled) {
+    if (!ikWindowsPagePreviewEnabled &&
+        !ikAndroidPagePreviewEnabled &&
+        !ikIosUiEnabled) {
       _openPlayer();
     }
     await ref
@@ -2123,7 +2136,7 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
   Widget _mobileSettingsPage(String section) {
     return Builder(
       builder: (pageContext) => Theme(
-        data: ikAndroidPagePreviewEnabled
+        data: ikAndroidPagePreviewEnabled || ikIosUiEnabled
             ? IkTheme.mobileSettings(Theme.of(pageContext))
             : Theme.of(pageContext),
         child: Scaffold(
@@ -2511,7 +2524,8 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
       extraActions: [
         if (song.platform != PlatformType.local &&
             (_windowsPagePreview ||
-                (widget.mobileExperience && ikAndroidPagePreviewEnabled)))
+                (widget.mobileExperience &&
+                    (ikAndroidPagePreviewEnabled || ikIosUiEnabled))))
           SongMenuExtraAction(
             label: IkSongCommentStrings.title,
             icon: Icons.chat_bubble_outline_rounded,
@@ -3209,102 +3223,155 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
   Future<void> _sourceCollection() async {
     final settings = widget.sourceSettings!;
     final engine = widget.sourceEngine!;
-    final updater = ikAndroidPagePreviewEnabled
+    final updater = ikAndroidPagePreviewEnabled || ikIosUiEnabled
         ? ref.read(ikSourceUpdaterProvider)
         : null;
     final localBridge = ikAndroidPagePreviewEnabled
         ? ref.read(ikLocalLxSourceBridgeProvider)
         : null;
+    final sourceCatalog = ikIosUiEnabled
+        ? ref.read(ikSourceCatalogProvider)
+        : null;
     final dio = createLxDio();
     try {
       await _pushContent<void>((_) {
-        final page = widget.expandedPlatforms
-            ? IkSourceEditingScope(
-                child:
-                    (widget.mobileExperience
-                    ? SourceManagerPage.mobile
-                    : SourceManagerPage.new)(
-                      modernPolicyMenu: widget.workspacePageRefinements,
-                      updatePanel: updater == null
-                          ? null
-                          : IkSourceUpdatePanel(updater: updater),
-                      onCheckUpdates: updater?.checkDraftUpdates,
-                      onUpdateAll: updater?.updateAll,
-                      onUpdateEntry: updater?.updateEntry,
-                      updateStatus: updater?.statusFor,
-                      initial: settings.value,
-                      warning: settings.loadError,
-                      localImportPanel: localBridge == null
-                          ? null
-                          : AnimatedBuilder(
-                              animation: localBridge,
-                              builder: (_, _) =>
-                                  _localSourceMigrationPanel(localBridge),
-                            ),
-                      builtInSourceLabels:
-                          _windowsPagePreview || ikAndroidPagePreviewEnabled,
-                      showReorderHandles:
-                          _windowsPagePreview || ikAndroidPagePreviewEnabled,
-                      runtimeId: '${Theme.of(context).platform.name}-lx3',
-                      initialChecks: SourceCheckStore(widget.preferences.box)
-                          .load(),
-                      onChecksChanged: SourceCheckStore(widget.preferences.box)
-                          .save,
-                      onImport: (link, token) => LxSourceImporterV3(
-                        dio: dio,
-                        engine: engine,
-                      ).importLink(link, cancelToken: token),
-                      onInspect: (config, token) async {
-                        await engine.inspect(config.script, cancelToken: token);
-                      },
-                      onSave: (value) async {
-                        if (updater == null) {
-                          await settings.save(value);
-                        } else {
-                          await updater.saveDraft(value);
-                        }
-                        widget.onCustomSourceChanged?.call();
-                        if (mounted) {
-                          setState(() {});
-                        }
-                      },
-                      onHttp: () {
-                        _contentNavigator.pop();
-                        unawaited(_httpCustomSource());
-                      },
-                    ),
-              )
-            : SourceCollectionPage(
-                initial: settings.value,
-                warning: settings.loadError,
-                onImport: (link, token) => LxSourceImporter(
-                  dio: dio,
-                  engine: engine,
-                ).importLink(link, cancelToken: token),
-                onInspect: (config, token) async {
-                  await engine.inspect(config.script, cancelToken: token);
-                },
-                onSave: (value) async {
-                  await settings.save(value);
-                  widget.onCustomSourceChanged?.call();
-                  if (mounted) {
-                    setState(() {});
+        Widget buildPage() {
+          final page = widget.expandedPlatforms
+              ? IkSourceEditingScope(
+                  child:
+                      (widget.mobileExperience
+                      ? SourceManagerPage.mobile
+                      : SourceManagerPage.new)(
+                        modernPolicyMenu: widget.workspacePageRefinements,
+                        catalogPanel: ikIosUiEnabled
+                            ? const IkSourceCatalogPanel.inSourceWorkspace()
+                            : null,
+                        maintenanceNotice: sourceCatalog == null
+                            ? null
+                            : [
+                                IkSourceCatalogStrings.progress(
+                                  sourceCatalog.readyCount,
+                                  sourceCatalog.pendingCount,
+                                  sourceCatalog.items.length,
+                                ),
+                                if (sourceCatalog.busy)
+                                  IkSourceCatalogStrings.fetching,
+                                if (sourceCatalog.pendingCount > 0)
+                                  '准备结果已保留；退出音源编辑并到安全播放时机后生效。',
+                                if (sourceCatalog.items.any(
+                                  (item) => item.retryable,
+                                ))
+                                  '等待准备或失败的项目可在“音源维护”中查看原因并重试。',
+                                if (sourceCatalog.error case final String error)
+                                  error,
+                              ].join('\n'),
+                        updatePanel: ikIosUiEnabled
+                            ? Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  if (updater != null)
+                                    IkSourceUpdatePanel(updater: updater),
+                                  const SizedBox(height: 12),
+                                  const IkSourceCatalogPanel.inSourceWorkspace(),
+                                ],
+                              )
+                            : updater == null
+                            ? null
+                            : IkSourceUpdatePanel(updater: updater),
+                        onCheckUpdates: updater?.checkDraftUpdates,
+                        onUpdateAll: updater?.updateAll,
+                        onUpdateEntry: updater?.updateEntry,
+                        updateStatus: updater?.statusFor,
+                        initial: settings.value,
+                        warning: settings.loadError,
+                        localImportPanel: localBridge == null
+                            ? null
+                            : AnimatedBuilder(
+                                animation: localBridge,
+                                builder: (_, _) =>
+                                    _localSourceMigrationPanel(localBridge),
+                              ),
+                        builtInSourceLabels:
+                            _windowsPagePreview ||
+                            ikAndroidPagePreviewEnabled ||
+                            ikIosUiEnabled,
+                        showReorderHandles:
+                            _windowsPagePreview ||
+                            ikAndroidPagePreviewEnabled ||
+                            ikIosUiEnabled,
+                        runtimeId: '${Theme.of(context).platform.name}-lx3',
+                        initialChecks: SourceCheckStore(widget.preferences.box)
+                            .load(),
+                        onChecksChanged: SourceCheckStore(
+                          widget.preferences.box,
+                        ).save,
+                        onImport: (link, token) => LxSourceImporterV3(
+                          dio: dio,
+                          engine: engine,
+                        ).importLink(link, cancelToken: token),
+                        onInspect: (config, token) async {
+                          await engine.inspect(
+                            config.script,
+                            cancelToken: token,
+                          );
+                        },
+                        onSave: (value) async {
+                          if (updater == null) {
+                            await settings.save(value);
+                          } else {
+                            await updater.saveDraft(value);
+                          }
+                          widget.onCustomSourceChanged?.call();
+                          if (mounted) {
+                            setState(() {});
+                          }
+                        },
+                        onHttp: () {
+                          _contentNavigator.pop();
+                          unawaited(_httpCustomSource());
+                        },
+                      ),
+                )
+              : SourceCollectionPage(
+                  initial: settings.value,
+                  warning: settings.loadError,
+                  onImport: (link, token) => LxSourceImporter(
+                    dio: dio,
+                    engine: engine,
+                  ).importLink(link, cancelToken: token),
+                  onInspect: (config, token) async {
+                    await engine.inspect(config.script, cancelToken: token);
+                  },
+                  onSave: (value) async {
+                    await settings.save(value);
+                    widget.onCustomSourceChanged?.call();
+                    if (mounted) {
+                      setState(() {});
+                      _contentNavigator.pop();
+                    }
+                  },
+                  onHttp: () {
                     _contentNavigator.pop();
-                  }
-                },
-                onHttp: () {
-                  _contentNavigator.pop();
-                  unawaited(_httpCustomSource());
-                },
+                    unawaited(_httpCustomSource());
+                  },
+                );
+          return widget.mobileExperience &&
+                  (ikAndroidPagePreviewEnabled || ikIosUiEnabled)
+              ? Builder(
+                  builder: (pageContext) => Theme(
+                    data: IkTheme.mobileSettings(Theme.of(pageContext)),
+                    child: page,
+                  ),
+                )
+              : page;
+        }
+
+        return sourceCatalog == null
+            ? buildPage()
+            : AnimatedBuilder(
+                animation: sourceCatalog,
+                builder: (_, _) => buildPage(),
               );
-        return widget.mobileExperience && ikAndroidPagePreviewEnabled
-            ? Builder(
-                builder: (pageContext) => Theme(
-                  data: IkTheme.mobileSettings(Theme.of(pageContext)),
-                  child: page,
-                ),
-              )
-            : page;
       });
     } finally {
       dio.close(force: true);
@@ -3826,7 +3893,7 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
                     ),
                   ],
                 ),
-                if (ikAndroidPagePreviewEnabled) ...[
+                if (ikAndroidPagePreviewEnabled || ikIosUiEnabled) ...[
                   const SizedBox(height: 12),
                   IkDiscoveryRadios(onPlay: _play, onMore: _ikSongMore),
                 ],
@@ -3914,7 +3981,9 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
             desktopLibraryLayout: _windowsPagePreview,
             playlistArtwork:
                 widget.quickExperienceRefinements &&
-                (PlatformUtils.isWindows || ikAndroidPagePreviewEnabled),
+                (PlatformUtils.isWindows ||
+                    ikAndroidPagePreviewEnabled ||
+                    ikIosUiEnabled),
             compactSyncStatus: widget.quickExperienceRefinements,
             alignToDesign: widget.alignToDesign,
             stableCategoryTabs: _refinePageInteractions,
@@ -4023,7 +4092,7 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
             onBack: () => unawaited(_selectWorkspace(_mobileReturnIndex)),
             onSettings: () => unawaited(_selectWorkspace(4)),
             onAccount: () => context.push('/settings/accounts'),
-            onRecent: ikAndroidPagePreviewEnabled
+            onRecent: ikAndroidPagePreviewEnabled || ikIosUiEnabled
                 ? () => unawaited(_selectWorkspace(3))
                 : null,
             pages: pages,
