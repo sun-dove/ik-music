@@ -642,7 +642,11 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
                 ListTile(
                   minTileHeight: refined ? 48 : 56,
                   leading: const Icon(Icons.subtitles_outlined),
-                  title: const Text(IkMobilePlaybackStrings.floatingLyrics),
+                  title: Text(
+                    ikIosUiEnabled
+                        ? '悬浮歌词说明'
+                        : IkMobilePlaybackStrings.floatingLyrics,
+                  ),
                   onTap: () => open(widget.onLyricsSettings!),
                 ),
               if (!_lyrics || !refined)

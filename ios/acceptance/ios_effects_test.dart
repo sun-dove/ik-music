@@ -1,29 +1,186 @@
-import 'package:flutter/material.dart';
+import 'dart:io';
+
+import 'package:flutter/material.dart' hide RepeatMode;
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'package:mconnect/core/platform/platform_utils.dart';
 import 'package:mconnect/features/audio_effects/presentation/providers/audio_effects_provider.dart';
+import 'package:mconnect/features/audio_effects/presentation/providers/sleep_timer_provider.dart';
+import 'package:mconnect/features/floating_lyrics/data/floating_lyrics_models.dart';
+import 'package:mconnect/features/player/presentation/providers/player_provider.dart';
 import 'package:mconnect/l10n/ik_impulse_strings.dart';
 import 'package:mconnect/l10n/ik_runtime_strings.dart';
+import 'package:mconnect/l10n/ik_strings.dart';
+import 'package:mconnect/l10n/ik_workspace_strings.dart';
+import 'package:mconnect/l10n/windows_music_strings.dart';
+import 'package:mconnect/models/audio_quality.dart';
+import 'package:mconnect/models/platform_type.dart';
+import 'package:mconnect/models/song.dart';
 import 'package:mconnect/video_app/ik/ik_audio_runtime.dart';
+import 'package:mconnect/video_app/ik/ik_controls.dart';
+import 'package:mconnect/video_app/ik/ik_impulse_library.dart';
+import 'package:mconnect/video_app/ik/ik_impulse_preset_picker.dart';
+import 'package:mconnect/video_app/ik/ik_impulse_runtime.dart';
 import 'package:mconnect/video_app/ik/ik_quick_effects_button.dart';
+import 'package:mconnect/video_app/ik/ik_settings_workspace.dart';
 import 'package:mconnect/video_app/ik/ik_spatial_runtime.dart';
+import 'package:mconnect/video_app/ik/ik_strict_settings.dart';
+import 'package:mconnect/video_app/ik/mobile/ik_mobile_scope.dart';
+import 'package:mconnect/video_app/video_preferences.dart';
+import 'package:mconnect/video_app/windows/windows_music_preferences.dart';
+import 'package:path/path.dart' as p;
 
 // 正式体验门：打开实际菜单与手机弹层，验证不可用提示和交互状态。
 // 系统音效的 Android 回调只检查可达性，不调用原生插件。
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory root;
+  late Box box;
+  const floatingChannel = MethodChannel(
+    'com.mconnect.mconnect/floating_lyrics',
+  );
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  var floatingCalls = 0;
+  const oldLyrics = FloatingLyricsSettings(
+    enabled: true,
+    fontSize: 31,
+    singleLine: false,
+    isLocked: true,
+  );
+  setUp(() async {
+    root = await Directory.systemTemp.createTemp('lukmusic-ios-effects-');
+    Hive.init(root.path);
+    box = await Hive.openBox('settings');
+    await box.put('floating_lyrics_settings', oldLyrics.toJson());
+    floatingCalls = 0;
+    messenger.setMockMethodCallHandler(floatingChannel, (call) async {
+      floatingCalls++;
+      return false;
+    });
+  });
   // 正式验收目录不是 test/；平台覆盖仅用于测试，并在每个场景后还原。
-  // ignore: invalid_use_of_visible_for_testing_member
-  tearDown(() => PlatformUtils.setDebugOverride(null));
+  tearDown(() async {
+    messenger.setMockMethodCallHandler(floatingChannel, null);
+    await box.close();
+    // ignore: invalid_use_of_visible_for_testing_member
+    PlatformUtils.setDebugOverride(null);
+    final temporaryRoot = await Directory.systemTemp.resolveSymbolicLinks();
+    final target = await root.resolveSymbolicLinks();
+    if (!p.isWithin(temporaryRoot, target) ||
+        !p.basename(target).startsWith('lukmusic-ios-effects-')) {
+      throw StateError('拒绝清理验收目录之外的路径');
+    }
+    await Directory(target).delete(recursive: true);
+  });
+
+  for (final platform in [
+    AppPlatform.ios,
+    AppPlatform.android,
+    AppPlatform.windows,
+  ]) {
+    testWidgets('${platform.name} 已生效行隐藏，真实等待和失败提示及重试保持', (tester) async {
+      // ignore: invalid_use_of_visible_for_testing_member
+      PlatformUtils.setDebugOverride(platform);
+      final backend = _ImpulseBackend();
+      final coordinator = IkImpulseCoordinator(
+        capability: () => backend,
+        initial: const ImpulseSettings(enabled: true, presetId: 35),
+        save: (_) async {},
+        pollAutomatically: false,
+      );
+      await coordinator.initialize();
+      final container = ProviderContainer(
+        overrides: [
+          ikImpulseRuntimeProvider.overrideWith((ref) => coordinator),
+          ikImpulseLibraryProvider.overrideWith(
+            (ref) => IkImpulseLibrary(
+              save: (_) async {},
+              supportDirectory: () async => root,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            home: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 360,
+                  child: const SingleChildScrollView(
+                    child: IkImpulsePresetPicker(showControls: true),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(IkImpulseStrings.waiting), findsOneWidget);
+      final waitingHeight = tester
+          .getSize(find.byType(IkImpulsePresetPicker))
+          .height;
+      backend.frames = 4096;
+      await coordinator.refresh();
+      await tester.pumpAndSettle();
+      expect(
+        container.read(ikImpulseRuntimeProvider).status,
+        IkImpulseStatus.active,
+      );
+      expect(
+        find.text(IkImpulseStrings.presetActive(IkImpulseStrings.srsName)),
+        findsNothing,
+      );
+      expect(
+        tester.getSize(find.byType(IkImpulsePresetPicker)).height,
+        lessThan(waitingHeight),
+      );
+      expect(
+        tester
+            .widget<Switch>(find.byKey(const ValueKey('ik-impulse-switch')))
+            .value,
+        isTrue,
+      );
+      expect(find.text(IkImpulseStrings.srsName), findsOneWidget);
+      backend.error = '处理失败';
+      await coordinator.refresh();
+      await tester.pumpAndSettle();
+      final failed = container.read(ikImpulseRuntimeProvider);
+      expect(failed.status, IkImpulseStatus.failed);
+      expect(find.text(failed.message), findsOneWidget);
+      expect(
+        find.widgetWithText(TextButton, IkWorkspaceStrings.retry),
+        findsOneWidget,
+      );
+      backend.error = null;
+      await _tap(
+        tester,
+        find.widgetWithText(TextButton, IkWorkspaceStrings.retry),
+      );
+      expect(find.text(IkImpulseStrings.waiting), findsOneWidget);
+      expect(
+        find.widgetWithText(TextButton, IkWorkspaceStrings.retry),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   for (final mobile in [false, true]) {
     testWidgets(
       mobile
-          ? 'iOS 手机音效弹层显示系统面板不可用，禁用没有后端的均衡器和空间音效'
-          : 'iOS 快捷音效菜单显示系统面板不可用，禁用没有后端的均衡器和空间音效',
+          ? 'iOS 手机音效弹层说明未接通能力，不显示整列灰预设或写入假设置'
+          : 'iOS 快捷音效菜单说明未接通能力，不显示整列灰预设或写入假设置',
       (tester) async {
         var settingsOpened = 0;
-        final store = await _openEffects(
+        final runtime = await _openEffects(
           tester,
           platform: AppPlatform.ios,
           mobile: mobile,
@@ -31,25 +188,48 @@ void main() {
         );
 
         for (final label in [
-          IkImpulseStrings.systemEffectsUnavailable,
-          IkImpulseStrings.spatialUnsupported,
-          IkRuntimeStrings.audioUnsupported,
           IkImpulseStrings.disableEqualizer,
           for (final preset in QuickEqualizerPreset.values) preset.label,
           IkImpulseStrings.myTuning(EqualizerPreset.flat.displayName),
         ]) {
-          _expectDisabled(tester, label, mobile: mobile);
+          expect(find.text(label), findsNothing);
         }
         expect(find.text(IkImpulseStrings.systemEffects), findsNothing);
         expect(find.text(IkImpulseStrings.windowsSoundSettings), findsNothing);
-
-        await tester.tap(find.text(QuickEqualizerPreset.warmBass.label));
-        await tester.pump();
-        expect(store.writes, isEmpty);
-        expect(
-          find.text(IkImpulseStrings.systemEffectsUnavailable),
-          findsOneWidget,
-        );
+        for (final label in ['均衡器 · 尚未接通', '耳机 3D · 尚未接通', '系统音效面板说明']) {
+          final text = find.text(label);
+          final entry = find.ancestor(
+            of: text,
+            matching: find.byType(mobile ? ListTile : MenuItemButton),
+          );
+          expect(entry, findsOneWidget);
+          expect(
+            mobile
+                ? tester.widget<ListTile>(entry).onTap
+                : tester.widget<MenuItemButton>(entry).onPressed,
+            isNotNull,
+          );
+        }
+        expect(find.byIcon(Icons.check_rounded), findsNothing);
+        for (final notice in const {
+          '均衡器 · 尚未接通': '此版本尚未接通 iPhone 均衡器，当前按原声播放。',
+          '耳机 3D · 尚未接通': '此版本尚未接通 iPhone 耳机 3D，当前按原声播放。',
+          '系统音效面板说明': 'iPhone 未提供可供 LukMusic 打开的系统音效面板。',
+        }.entries) {
+          await tester.tap(find.text(notice.key));
+          await tester.pumpAndSettle();
+          expect(find.byType(AlertDialog), findsOneWidget);
+          expect(find.text(notice.value).hitTestable(), findsOneWidget);
+          await tester.tap(find.text('知道了'));
+          await tester.pumpAndSettle();
+          if (!mobile) {
+            await tester.tap(find.byTooltip(IkImpulseStrings.quickEffects));
+            await tester.pumpAndSettle();
+          }
+        }
+        expect(runtime.store.writes, isEmpty);
+        expect(runtime.equalizerCalls, 1);
+        expect(runtime.spatialSaves, isEmpty);
 
         await tester.tap(
           find.text(
@@ -66,33 +246,269 @@ void main() {
     );
   }
 
-  testWidgets('Android 手机音效弹层保留可点击的系统音效入口', (tester) async {
-    await _openEffects(
+  for (final platform in [AppPlatform.android, AppPlatform.windows]) {
+    final mobile = platform == AppPlatform.android;
+    testWidgets('${platform.name} 原有不可用状态与系统入口保持', (tester) async {
+      await _openEffects(
+        tester,
+        platform: platform,
+        mobile: mobile,
+        onAudioSettings: () {},
+      );
+      for (final label in [
+        IkImpulseStrings.disableEqualizer,
+        for (final preset in QuickEqualizerPreset.values) preset.label,
+        IkRuntimeStrings.audioUnsupported,
+      ]) {
+        _expectDisabled(tester, label, mobile: mobile);
+      }
+      final entry = find.ancestor(
+        of: find.text(
+          mobile
+              ? IkImpulseStrings.systemEffects
+              : IkImpulseStrings.windowsSoundSettings,
+        ),
+        matching: find.byType(mobile ? ListTile : MenuItemButton),
+      );
+      expect(entry, findsOneWidget);
+      expect(
+        mobile
+            ? tester.widget<ListTile>(entry).onTap
+            : tester.widget<MenuItemButton>(entry).onPressed,
+        isNotNull,
+      );
+      expect(find.text('均衡器 · 尚未接通'), findsNothing);
+      expect(find.text('系统音效面板说明'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  for (final failing in [false, true]) {
+    testWidgets('iOS ${failing ? '真正失败保留重试' : '真实能力可用保留预设'}', (tester) async {
+      final backend = _SpatialBackend(failing: failing);
+      final runtime = await _openEffects(
+        tester,
+        platform: AppPlatform.ios,
+        mobile: true,
+        onAudioSettings: () {},
+        equalizerSupported: true,
+        equalizerFailed: failing,
+        spatialBackend: backend,
+      );
+      expect(find.text('均衡器 · 尚未接通'), findsNothing);
+      expect(find.text('耳机 3D · 尚未接通'), findsNothing);
+      if (failing) {
+        runtime.equalizerFailed = false;
+        backend.failing = false;
+        await _tap(tester, find.text(IkRuntimeStrings.audioApplyFailed));
+        expect(runtime.equalizerCalls, 2);
+        expect(find.text(IkRuntimeStrings.audioApplyFailed), findsNothing);
+        await _tap(tester, find.text(IkImpulseStrings.spatialRetry));
+        expect(find.text(IkImpulseStrings.spatialRetry), findsNothing);
+      }
+      await _tap(tester, find.text(QuickEqualizerPreset.clearVocal.label));
+      final saved = AudioEffectsSettings.fromJson(runtime.store.value);
+      expect(saved.equalizerEnabled, isTrue);
+      expect(saved.selectedQuickPreset, QuickEqualizerPreset.clearVocal);
+      expect(runtime.equalizerCalls, failing ? 3 : 2);
+      final selected = find.widgetWithText(
+        ListTile,
+        QuickEqualizerPreset.clearVocal.label,
+      );
+      expect(
+        find.descendant(
+          of: selected,
+          matching: find.byIcon(Icons.check_rounded),
+        ),
+        findsOneWidget,
+      );
+      await _tap(tester, find.text(IkImpulseStrings.spatialName));
+      expect(runtime.spatialSaves.last.enabled, isTrue);
+      expect(backend.applied.last.enabled, isTrue);
+      // 后端仅报告等待，不能因保存了开关便展示已处理。
+      final spatial = find.byKey(const ValueKey('ik-quick-headphones'));
+      expect(
+        find.descendant(
+          of: spatial,
+          matching: find.byIcon(Icons.check_rounded),
+        ),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  for (final scene in [
+    (name: '普通屏', size: const Size(393, 852), scale: 1.0),
+    (name: '短屏大字', size: const Size(320, 568), scale: 1.8),
+  ]) {
+    testWidgets('iOS ${scene.name} 音质、淡入和睡眠五项独立保存并在重开后恢复', (tester) async {
+      final runtime = await _openSettings(
+        tester,
+        box,
+        size: scene.size,
+        textScale: scene.scale,
+      );
+      expect(find.text('均衡器 · 尚未接通'), findsOneWidget);
+      expect(find.text('耳机 3D · 尚未接通'), findsOneWidget);
+      expect(find.text(IkWorkspaceStrings.retry), findsNothing);
+      expect(find.byType(Switch), findsNWidgets(2));
+      expect(find.byType(Slider), findsOneWidget);
+      final quality = _control(WindowsMusicStrings.playQuality, OutlinedButton);
+      await _tap(tester, quality);
+      await _tap(
+        tester,
+        find.widgetWithText(
+          MenuItemButton,
+          WindowsMusicPreferences.qualityName(AudioLevel.high),
+        ),
+      );
+      expect(runtime.preferences.value.playQuality, AudioLevel.high);
+      expect(runtime.player.qualities, [AudioLevel.high]);
+      final fade = _control(IkStrings.fade, Switch);
+      await _tap(tester, fade);
+      expect(runtime.audio.fades.last.$1, isTrue);
+      final slider = _control(IkStrings.fadeDuration, Slider);
+      await tester.ensureVisible(slider);
+      await tester.pumpAndSettle();
+      final bounds = tester.getRect(slider);
+      await tester.runAsync(() async {
+        await tester.tapAt(
+          Offset(bounds.left + bounds.width * .8, bounds.center.dy),
+        );
+        await _finishWrites(tester);
+      });
+      await tester.pumpAndSettle();
+      final changed = AudioEffectsSettings.fromJson(
+        box.get('audio_effects_settings'),
+      );
+      expect(changed.fadeDuration.inMilliseconds, greaterThan(800));
+      expect(runtime.audio.fades.last.$2, changed.fadeDuration);
+      await _tap(tester, _control(IkStrings.sleep, Switch));
+      expect(runtime.timerState.enabled, isTrue);
+      await _tap(tester, _control(IkStrings.timerDuration, OutlinedButton));
+      await _tap(
+        tester,
+        find.widgetWithText(MenuItemButton, IkWorkspaceStrings.minutes(15)),
+      );
+      expect(runtime.timerState.duration, const Duration(minutes: 15));
+      expect(runtime.timerState.remaining.inMinutes, 15);
+      final saved = AudioEffectsSettings.fromJson(
+        box.get('audio_effects_settings'),
+      );
+      expect(saved.sleepTimerEnabled, isTrue);
+      expect(saved.sleepTimerDuration, const Duration(minutes: 15));
+      expect(saved.equalizerEnabled, isTrue);
+      expect(saved.equalizerPreset, EqualizerPreset.bassBoost);
+      expect(runtime.audio.equalizerCalls, 1);
+      await _tap(tester, _control(IkStrings.sleep, Switch));
+      expect(runtime.expirations, 0);
+      expect(runtime.timerState.enabled, isFalse);
+      expect(
+        AudioEffectsSettings.fromJson(box.get('audio_effects_settings'))
+            .sleepTimerEnabled,
+        isFalse,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() async {
+        await box.close();
+        box = await Hive.openBox('settings');
+      });
+      final restored = WindowsMusicPreferences(VideoPreferences(box))..load();
+      expect(restored.value.playQuality, AudioLevel.high);
+      restored.dispose();
+      final restoredAudio = AudioEffectsSettings.fromJson(
+        box.get('audio_effects_settings'),
+      );
+      expect(restoredAudio.fadeEnabled, isTrue);
+      expect(restoredAudio.fadeDuration, changed.fadeDuration);
+      expect(restoredAudio.sleepTimerDuration, const Duration(minutes: 15));
+    });
+
+    testWidgets('iOS ${scene.name} 悬浮歌词说明无空控件，能去正在播放且保留旧偏好', (tester) async {
+      var opened = 0;
+      await _openSettings(
+        tester,
+        box,
+        section: 'lyrics',
+        size: scene.size,
+        textScale: scene.scale,
+        onOpenPlayer: () => opened++,
+      );
+      expect(find.text('iPhone 悬浮歌词尚未接通'), findsOneWidget);
+      expect(find.byType(Switch), findsNothing);
+      expect(find.byType(Slider), findsNothing);
+      expect(find.text(IkWorkspaceStrings.lyricsColor), findsNothing);
+      expect(find.text(IkWorkspaceStrings.lyricsHighlight), findsNothing);
+      await _tap(tester, find.widgetWithText(OutlinedButton, '打开正在播放'));
+      expect(opened, 1);
+      expect(box.get('floating_lyrics_settings'), oldLyrics.toJson());
+      expect(floatingCalls, 0);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('iOS 旧构造缺省不显示无回调的播放按钮', (tester) async {
+    await _openSettings(tester, box, section: 'lyrics');
+    expect(find.text('iPhone 悬浮歌词尚未接通'), findsOneWidget);
+    expect(find.text('打开正在播放'), findsNothing);
+    expect(box.get('floating_lyrics_settings'), oldLyrics.toJson());
+    expect(floatingCalls, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('iOS 音质保存失败仍有可见错误，不发布设置或切换歌曲', (tester) async {
+    final runtime = await _openSettings(tester, box, failQualitySave: true);
+    await _tap(
       tester,
-      platform: AppPlatform.android,
-      mobile: true,
-      onAudioSettings: () {},
+      _control(WindowsMusicStrings.playQuality, OutlinedButton),
     );
-    final entry = find.ancestor(
-      of: find.text(IkImpulseStrings.systemEffects),
-      matching: find.byType(ListTile),
+    await _tap(
+      tester,
+      find.widgetWithText(
+        MenuItemButton,
+        WindowsMusicPreferences.qualityName(AudioLevel.high),
+      ),
     );
-    expect(entry, findsOneWidget);
-    final tile = tester.widget<ListTile>(entry);
-    expect(tile.enabled, isTrue);
-    expect(tile.onTap, isNotNull);
-    expect(find.text(IkImpulseStrings.systemEffectsUnavailable), findsNothing);
-    expect(find.text(IkImpulseStrings.windowsSoundSettings), findsNothing);
+    expect(
+      find.text(WindowsMusicStrings.failure(DesktopFailure.saveFailed)),
+      findsOneWidget,
+    );
+    expect(runtime.preferences.value.playQuality, isNull);
+    expect(runtime.player.qualities, isEmpty);
+    expect(box.get(WindowsMusicPreferences.key), isNull);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  for (final platform in [AppPlatform.android, AppPlatform.windows]) {
+    testWidgets('${platform.name} 既有浮窗设置仍显示原控件', (tester) async {
+      await _openSettings(tester, box, section: 'lyrics', platform: platform);
+      expect(find.text('iPhone 悬浮歌词尚未接通'), findsNothing);
+      final toggle = find.byKey(const ValueKey('ik-workspace-lyrics'));
+      expect(tester.widget<Switch>(toggle).onChanged, isNotNull);
+      expect(find.text(IkWorkspaceStrings.lyricsColor), findsOneWidget);
+      expect(find.text(IkWorkspaceStrings.lyricsHighlight), findsOneWidget);
+      expect(box.get('floating_lyrics_settings'), oldLyrics.toJson());
+      expect(floatingCalls, 0);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 }
 
-Future<MemoryAudioEffectsSettingsStore> _openEffects(
+Future<_EffectsRuntime> _openEffects(
   WidgetTester tester, {
   required AppPlatform platform,
   required bool mobile,
   required VoidCallback onAudioSettings,
+  bool equalizerSupported = false,
+  bool equalizerFailed = false,
+  SpatialAudioCapable? spatialBackend,
 }) async {
   // ignore: invalid_use_of_visible_for_testing_member
   PlatformUtils.setDebugOverride(platform);
@@ -100,27 +516,26 @@ Future<MemoryAudioEffectsSettingsStore> _openEffects(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  final store = MemoryAudioEffectsSettingsStore();
-  final audio = IkAudioCoordinator(
-    setFade: (_, _) {},
-    applyEqualizer: (_) async => throw UnsupportedError('equalizer'),
-  );
-  final spatial = IkSpatialCoordinator(
-    capability: () => null,
-    initial: const SpatialSettings(),
-    save: (_) async {},
-    pollAutomatically: false,
+  final runtime = _EffectsRuntime(
+    equalizerSupported: equalizerSupported,
+    equalizerFailed: equalizerFailed,
+    spatialBackend: spatialBackend,
   );
   // 由正式协调器执行无后端分支，避免直接伪造界面期望的状态。
-  await audio.apply(const AudioEffectsSettings());
-  await spatial.initialize();
+  await runtime.initialize();
 
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
-        audioEffectsSettingsStoreProvider.overrideWithValue(store),
-        ikAudioRuntimeProvider.overrideWith((ref) => audio),
-        ikSpatialRuntimeProvider.overrideWith((ref) => spatial),
+        audioEffectsSettingsStoreProvider.overrideWithValue(runtime.store),
+        ikAudioRuntimeProvider.overrideWith((ref) {
+          ref.listen(
+            audioEffectsSettingsProvider,
+            (_, next) => runtime.audio.apply(next),
+          );
+          return runtime.audio;
+        }),
+        ikSpatialRuntimeProvider.overrideWith((ref) => runtime.spatial),
       ],
       child: MaterialApp(
         theme: ThemeData(
@@ -156,7 +571,261 @@ Future<MemoryAudioEffectsSettingsStore> _openEffects(
         : find.byTooltip(IkImpulseStrings.quickEffects),
   );
   await tester.pumpAndSettle();
-  return store;
+  return runtime;
+}
+
+class _EffectsRuntime {
+  _EffectsRuntime({
+    this.equalizerSupported = false,
+    this.equalizerFailed = false,
+    SpatialAudioCapable? spatialBackend,
+  }) {
+    audio = IkAudioCoordinator(
+      setFade: (enabled, duration) => fades.add((enabled, duration)),
+      applyEqualizer: (_) async {
+        equalizerCalls++;
+        if (!equalizerSupported) throw UnsupportedError('equalizer');
+        if (equalizerFailed) throw StateError('后端处理失败');
+      },
+    );
+    spatial = IkSpatialCoordinator(
+      capability: () => spatialBackend,
+      initial: const SpatialSettings(),
+      save: (value) async => spatialSaves.add(value),
+      pollAutomatically: false,
+    );
+  }
+  final bool equalizerSupported;
+  bool equalizerFailed;
+  int equalizerCalls = 0;
+  final fades = <(bool, Duration)>[];
+  final store = MemoryAudioEffectsSettingsStore();
+  final spatialSaves = <SpatialSettings>[];
+  late final IkAudioCoordinator audio;
+  late final IkSpatialCoordinator spatial;
+
+  Future<void> initialize([
+    AudioEffectsSettings settings = const AudioEffectsSettings(),
+  ]) async {
+    await audio.apply(settings);
+    await spatial.initialize();
+  }
+}
+
+class _SpatialBackend implements SpatialAudioCapable {
+  _SpatialBackend({required this.failing});
+  bool failing;
+  final applied = <SpatialSettings>[];
+  @override
+  Future<bool> supportsSpatialAudio() async => true;
+  @override
+  Future<void> applySpatialAudio(
+    SpatialSettings settings,
+    int requestId,
+  ) async {
+    if (failing) throw StateError('后端处理失败');
+    applied.add(settings);
+  }
+
+  @override
+  Future<SpatialProcessingReport> readSpatialAudio() async =>
+      const SpatialProcessingReport(requestId: -1, processedFrames: 0);
+}
+
+class _ImpulseBackend implements ImpulseAudioCapable, ImpulsePresetCapable {
+  int request = -1, frames = 0;
+  ImpulseSettings applied = const ImpulseSettings();
+  String? error;
+  @override
+  Future<bool> supportsImpulseAudio() async => true;
+  @override
+  Future<bool> supportsImpulsePresets() async => true;
+  @override
+  Future<void> applyImpulseAudio(
+    ImpulseSettings settings,
+    int requestId,
+  ) async {
+    applied = settings;
+    request = requestId;
+  }
+
+  @override
+  Future<ImpulseProcessingReport> readImpulseAudio() async =>
+      ImpulseProcessingReport(
+        requestId: request,
+        processedFrames: frames,
+        enabled: applied.enabled,
+        presetId: applied.presetId,
+        error: error,
+      );
+}
+
+class _SettingsRuntime {
+  _SettingsRuntime(this.preferences);
+  final WindowsMusicPreferences preferences;
+  final audio = _EffectsRuntime();
+  final player = _SettingsPlayer();
+  late SleepTimerNotifier timer;
+  late ProviderContainer container;
+  SleepTimerState get timerState => container.read(sleepTimerProvider);
+  int expirations = 0;
+}
+
+Future<_SettingsRuntime> _openSettings(
+  WidgetTester tester,
+  Box box, {
+  AppPlatform platform = AppPlatform.ios,
+  String section = 'audio',
+  Size size = const Size(393, 852),
+  double textScale = 1,
+  VoidCallback? onOpenPlayer,
+  bool failQualitySave = false,
+}) async {
+  // ignore: invalid_use_of_visible_for_testing_member
+  PlatformUtils.setDebugOverride(platform);
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  final preferences = VideoPreferences(box);
+  final unified = WindowsMusicPreferences(
+    preferences,
+    write: (value) async {
+      if (failQualitySave) throw StateError('存储不可写');
+      await box.putAll(value);
+    },
+  )..load();
+  addTearDown(unified.dispose);
+  final runtime = _SettingsRuntime(unified);
+  const initial = AudioEffectsSettings(
+    equalizerEnabled: true,
+    equalizerPreset: EqualizerPreset.bassBoost,
+  );
+  await runtime.audio.initialize(initial);
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        playerProvider.overrideWith((ref) => runtime.player),
+        audioEffectsSettingsProvider.overrideWith(
+          (ref) => IkStrictAudioSettings(
+            initial: initial,
+            write: (value) => box.put('audio_effects_settings', value),
+          ),
+        ),
+        ikAudioRuntimeProvider.overrideWith((ref) {
+          ref.listen(
+            audioEffectsSettingsProvider,
+            (_, next) => runtime.audio.audio.apply(next),
+          );
+          return runtime.audio.audio;
+        }),
+        ikSpatialRuntimeProvider.overrideWith((ref) => runtime.audio.spatial),
+        sleepTimerProvider.overrideWith((ref) {
+          final settings = ref.read(audioEffectsSettingsProvider);
+          runtime.timer = SleepTimerNotifier(
+            pausePlayback: () async => runtime.expirations++,
+            fadeOutPause: () async => runtime.expirations++,
+            persist: ({required enabled, required remaining}) => ref
+                .read(audioEffectsSettingsProvider.notifier)
+                .setSleepTimerState(enabled: enabled, remaining: remaining),
+            initialDuration: settings.sleepTimerDuration,
+          );
+          ref.listen(audioEffectsSettingsProvider, (previous, next) {
+            if (previous?.sleepTimerDuration != next.sleepTimerDuration) {
+              runtime.timer.setDuration(next.sleepTimerDuration);
+            }
+          });
+          return runtime.timer;
+        }),
+      ],
+      child: MaterialApp(
+        theme: ThemeData(
+          platform: platform == AppPlatform.ios
+              ? TargetPlatform.iOS
+              : TargetPlatform.android,
+        ),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: IkMobileScope.configured(
+            onRecent: () {},
+            compactDetails: true,
+            refinedPages: true,
+            child: IkSettingsWorkspace.mobile(
+              preferences: preferences,
+              unified: unified,
+              initialSection: section,
+              onThemeChanged: () {},
+              onAccount: (_) {},
+              onSync: (_) {},
+              onSources: () {},
+              onDirectory: () {},
+              onDownloads: () {},
+              onCache: () {},
+              onOpenPlayer: onOpenPlayer,
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  expect(tester.takeException(), isNull);
+  runtime.container = ProviderScope.containerOf(
+    tester.element(find.byType(IkSettingsWorkspace)),
+  );
+  return runtime;
+}
+
+Finder _control(String title, Type type) => find.descendant(
+  of: find.widgetWithText(IkSettingRow, title),
+  matching: find.byType(type),
+);
+
+Future<void> _finishWrites(WidgetTester tester) async {
+  await tester.pump();
+  for (var attempt = 0; attempt < 200; attempt++) {
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    await tester.pump();
+    if (find.text(IkWorkspaceStrings.busy).evaluate().isEmpty) return;
+  }
+  throw StateError('设置保存未完成');
+}
+
+Future<void> _tap(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+  await tester.runAsync(() async {
+    await tester.tap(finder);
+    await _finishWrites(tester);
+  });
+  await tester.pumpAndSettle();
+}
+
+class _SettingsPlayer extends StateNotifier<PlayerState>
+    implements PlayerNotifier {
+  _SettingsPlayer()
+    : super(
+        const PlayerState(
+          currentSong: Song(
+            id: 'quality-gate',
+            platform: PlatformType.qq,
+            name: '音质验收歌曲',
+            artists: [],
+          ),
+        ),
+      );
+  final qualities = <AudioLevel>[];
+  @override
+  Future<void> switchQuality(
+    AudioLevel quality, {
+    bool preferHighest = false,
+  }) async => qualities.add(quality);
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 void _expectDisabled(

@@ -77,6 +77,7 @@ class IkSettingsWorkspace extends ConsumerStatefulWidget {
     required this.onDirectory,
     required this.onDownloads,
     required this.onCache,
+    this.onOpenPlayer,
     this.appearance,
     this.unified,
     this.initialSection = 'audio',
@@ -101,6 +102,7 @@ class IkSettingsWorkspace extends ConsumerStatefulWidget {
     required this.onDirectory,
     required this.onDownloads,
     required this.onCache,
+    this.onOpenPlayer,
     this.appearance,
     this.unified,
     this.initialSection = 'audio',
@@ -123,6 +125,7 @@ class IkSettingsWorkspace extends ConsumerStatefulWidget {
       onDownloads,
       onCache;
   final ValueChanged<PlatformType> onAccount, onSync;
+  final VoidCallback? onOpenPlayer;
   final String? Function(PlatformType)? syncStatus;
   final Set<PlatformType> syncingPlatforms;
   final String initialSection;
@@ -711,6 +714,23 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
     }
   });
 
+  Widget _iosCapabilityNotice(String title, String message) => IkSettingCard(
+    children: [
+      Material(
+        type: MaterialType.transparency,
+        child: ListTile(
+          contentPadding: const EdgeInsets.all(16),
+          title: Text(title),
+          subtitle: Text(message),
+          trailing: const Icon(Icons.info_outline_rounded),
+          onTap: () =>
+              ScaffoldMessenger.of(context)
+                  .showSnackBar(SnackBar(content: Text(message))),
+        ),
+      ),
+    ],
+  );
+
   Widget _audio() {
     final effects = ref.watch(audioEffectsSettingsProvider),
         timer = ref.watch(sleepTimerProvider);
@@ -722,6 +742,9 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
         ? ref.watch(ikImpulseRuntimeProvider)
         : null;
     final eqAvailable = audio.status != IkAudioStatus.unsupported;
+    final iosEqUnavailable = PlatformUtils.isIos && !eqAvailable;
+    final iosSpatialUnavailable =
+        PlatformUtils.isIos && spatial.status == IkSpatialStatus.unsupported;
     final strength = _row(
       IkWorkspaceStrings.strength,
       SizedBox(
@@ -742,7 +765,9 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
           '${(spatial.desired.strength * 100).round()}%',
     );
     final effectsCards = <Widget>[
-      if (widget.alignToDesign)
+      if (iosSpatialUnavailable)
+        _iosCapabilityNotice('耳机 3D · 尚未接通', '此版本尚未接通 iPhone 耳机 3D，当前按原声播放。')
+      else if (widget.alignToDesign)
         _spatialEmphasis(spatial, spatialActions)
       else
         IkSettingCard(
@@ -827,7 +852,7 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
             key: 'systemEffects',
           ),
         _quality(false),
-        if (widget.alignToDesign) strength,
+        if (widget.alignToDesign && !iosSpatialUnavailable) strength,
         _row(
           IkStrings.fade,
           Switch(
@@ -865,67 +890,70 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
         ),
       ],
     );
-    final equalizer = IkSettingCard(
-      children: [
-        _row(
-          IkStrings.equalizer,
-          widget.alignToDesign
-              ? Wrap(
-                  spacing: 12,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    _equalizerPreset(effects, notifier, eqAvailable),
-                    _equalizerToggle(effects, notifier, eqAvailable),
-                  ],
-                )
-              : _equalizerToggle(effects, notifier, eqAvailable),
-          description: audio.message,
-          key: 'effects',
-        ),
-        if (!widget.alignToDesign)
-          _row(
-            IkWorkspaceStrings.eqPreset,
-            _equalizerPreset(effects, notifier, eqAvailable),
-          ),
-        if (widget.alignToDesign)
-          _equalizerBands(effects, notifier, eqAvailable)
-        else
-          for (final frequency in [60, 230, 910, 3600, 14000].indexed)
-            _row(
-              IkStrings.band(frequency.$2),
-              SizedBox(
-                width: 220,
-                child: Slider(
-                  value: effects.effectiveEqualizerBandGains[frequency.$1],
-                  min: -12,
-                  max: 12,
-                  divisions: 24,
-                  onChanged:
-                      eqAvailable &&
-                          effects.equalizerEnabled &&
-                          !_busy.contains('effects')
-                      ? (value) => _run(
-                          'effects',
-                          () => notifier.setEqualizerBandGain(
-                            frequency.$1,
-                            value,
-                          ),
-                        )
-                      : null,
-                ),
+    final equalizer = iosEqUnavailable
+        ? _iosCapabilityNotice('均衡器 · 尚未接通', '此版本尚未接通 iPhone 均衡器，当前按原声播放。')
+        : IkSettingCard(
+            children: [
+              _row(
+                IkStrings.equalizer,
+                widget.alignToDesign
+                    ? Wrap(
+                        spacing: 12,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          _equalizerPreset(effects, notifier, eqAvailable),
+                          _equalizerToggle(effects, notifier, eqAvailable),
+                        ],
+                      )
+                    : _equalizerToggle(effects, notifier, eqAvailable),
+                description: audio.message,
+                key: 'effects',
               ),
-              description:
-                  '${effects.effectiveEqualizerBandGains[frequency.$1].toStringAsFixed(0)} dB',
-              sliderValue: true,
-            ),
-        if (audio.status == IkAudioStatus.failed)
-          TextButton(
-            onPressed: ref.read(ikAudioRuntimeProvider.notifier).retry,
-            child: const Text(IkWorkspaceStrings.retry),
-          ),
-      ],
-    );
+              if (!widget.alignToDesign)
+                _row(
+                  IkWorkspaceStrings.eqPreset,
+                  _equalizerPreset(effects, notifier, eqAvailable),
+                ),
+              if (widget.alignToDesign)
+                _equalizerBands(effects, notifier, eqAvailable)
+              else
+                for (final frequency in [60, 230, 910, 3600, 14000].indexed)
+                  _row(
+                    IkStrings.band(frequency.$2),
+                    SizedBox(
+                      width: 220,
+                      child: Slider(
+                        value:
+                            effects.effectiveEqualizerBandGains[frequency.$1],
+                        min: -12,
+                        max: 12,
+                        divisions: 24,
+                        onChanged:
+                            eqAvailable &&
+                                effects.equalizerEnabled &&
+                                !_busy.contains('effects')
+                            ? (value) => _run(
+                                'effects',
+                                () => notifier.setEqualizerBandGain(
+                                  frequency.$1,
+                                  value,
+                                ),
+                              )
+                            : null,
+                      ),
+                    ),
+                    description:
+                        '${effects.effectiveEqualizerBandGains[frequency.$1].toStringAsFixed(0)} dB',
+                    sliderValue: true,
+                  ),
+              if (audio.status == IkAudioStatus.failed)
+                TextButton(
+                  onPressed: ref.read(ikAudioRuntimeProvider.notifier).retry,
+                  child: const Text(IkWorkspaceStrings.retry),
+                ),
+            ],
+          );
     final sleep = IkSettingCard(
       children: [
         _row(
@@ -1933,6 +1961,31 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
   }
 
   Widget _lyrics() {
+    final capability = ref.watch(ikLyricsCapabilityProvider);
+    if (PlatformUtils.isIos && !capability.supported) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _iosCapabilityNotice(
+            'iPhone 悬浮歌词尚未接通',
+            '此版本还不能在其他 App 上方显示歌词，无需寻找悬浮窗权限。',
+          ),
+          IkSettingCard(
+            children: [
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('App 内歌词可以使用。在正在播放页切换到歌词，还可调整字体、字号和颜色。'),
+              ),
+              if (widget.onOpenPlayer != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  child: _button('打开正在播放', widget.onOpenPlayer),
+                ),
+            ],
+          ),
+        ],
+      );
+    }
     if (widget.refinedLyrics && ref.watch(ikCompactLyricsEnabledProvider)) {
       return _refinedDesktopLyrics();
     }
@@ -1940,7 +1993,6 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
         notifier = ref.read(floatingLyricsProvider.notifier);
     final busy = ref.watch(ikLyricsActionProvider),
         failed = ref.watch(ikFloatingFailureProvider);
-    final capability = ref.watch(ikLyricsCapabilityProvider);
     final issue = ref.watch(ikLyricsIssueProvider);
     Widget colors(Color selected, Future<void> Function(Color) change) =>
         SizedBox(

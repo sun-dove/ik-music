@@ -221,13 +221,10 @@ void main() {
     );
     await tester.drag(scroll, const Offset(0, -3000));
     await tester.pumpAndSettle();
-    final last = find.widgetWithText(
-      ListTile,
-      IkImpulseStrings.systemEffectsUnavailable,
-    );
+    final last = find.widgetWithText(ListTile, '系统音效面板说明');
     expect(tester.getRect(sheet).bottom, 852);
     expect(tester.getRect(last).bottom, closeTo(852 - 16 - 8, .01));
-    expect(tester.widget<ListTile>(last).enabled, isFalse);
+    expect(tester.widget<ListTile>(last).enabled, isTrue);
     final settings = find.widgetWithText(
       ListTile,
       IkImpulseStrings.audioSettings,

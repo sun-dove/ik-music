@@ -66,12 +66,32 @@ class _EffectsMenu extends ConsumerWidget {
         false;
     final available = runtime != IkAudioStatus.unsupported;
     final applied = runtime == IkAudioStatus.applied;
+    final iosEqUnavailable = PlatformUtils.isIos && !available;
+    final iosSpatialUnavailable =
+        PlatformUtils.isIos && spatial.status == IkSpatialStatus.unsupported;
     // 菜单选择后会立即卸载；先取得上层 messenger 以报告异步保存错误。
     final messenger = ScaffoldMessenger.maybeOf(context);
+    final navigator = Navigator.of(context, rootNavigator: true);
     void showIssue(String message) {
       if (messenger?.mounted == true) {
         messenger!.showSnackBar(SnackBar(content: Text(message)));
       }
+    }
+
+    void explain(String title, String message) {
+      showDialog<void>(
+        context: navigator.context,
+        builder: (context) => AlertDialog(
+          title: Text(title),
+          content: Text(message),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('知道了'),
+            ),
+          ],
+        ),
+      );
     }
 
     Future<void> save(Future<void> Function() change) async {
@@ -133,21 +153,27 @@ class _EffectsMenu extends ConsumerWidget {
           trailingIcon: spatial.status == IkSpatialStatus.active
               ? const Icon(Icons.check_rounded, size: 18)
               : null,
-          onPressed: switch (spatial.status) {
-            IkSpatialStatus.failed => spatialActions.retry,
-            IkSpatialStatus.applying || IkSpatialStatus.unsupported => null,
-            _ when spatial.canEnable => () => spatialActions.setEnabled(
-              !spatial.desired.enabled,
-            ),
-            _ => null,
-          },
-          label: switch (spatial.status) {
-            IkSpatialStatus.failed => IkImpulseStrings.spatialRetry,
-            IkSpatialStatus.unsupported => IkImpulseStrings.spatialUnsupported,
-            IkSpatialStatus.waiting => IkImpulseStrings.spatialWaiting,
-            IkSpatialStatus.applying => IkImpulseStrings.spatialApplying,
-            _ => IkImpulseStrings.spatialName,
-          },
+          onPressed: iosSpatialUnavailable
+              ? () => explain('耳机 3D · 尚未接通', '此版本尚未接通 iPhone 耳机 3D，当前按原声播放。')
+              : switch (spatial.status) {
+                  IkSpatialStatus.failed => spatialActions.retry,
+                  IkSpatialStatus.applying ||
+                  IkSpatialStatus.unsupported => null,
+                  _ when spatial.canEnable => () => spatialActions.setEnabled(
+                    !spatial.desired.enabled,
+                  ),
+                  _ => null,
+                },
+          label: iosSpatialUnavailable
+              ? '耳机 3D · 尚未接通'
+              : switch (spatial.status) {
+                  IkSpatialStatus.failed => IkImpulseStrings.spatialRetry,
+                  IkSpatialStatus.unsupported =>
+                    IkImpulseStrings.spatialUnsupported,
+                  IkSpatialStatus.waiting => IkImpulseStrings.spatialWaiting,
+                  IkSpatialStatus.applying => IkImpulseStrings.spatialApplying,
+                  _ => IkImpulseStrings.spatialName,
+                },
         ),
         if (impulse != null) ...[
           Padding(
@@ -200,39 +226,49 @@ class _EffectsMenu extends ConsumerWidget {
               ),
             ),
           ),
-        entry(
-          IkImpulseStrings.disableEqualizer,
-          !settings.equalizerEnabled,
-          () => notifier.setEqualizerEnabled(false),
-        ),
-        for (final preset in QuickEqualizerPreset.values)
-          entry(
-            preset.label,
-            settings.equalizerEnabled && settings.selectedQuickPreset == preset,
-            () => notifier.setQuickEqualizerPreset(preset),
-          ),
-        if (settings.beforeQuickPreset != null)
-          entry(
-            IkImpulseStrings.restoreTuning,
-            false,
-            () => notifier.setQuickEqualizerPreset(null),
-          )
-        else
-          entry(
-            IkImpulseStrings.myTuning(settings.equalizerPreset.displayName),
-            settings.equalizerEnabled,
-            () => notifier.setEqualizerEnabled(true),
-          ),
-        if (!available || runtime == IkAudioStatus.failed)
+        if (iosEqUnavailable)
           action(
-            onPressed: available
-                ? ref.read(ikAudioRuntimeProvider.notifier).retry
-                : null,
             leadingIcon: const Icon(Icons.info_outline_rounded, size: 18),
-            label: available
-                ? IkRuntimeStrings.audioApplyFailed
-                : IkRuntimeStrings.audioUnsupported,
+            onPressed: () =>
+                explain('均衡器 · 尚未接通', '此版本尚未接通 iPhone 均衡器，当前按原声播放。'),
+            label: '均衡器 · 尚未接通',
+          )
+        else ...[
+          entry(
+            IkImpulseStrings.disableEqualizer,
+            !settings.equalizerEnabled,
+            () => notifier.setEqualizerEnabled(false),
           ),
+          for (final preset in QuickEqualizerPreset.values)
+            entry(
+              preset.label,
+              settings.equalizerEnabled &&
+                  settings.selectedQuickPreset == preset,
+              () => notifier.setQuickEqualizerPreset(preset),
+            ),
+          if (settings.beforeQuickPreset != null)
+            entry(
+              IkImpulseStrings.restoreTuning,
+              false,
+              () => notifier.setQuickEqualizerPreset(null),
+            )
+          else
+            entry(
+              IkImpulseStrings.myTuning(settings.equalizerPreset.displayName),
+              settings.equalizerEnabled,
+              () => notifier.setEqualizerEnabled(true),
+            ),
+          if (!available || runtime == IkAudioStatus.failed)
+            action(
+              onPressed: available
+                  ? ref.read(ikAudioRuntimeProvider.notifier).retry
+                  : null,
+              leadingIcon: const Icon(Icons.info_outline_rounded, size: 18),
+              label: available
+                  ? IkRuntimeStrings.audioApplyFailed
+                  : IkRuntimeStrings.audioUnsupported,
+            ),
+        ],
         const Divider(height: 8),
         action(
           leadingIcon: const Icon(Icons.tune_rounded, size: 18),
@@ -244,8 +280,9 @@ class _EffectsMenu extends ConsumerWidget {
         if (PlatformUtils.isIos)
           action(
             leadingIcon: const Icon(Icons.info_outline_rounded, size: 18),
-            onPressed: null,
-            label: IkImpulseStrings.systemEffectsUnavailable,
+            onPressed: () =>
+                explain('系统音效面板说明', 'iPhone 未提供可供 LukMusic 打开的系统音效面板。'),
+            label: '系统音效面板说明',
           )
         else if (mobile)
           action(

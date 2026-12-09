@@ -6,6 +6,7 @@ import '../l10n/ik_source_catalog_strings.dart';
 import '../l10n/video_strings.dart';
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -20,6 +21,7 @@ import '../l10n/ik_local_lx_strings.dart';
 import '../l10n/ik_alignment_strings.dart';
 import '../core/platform/platform_utils.dart';
 import '../core/share/song_actions.dart';
+import '../core/share/share_service.dart';
 import '../core/widgets/song_actions_sheet.dart';
 import '../features/discovery/presentation/providers/recommendations_provider.dart';
 import '../features/library/presentation/providers/likes_provider.dart';
@@ -2161,6 +2163,9 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
               onSources: _customSource,
               onDirectory: _directory,
               onDownloads: _downloads,
+              onOpenPlayer: ikIosUiEnabled
+                  ? () => context.push('/player')
+                  : null,
               onCache: () => context.push('/offline-cache'),
             ),
           ),
@@ -2853,10 +2858,12 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
               notifier.cancelDownload(task.id);
             },
             onPlay: _playDownload,
-            onOpenFolder: (task) => openIkDownloadFolder(
-              notifier.manager.directoryService,
-              task.filePath,
-            ),
+            onOpenFolder: (task) => ikIosUiEnabled
+                ? _iosDownloadLocation(task: task)
+                : openIkDownloadFolder(
+                    notifier.manager.directoryService,
+                    task.filePath,
+                  ),
             canResolve: _canActOnDownload,
             actionLabel: _downloadActionLabel,
           );
@@ -2919,8 +2926,104 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
   }
 
   Future<void> _directory() async {
+    if (ikIosUiEnabled) {
+      await _iosDownloadLocation();
+      return;
+    }
     final result = await DownloadDirectoryService().applySafTreeDirectory();
     if (!result.isCancelled) _notice(result.message);
+  }
+
+  Future<void> _iosDownloadLocation({DownloadTask? task}) async {
+    String directory;
+    File? file;
+    try {
+      if (task == null) {
+        final service = ref
+            .read(downloadProvider.notifier)
+            .manager
+            .directoryService;
+        directory = (await service.currentRootDirectory(create: false)).path;
+      } else {
+        final path = task.filePath;
+        if (path == null || path.trim().isEmpty || !await File(path).exists()) {
+          _notice(VideoStrings.downloadMissing);
+          return;
+        }
+        file = File(path);
+        directory = file.parent.path;
+      }
+    } catch (_) {
+      _notice('无法读取下载位置，请稍后重试');
+      return;
+    }
+    if (!mounted) return;
+    final origin = await showModalBottomSheet<Rect>(
+      context: context,
+      useRootNavigator: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheetContext) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                VideoStrings.storageLocation,
+                style: Theme.of(sheetContext).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 16),
+              if (task != null) ...[
+                Text(task.song.name),
+                const SizedBox(height: 8),
+              ],
+              SelectableText(directory),
+              const SizedBox(height: 16),
+              const Text(
+                '打开“文件”App → 浏览 → 我的 iPhone → LukMusic 查看应用文件。'
+                '下载文件默认在 downloads 文件夹，可长按文件移动或分享。',
+              ),
+              if (file != null) ...[
+                const SizedBox(height: 16),
+                Builder(
+                  builder: (buttonContext) => FilledButton.icon(
+                    onPressed: () {
+                      final box =
+                          buttonContext.findRenderObject()! as RenderBox;
+                      Navigator.of(sheetContext)
+                          .pop(box.localToGlobal(Offset.zero) & box.size);
+                    },
+                    icon: const Icon(Icons.ios_share_rounded),
+                    label: const Text('导出文件'),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: () => Navigator.of(sheetContext).pop(),
+                child: const Text('关闭'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (origin == null || file == null || !mounted) return;
+    try {
+      if (!await file.exists()) {
+        _notice(VideoStrings.downloadMissing);
+        return;
+      }
+      if (!mounted) return;
+      await ref.read(shareServiceProvider).shareFiles([
+        file.path,
+      ], origin: origin);
+    } catch (_) {
+      _notice('文件导出失败，请稍后重试');
+    }
   }
 
   Future<bool> _windowsDirectory() async {

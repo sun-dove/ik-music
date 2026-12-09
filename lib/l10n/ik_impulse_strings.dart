@@ -42,7 +42,7 @@ class IkImpulseStrings {
   static const importInvalidValues = '音效文件包含无效数值或全部静音';
   static const importMemoryUnavailable = '音效准备所需内存不足，请关闭部分音效后重试';
   static const importFailedRetry = '音效文件导入失败，请重新选择';
-  static const quickEffects = '快捷音效';
+  static const quickEffects = '常用音效';
   static const effects = '音效';
   static const saveFailed = '音效未能保存，请重试';
   static const spatialRetry = '耳机 3D 环绕 · 重试';

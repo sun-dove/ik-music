@@ -12,16 +12,30 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:mconnect/core/platform/platform_utils.dart';
+import 'package:mconnect/core/share/share_service.dart';
+import 'package:mconnect/features/auth/presentation/providers/auth_provider.dart';
+import 'package:mconnect/features/download/data/download_directory_service.dart';
+import 'package:mconnect/features/download/data/download_task_store.dart';
+import 'package:mconnect/features/download/data/repositories/download_manager.dart';
+import 'package:mconnect/features/download/domain/entities/download_task.dart';
+import 'package:mconnect/features/download/presentation/providers/download_provider.dart';
+import 'package:mconnect/features/library/presentation/providers/history_provider.dart';
 import 'package:mconnect/features/library/presentation/providers/likes_provider.dart';
+import 'package:mconnect/features/local_music/presentation/providers/local_music_provider.dart';
+import 'package:mconnect/features/offline_cache/presentation/providers/offline_cache_provider.dart';
 import 'package:mconnect/features/player/presentation/providers/player_provider.dart';
 import 'package:mconnect/features/player/presentation/providers/lyrics_provider.dart';
 import 'package:mconnect/features/player/presentation/providers/lyrics_offset_provider.dart';
+import 'package:mconnect/features/search/presentation/providers/aggregated_search_provider.dart';
+import 'package:mconnect/features/stats/presentation/providers/listening_stats_provider.dart';
 import 'package:mconnect/l10n/app_localizations.dart';
 import 'package:mconnect/l10n/ik_lyrics_style_strings.dart';
 import 'package:mconnect/l10n/ik_workspace_strings.dart';
 import 'package:mconnect/l10n/ik_source_catalog_strings.dart';
 import 'package:mconnect/l10n/ik_source_workspace_strings.dart';
 import 'package:mconnect/l10n/windows_music_strings.dart';
+import 'package:mconnect/l10n/video_strings.dart';
+import 'package:mconnect/models/audio_quality.dart';
 import 'package:mconnect/models/song.dart';
 import 'package:mconnect/models/platform_type.dart';
 import 'package:mconnect/video_app/built_in/catalog.dart';
@@ -29,7 +43,11 @@ import 'package:mconnect/video_app/built_in/catalog_coordinator.dart';
 import 'package:mconnect/video_app/built_in/catalog_panel.dart';
 import 'package:mconnect/video_app/built_in/fixed_importer.dart';
 import 'package:mconnect/video_app/built_in/managed_settings.dart';
+import 'package:mconnect/video_app/data/ik_playlist_catalog_provider.dart';
+import 'package:mconnect/video_app/data/ik_public_recommendations.dart';
+import 'package:mconnect/video_app/data/video_kugou_catalog.dart';
 import 'package:mconnect/video_app/ik/ik_controls.dart';
+import 'package:mconnect/video_app/ik/ik_audio_runtime.dart';
 import 'package:mconnect/video_app/ik/ik_settings_workspace.dart';
 import 'package:mconnect/video_app/ik/ik_player_lyrics_style.dart';
 import 'package:mconnect/video_app/ik/ik_playback_clock.dart';
@@ -45,6 +63,7 @@ import 'package:mconnect/video_app/lx_source/lx_source.dart';
 import 'package:mconnect/video_app/multi_source/multi_source_player.dart';
 import 'package:mconnect/video_app/multi_source/source_collection.dart';
 import 'package:mconnect/video_app/ui/source_manager_page.dart';
+import 'package:mconnect/video_app/video_app.dart';
 import 'package:mconnect/video_app/video_preferences.dart';
 import 'package:mconnect/video_app/windows/windows_appearance.dart';
 import 'package:mconnect/video_app/windows/windows_music_preferences.dart';
@@ -167,6 +186,280 @@ void main() {
     });
     await tester.pumpAndSettle();
   }
+
+  Future<void> showStorageApp(
+    WidgetTester tester, {
+    required _StorageDownloads downloads,
+    required _StorageShare share,
+    AppPlatform platform = AppPlatform.ios,
+    double textScale = 1,
+    Size size = const Size(393, 852),
+  }) async {
+    // ignore: invalid_use_of_visible_for_testing_member
+    PlatformUtils.setDebugOverride(platform);
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = textScale;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.runAsync(() => box.put('video.cacheInitialized', true));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authProvider.overrideWith((ref) => _StorageAuth()),
+          playerProvider.overrideWith(
+            (ref) => _UiPlayer(initial: const PlayerState()),
+          ),
+          localMusicProvider.overrideWith((ref) => _StorageLocal()),
+          likesProvider.overrideWith((ref) => _Likes()),
+          historyProvider.overrideWith((ref) => _StorageHistory()),
+          searchHistoryProvider.overrideWith((ref) => _StorageSearchHistory()),
+          listeningStatsTrackerProvider.overrideWithValue(_StorageStats()),
+          ikAudioRuntimeProvider.overrideWith(
+            (ref) => IkAudioCoordinator(
+              setFade: (_, _) {},
+              applyEqualizer: (_) async {},
+            ),
+          ),
+          offlineCacheSettingsProvider.overrideWith((ref) => _StorageCache()),
+          downloadProvider.overrideWith((ref) => downloads),
+          shareServiceProvider.overrideWithValue(ShareService(share)),
+          ikPlaylistCatalogProvider.overrideWith(
+            (ref, platform) => _StorageCatalog(),
+          ),
+          ikDiscoveryRadiosProvider.overrideWith((ref) async => []),
+        ],
+        child: VideoMusicApp.mobile(
+          preferences: preferences,
+          unifiedPreferences: unified,
+          catalog: _StorageVideoCatalog(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('ik-mobile-settings')));
+    await tester.pumpAndSettle();
+    await tap(
+      tester,
+      find.byKey(const ValueKey('ik-mobile-settings-downloads')),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  }
+
+  testWidgets('iPhone 存储位置显示实际目录且不调用 Android SAF', (tester) async {
+    final store = _StorageDirectoryStore();
+    final service = DownloadDirectoryService(
+      store: store,
+      defaultRootProvider: () async => root,
+    );
+    final downloads = _StorageDownloads(service);
+    final share = _StorageShare();
+    var safCalls = 0;
+    const saf = MethodChannel('com.mconnect.mconnect/saf_tree');
+    messenger.setMockMethodCallHandler(saf, (_) async {
+      safCalls++;
+      throw PlatformException(code: 'unsupported');
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(saf, null));
+    await showStorageApp(tester, downloads: downloads, share: share);
+    await tap(tester, find.text(VideoStrings.storageLocation));
+    expect(safCalls, 0);
+    expect(find.text(p.join(root.path, 'downloads')), findsOneWidget);
+    expect(find.textContaining('我的 iPhone'), findsOneWidget);
+    expect(find.text('导出文件'), findsNothing);
+    await tap(tester, find.text('关闭'));
+    expect(store.writes, 0);
+    expect(share.files, isEmpty);
+    expect(
+      await tester.runAsync(
+        () => Directory(p.join(root.path, 'downloads')).exists(),
+      ),
+      isFalse,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  Future<void> openCompletedDownloads(WidgetTester tester) async {
+    await tap(tester, find.text(VideoStrings.downloadManagement).last);
+    await tap(
+      tester,
+      find.byKey(const ValueKey('ik-downloads-group-completed')),
+    );
+  }
+
+  testWidgets('iPhone 存储目录读取失败可见，重试显示原有实际目录且不迁移', (tester) async {
+    final store = _StorageDirectoryStore()
+      ..path = p.join(root.path, '用户原有下载')
+      ..error = const FileSystemException('read denied');
+    final downloads = _StorageDownloads(DownloadDirectoryService(store: store));
+    await showStorageApp(tester, downloads: downloads, share: _StorageShare());
+    await tap(tester, find.text(VideoStrings.storageLocation));
+    expect(find.text('无法读取下载位置，请稍后重试'), findsOneWidget);
+    expect(find.byType(BottomSheet), findsNothing);
+    store.error = null;
+    await tap(tester, find.text(VideoStrings.storageLocation));
+    expect(find.text(store.path!), findsOneWidget);
+    await tap(tester, find.text('关闭'));
+    expect(store.writes, 0);
+    expect(
+      await tester.runAsync(() => Directory(store.path!).exists()),
+      isFalse,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  for (final scene in [
+    (name: '普通屏', size: const Size(393, 852), scale: 1.0),
+    (name: '短屏大字', size: const Size(320, 568), scale: 1.8),
+  ]) {
+    testWidgets('iPhone ${scene.name} 下载存储展示真实文件位置，关闭与导出不改任务', (tester) async {
+      final file = File(p.join(root.path, '旧下载', '本地歌曲.mp3'));
+      await tester.runAsync(() async {
+        await file.parent.create();
+        await file.writeAsBytes([1, 2, 3, 4]);
+      });
+      final task = _storageTask(file.path);
+      final store = _StorageDirectoryStore()..path = p.join(root.path, '新下载');
+      final downloads = _StorageDownloads(
+        DownloadDirectoryService(store: store),
+        tasks: [task],
+      );
+      final share = _StorageShare();
+      var fileOpenerCalls = 0;
+      const fileOpener = MethodChannel('com.mconnect.mconnect/file_opener');
+      messenger.setMockMethodCallHandler(fileOpener, (_) async {
+        fileOpenerCalls++;
+        throw PlatformException(code: 'unsupported');
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(fileOpener, null));
+      await showStorageApp(
+        tester,
+        downloads: downloads,
+        share: share,
+        size: scene.size,
+        textScale: scene.scale,
+      );
+      await openCompletedDownloads(tester);
+      final open = find.byKey(ValueKey('ik-download-folder-${task.id}'));
+      await tap(tester, open);
+      expect(find.text(file.parent.path), findsOneWidget);
+      expect(find.text(store.path!), findsNothing);
+      await tap(tester, find.text('关闭'));
+      expect(share.files, isEmpty);
+      await tap(tester, open);
+      await tap(tester, find.text('导出文件'));
+      expect(share.files, [
+        [file.path],
+      ]);
+      expect(share.origin, isNotNull);
+      expect(share.origin!.width, greaterThan(0));
+      expect(share.origin!.height, greaterThan(0));
+      expect(fileOpenerCalls, 0);
+      expect(store.writes, 0);
+      expect(downloads.currentTasks.single, same(task));
+      expect(await tester.runAsync(file.readAsBytes), [1, 2, 3, 4]);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('iPhone 下载存储缺失文件与导出失败可见且不假报成功', (tester) async {
+    final file = File(p.join(root.path, '下载歌曲.mp3'));
+    final task = _storageTask(file.path);
+    final share = _StorageShare();
+    final downloads = _StorageDownloads(
+      DownloadDirectoryService(store: _StorageDirectoryStore()),
+      tasks: [task],
+    );
+    await showStorageApp(tester, downloads: downloads, share: share);
+    await openCompletedDownloads(tester);
+    final open = find.byKey(ValueKey('ik-download-folder-${task.id}'));
+    await tap(tester, open);
+    expect(find.text(VideoStrings.downloadMissing), findsOneWidget);
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(share.files, isEmpty);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => file.writeAsBytes([1, 2, 3, 4]));
+    await tap(tester, open);
+    await tester.runAsync(file.delete);
+    await tap(tester, find.text('导出文件'));
+    expect(find.text(VideoStrings.downloadMissing), findsOneWidget);
+    expect(share.files, isEmpty);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => file.writeAsBytes([1, 2, 3, 4]));
+    share.error = PlatformException(code: 'unavailable');
+    await tap(tester, open);
+    await tap(tester, find.text('导出文件'));
+    expect(find.text('文件导出失败，请稍后重试'), findsOneWidget);
+    expect(share.files, isEmpty);
+    expect(downloads.currentTasks.single, same(task));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Android 存储仍用 SAF，下载目录仍用既有文件通道', (tester) async {
+    final task = _storageTask('/storage/emulated/0/Download/LukMusic.mp3');
+    final downloads = _StorageDownloads(
+      DownloadDirectoryService(store: _StorageDirectoryStore()),
+      tasks: [task],
+    );
+    final share = _StorageShare();
+    final safCalls = <MethodCall>[];
+    final openerCalls = <MethodCall>[];
+    const saf = MethodChannel('com.mconnect.mconnect/saf_tree');
+    const opener = MethodChannel('com.mconnect.mconnect/file_opener');
+    messenger.setMockMethodCallHandler(saf, (call) async {
+      safCalls.add(call);
+      return null;
+    });
+    messenger.setMockMethodCallHandler(opener, (call) async {
+      openerCalls.add(call);
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(saf, null);
+      messenger.setMockMethodCallHandler(opener, null);
+    });
+    await showStorageApp(
+      tester,
+      downloads: downloads,
+      share: share,
+      platform: AppPlatform.android,
+    );
+    await tap(tester, find.text(VideoStrings.storageLocation).last);
+    expect(safCalls.map((call) => call.method), ['pickDirectory']);
+    expect(find.byType(BottomSheet), findsNothing);
+    await openCompletedDownloads(tester);
+    await tap(tester, find.byKey(ValueKey('ik-download-folder-${task.id}')));
+    expect(openerCalls.single.method, 'openFolder');
+    expect(openerCalls.single.arguments, '/storage/emulated/0/Download');
+    expect(share.files, isEmpty);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('iPhone 歌词说明的生产接线进入现有正在播放页', (tester) async {
+    await showStorageApp(
+      tester,
+      downloads: _StorageDownloads(
+        DownloadDirectoryService(store: _StorageDirectoryStore()),
+      ),
+      share: _StorageShare(),
+    );
+    await tester.tap(find.byType(BackButton).last);
+    await tester.pumpAndSettle();
+    await tap(tester, find.byKey(const ValueKey('ik-mobile-settings-lyrics')));
+    await tap(tester, find.text('打开正在播放'));
+    expect(find.byType(IkMobilePlayerPage), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   test('iOS 字体只列随包 PingFang 和已导入字体，缺省字体可恢复', () async {
     final fonts = IkMobileLyricFonts(box);
@@ -981,7 +1274,146 @@ PlayerState _transportState({String? error}) {
 class _Likes extends StateNotifier<LikesState> implements LikesNotifier {
   _Likes() : super(const LikesState());
   @override
+  Future<void> loadAllLikes() async {}
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _StorageAuth extends StateNotifier<AuthState> implements AuthNotifier {
+  _StorageAuth() : super(const AuthState());
+  @override
+  Future<void> init() async {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _StorageLocal extends StateNotifier<LocalMusicState>
+    implements LocalMusicNotifier {
+  _StorageLocal() : super(const LocalMusicState());
+  @override
+  Future<void> initialize() async {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _StorageHistory extends StateNotifier<HistoryState>
+    implements HistoryNotifier {
+  _StorageHistory() : super(const HistoryState());
+  @override
+  Future<void> loadAllHistory() async {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _StorageStats implements ListeningStatsTracker {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _StorageSearchHistory extends StateNotifier<List<String>>
+    implements SearchHistoryNotifier {
+  _StorageSearchHistory() : super(const []);
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _StorageCache extends StateNotifier<OfflineCacheSettings>
+    implements OfflineCacheSettingsNotifier {
+  _StorageCache() : super(const OfflineCacheSettings());
+  @override
+  Future<void> get ready async {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _StorageCatalog extends StateNotifier<IkPlaylistCatalogState>
+    implements IkPlaylistCatalogNotifier {
+  _StorageCatalog() : super(const IkPlaylistCatalogState(initialized: true));
+  @override
+  Future<void> refresh() async {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _StorageVideoCatalog extends ExpandedVideoCatalog {
+  @override
+  Future<List<String>> hotSearch() async => [];
+}
+
+class _StorageDownloads extends DownloadNotifier {
+  _StorageDownloads(
+    DownloadDirectoryService service, {
+    List<DownloadTask> tasks = const [],
+  }) : super(
+         manager: DownloadManager(directoryService: service),
+         initialState: DownloadState(tasks: tasks),
+         taskStore: const NoopDownloadTaskStore(),
+       );
+
+  List<DownloadTask> get currentTasks => state.tasks;
+
+  @override
+  Future<int> refreshCacheUsage() async => 0;
+}
+
+DownloadTask _storageTask(String path) => DownloadTask(
+  id: 'storage-gate',
+  song: const Song(
+    id: 'storage-gate',
+    platform: PlatformType.netease,
+    name: '下载歌曲',
+    artists: [],
+  ),
+  quality: AudioLevel.low,
+  status: DownloadStatus.completed,
+  filePath: path,
+  createdAt: DateTime(2026, 12, 9),
+);
+
+class _StorageDirectoryStore implements DownloadDirectoryStore {
+  String? path;
+  var writes = 0;
+  Object? error;
+  @override
+  Future<String?> readCustomRootPath() async {
+    if (error case final failure?) throw failure;
+    return path;
+  }
+
+  @override
+  Future<void> saveCustomRootPath(String value) async {
+    writes++;
+    path = value;
+  }
+
+  @override
+  Future<void> clearCustomRootPath() async {
+    writes++;
+    path = null;
+  }
+}
+
+class _StorageShare implements ShareChannel {
+  final files = <List<String>>[];
+  Object? error;
+  Rect? origin;
+
+  @override
+  Future<void> shareFiles(
+    List<String> paths, {
+    String? subject,
+    String? text,
+    Rect? origin,
+  }) async {
+    if (error case final failure?) throw failure;
+    files.add(paths);
+    this.origin = origin;
+  }
+
+  @override
+  Future<void> shareText(String text, {String? subject, Rect? origin}) async {
+    throw StateError('文件导出不得退化为分享路径文本');
+  }
 }
 
 class _Paths extends PathProviderPlatform {
@@ -989,6 +1421,8 @@ class _Paths extends PathProviderPlatform {
   final String root;
   @override
   Future<String?> getApplicationSupportPath() async => root;
+  @override
+  Future<String?> getApplicationDocumentsPath() async => root;
   @override
   Future<String?> getTemporaryPath() async => root;
 }

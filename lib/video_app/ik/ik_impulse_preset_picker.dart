@@ -110,15 +110,17 @@ class _IkImpulsePresetPickerState extends ConsumerState<IkImpulsePresetPicker> {
               ),
             ],
           ),
-          const SizedBox(height: 4),
-          Text(
-            state.status == IkImpulseStatus.applying
-                ? IkImpulseStrings.preparing
-                : state.message.isEmpty
-                ? IkStrings.close
-                : state.message,
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
+          if (state.status != IkImpulseStatus.active) ...[
+            const SizedBox(height: 4),
+            Text(
+              state.status == IkImpulseStatus.applying
+                  ? IkImpulseStrings.preparing
+                  : state.message.isEmpty
+                  ? IkStrings.close
+                  : state.message,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
           if (state.status == IkImpulseStatus.failed)
             TextButton(
               onPressed: actions.retry,
