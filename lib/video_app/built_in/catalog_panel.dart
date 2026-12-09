@@ -110,6 +110,7 @@ class IkSourceCatalogPanel extends ConsumerWidget {
           ],
           for (final item in coordinator.items)
             Card(
+              key: PageStorageKey('ik-catalog-item-${item.entry.sourceKey}'),
               margin: const EdgeInsets.symmetric(vertical: 4),
               child: ExpansionTile(
                 key: ValueKey('ik-catalog-${item.entry.sourceKey}'),
@@ -157,6 +158,7 @@ class IkSourceCatalogPanel extends ConsumerWidget {
                       item.entry.path,
                       item.entry.contentSha256,
                     ),
+                    key: const PageStorageKey('ik-catalog-fixed-version'),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                   if (coordinator

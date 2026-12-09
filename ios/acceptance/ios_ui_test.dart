@@ -16,6 +16,7 @@ import 'package:mconnect/features/library/presentation/providers/likes_provider.
 import 'package:mconnect/features/player/presentation/providers/player_provider.dart';
 import 'package:mconnect/features/player/presentation/providers/lyrics_provider.dart';
 import 'package:mconnect/features/player/presentation/providers/lyrics_offset_provider.dart';
+import 'package:mconnect/l10n/app_localizations.dart';
 import 'package:mconnect/l10n/ik_lyrics_style_strings.dart';
 import 'package:mconnect/l10n/ik_workspace_strings.dart';
 import 'package:mconnect/l10n/ik_source_catalog_strings.dart';
@@ -34,6 +35,7 @@ import 'package:mconnect/video_app/ik/ik_player_lyrics_style.dart';
 import 'package:mconnect/video_app/ik/ik_playback_clock.dart';
 import 'package:mconnect/video_app/ik/ik_lyrics_style_panel.dart';
 import 'package:mconnect/video_app/ik/ik_theme.dart';
+import 'package:mconnect/video_app/ik/ik_workspace_navigation.dart';
 import 'package:mconnect/video_app/ik/mobile/ik_mobile_lyric_fonts.dart';
 import 'package:mconnect/video_app/ik/mobile/ik_mobile_scope.dart';
 import 'package:mconnect/video_app/ik/mobile/ik_mobile_playback.dart';
@@ -568,6 +570,172 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
+
+  for (final platform in [
+    AppPlatform.ios,
+    AppPlatform.android,
+    AppPlatform.windows,
+  ]) {
+    testWidgets('${platform.name} 音源目录逐项展开及六音收起重开无灰块', (tester) async {
+      // 真实场景：目录路由展开许可说明和固定版本，再返回并重进目录。
+      // 使用真实目录全部条目；移动端保留外层滚动视图的 PageStorageKey。
+      // ignore: invalid_use_of_visible_for_testing_member
+      PlatformUtils.setDebugOverride(platform);
+      final mobile = platform != AppPlatform.windows;
+      tester.view.physicalSize = mobile
+          ? const Size(393, 852)
+          : const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final catalog = IkSourceCatalog.fromJson(
+        jsonDecode(
+          File('assets/source-catalog/pdone-v1.json').readAsStringSync(),
+        ) as Map<String, dynamic>,
+      );
+      final settings = IkManagedSourceSettings(preferences)..load();
+      addTearDown(settings.dispose);
+      final importer = IkFixedSourceImporter(engine: _Engine());
+      addTearDown(importer.dispose);
+      final coordinator = IkSourceCatalogCoordinator(
+        catalog: catalog,
+        settings: settings,
+        importer: importer,
+        runtimeId: '${platform.name}-lx3',
+      );
+      addTearDown(coordinator.dispose);
+      Widget workspace(String section) => mobile
+          ? IkSettingsWorkspace.mobile(
+              preferences: preferences,
+              appearance: appearance,
+              unified: unified,
+              initialSection: section,
+              onThemeChanged: () {},
+              onAccount: (_) {},
+              onSync: (_) {},
+              onSources: () {},
+              onDirectory: () {},
+              onDownloads: () {},
+              onCache: () {},
+            )
+          : IkSettingsWorkspace(
+              preferences: preferences,
+              appearance: appearance,
+              unified: unified,
+              initialSection: section,
+              alignToDesign: true,
+              fixedNavigation: true,
+              onThemeChanged: () {},
+              onAccount: (_) {},
+              onSync: (_) {},
+              onSources: () {},
+              onDirectory: () {},
+              onDownloads: () {},
+              onCache: () {},
+            );
+      final router = createIkRefinedWorkspaceRouter(
+        navigatorKey: GlobalKey<NavigatorState>(),
+        workspace: (_, child, _) => Overlay.wrap(child: child),
+        player: (_) => const SizedBox(),
+        settings: (_, section) => Scaffold(
+          appBar: AppBar(leading: const BackButton()),
+          body: mobile
+              ? SafeArea(top: false, child: workspace(section))
+              : workspace(section),
+        ),
+      );
+      addTearDown(router.dispose);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [ikSourceCatalogProvider.overrideWithValue(coordinator)],
+          child: MaterialApp.router(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: const [Locale('zh')],
+            theme: ThemeData(
+              platform: switch (platform) {
+                AppPlatform.ios => TargetPlatform.iOS,
+                AppPlatform.android => TargetPlatform.android,
+                _ => TargetPlatform.windows,
+              },
+            ),
+            routerConfig: router,
+            builder: (_, child) => mobile
+                ? IkMobileScope.configured(
+                    onRecent: () {},
+                    compactDetails: true,
+                    refinedPages: true,
+                    child: child!,
+                  )
+                : child!,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> openDirectory() async {
+        unawaited(router.push<void>('/settings/sources'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(
+          find.byType(ExpansionTile),
+          findsNWidgets(catalog.entries.length),
+        );
+      }
+
+      Future<void> expandAndCollapse(IkCatalogEntry entry) async {
+        final tile = find.byKey(ValueKey('ik-catalog-${entry.sourceKey}'));
+        final title = find.descendant(
+          of: tile,
+          matching: find.text(entry.displayName),
+        );
+        final version = find.descendant(
+          of: tile,
+          matching: find.widgetWithText(
+            SelectableText,
+            IkSourceCatalogStrings.fixedVersion(
+              entry.path,
+              entry.contentSha256,
+            ),
+          ),
+        );
+        Future<void> toggle() async {
+          await tester.ensureVisible(title);
+          await tester.pumpAndSettle();
+          await tester.tap(title);
+          await tester.pumpAndSettle();
+        }
+
+        await toggle();
+        expect(tester.takeException(), isNull, reason: entry.displayName);
+        expect(find.byType(ErrorWidget), findsNothing);
+        expect(
+          find.descendant(of: tile, matching: find.text(entry.licenseNote)),
+          findsOneWidget,
+        );
+        expect(version, findsOneWidget);
+        await tester.ensureVisible(version);
+        await tester.pumpAndSettle();
+        expect(tester.getSize(version).height, greaterThan(0));
+        expect(tester.takeException(), isNull, reason: entry.displayName);
+        await toggle();
+        expect(tester.takeException(), isNull, reason: entry.displayName);
+        expect(version, findsNothing);
+      }
+
+      await openDirectory();
+      final sixyin = catalog.entries.singleWhere(
+        (entry) => entry.sourceKey == 'pdone:sixyin',
+      );
+      await expandAndCollapse(sixyin);
+      for (final entry in catalog.entries) {
+        await expandAndCollapse(entry);
+      }
+      router.pop();
+      await tester.pumpAndSettle();
+      await openDirectory();
+      await expandAndCollapse(sixyin);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 
   testWidgets('准备期间草稿不被覆盖，失败可重试，退出后在播放边界发布且重进一致', (tester) async {
     const script = '// iOS catalog acceptance';
