@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
@@ -120,6 +121,209 @@ String sourcePlaybackAudioContainer(List<int> bytes) {
   return 'unknown';
 }
 
+/// 只记录固定容器标识；未知正文不保存原字节、文本或任意十六进制。
+Map<String, Object?> sourcePlaybackMediaHeader(List<int> input) {
+  final bytes = input.take(8192).toList();
+  final result = <String, Object?>{
+    'headerBytes': bytes.length,
+    'container': sourcePlaybackAudioContainer(bytes),
+  };
+  int uint32(int offset) =>
+      (bytes[offset] << 24) |
+      (bytes[offset + 1] << 16) |
+      (bytes[offset + 2] << 8) |
+      bytes[offset + 3];
+  String token(int offset) =>
+      String.fromCharCodes(bytes.sublist(offset, offset + 4));
+  if (bytes.length < 16 || token(4) != 'ftyp') return result;
+  final size = uint32(0);
+  if (size < 16 || size > bytes.length || (size - 16) % 4 != 0) return result;
+  const brands = {
+    'M4A ',
+    'M4B ',
+    'isom',
+    'iso2',
+    'iso3',
+    'iso4',
+    'iso5',
+    'iso6',
+    'iso8',
+    'mp41',
+    'mp42',
+    'dash',
+    'qt  ',
+    'avc1',
+    'MSNV',
+    '3gp4',
+    '3gp5',
+    '3gp6',
+  };
+  final compatible = <String>{};
+  var otherBrands = 0;
+  for (var offset = 16; offset < size; offset += 4) {
+    final brand = token(offset);
+    if (brands.contains(brand)) {
+      compatible.add(brand);
+    } else {
+      otherBrands++;
+    }
+  }
+  var audioHandler = false, videoHandler = false;
+  void scan(int start, int end, int depth) {
+    for (var offset = start; offset + 8 <= end;) {
+      final boxSize = uint32(offset);
+      if (boxSize < 8) break;
+      final type = token(offset + 4);
+      final boxEnd = offset + boxSize;
+      final availableEnd = boxEnd < end ? boxEnd : end;
+      if (depth < 3 && type == ['moov', 'trak', 'mdia'][depth]) {
+        scan(offset + 8, availableEnd, depth + 1);
+      } else if (depth == 3 &&
+          type == 'hdlr' &&
+          boxSize >= 20 &&
+          offset + 20 <= availableEnd) {
+        audioHandler |= token(offset + 16) == 'soun';
+        videoHandler |= token(offset + 16) == 'vide';
+      }
+      if (boxEnd > end) break;
+      offset = boxEnd;
+    }
+  }
+
+  scan(size, bytes.length, 0);
+  result.addAll({
+    'isoBmff': true,
+    'majorBrand': brands.contains(token(8)) ? token(8) : 'other',
+    'compatibleBrands': compatible.toList(),
+    'otherCompatibleBrands': otherBrands,
+    'audioHandlerInPrefix': audioHandler,
+    'videoHandlerInPrefix': videoHandler,
+  });
+  return result;
+}
+
+/// 仅验收使用：探测阶段的 DNS/TLS 错误不能误称为音频解码失败。
+String sourcePlaybackAudioErrorCode(String stage, Object error) {
+  if (error is LxSourceException) return error.code;
+  if (error is TimeoutException) return 'timeout';
+  if (stage != 'mediaProbe') return 'audioBackend';
+  final details = lxDiagnosticFailure(error);
+  if (details['reason'] == 'non_public_dns') return 'mediaDnsPolicy';
+  if (details['errorKind'] == 'socket' &&
+      [11001, 11002].contains(details['osCode'])) {
+    return 'mediaDns';
+  }
+  if (['tls', 'tlsHandshake'].contains(details['errorKind'])) return 'mediaTls';
+  if (details['errorKind'] == 'socket') return 'mediaNetwork';
+  if (error is DioException) {
+    return switch (error.type) {
+      DioExceptionType.connectionTimeout ||
+      DioExceptionType.sendTimeout ||
+      DioExceptionType.receiveTimeout => 'timeout',
+      DioExceptionType.badCertificate => 'mediaTls',
+      DioExceptionType.badResponse => 'mediaHttp',
+      DioExceptionType.cancel => 'mediaProbeCancelled',
+      _ => 'mediaNetwork',
+    };
+  }
+  return 'mediaProbe';
+}
+
+/// 每项异步操作保留独立诊断作用域，迟到事件不会误归给下一候选。
+class SourcePlaybackDiagnostics {
+  final _scope = Object();
+
+  Future<T> capture<T>(
+    List<Map<String, Object?>> events,
+    Future<T> Function() operation,
+  ) => runZoned(operation, zoneValues: {_scope: events});
+
+  void record(String event, Map<String, Object?> fields) {
+    final events = Zone.current[_scope] as List<Map<String, Object?>>?;
+    if (events == null ||
+        !const {
+          'runtime.http.begin',
+          'runtime.http.completed',
+          'runtime.http.failed',
+          'runtime.http.rejected',
+          'metadata.completed',
+          'metadata.failed',
+          'media.probe.begin',
+          'media.probe.response',
+          'media.probe.failed',
+        }.contains(event)) {
+      return;
+    }
+    final safe = <String, Object?>{'event': event};
+    final host = fields['host'];
+    if (host is String && host.isNotEmpty && host.length <= 253) {
+      safe['hostSha256'] = sha256
+          .convert(utf8.encode(host.toLowerCase()))
+          .toString();
+    }
+    const tokens = {
+      'phase': {'initialize', 'musicUrl', 'mediaProbe'},
+      'platform': {'tx', 'wy', 'kg'},
+      'method': {'GET', 'POST', 'HEAD'},
+      'errorKind': {
+        'http',
+        'source',
+        'tlsHandshake',
+        'tls',
+        'socket',
+        'timeout',
+        'format',
+        'unknown',
+      },
+      'reason': {
+        'non_public_dns',
+        'invalid_connection_uri',
+        'https_required',
+        'unsupported_request',
+        'request_size',
+        'response_size',
+        'cancelled',
+      },
+    };
+    for (final field in tokens.entries) {
+      if (field.value.contains(fields[field.key])) {
+        safe[field.key] = fields[field.key];
+      }
+    }
+    if (DioExceptionType.values.any((e) => e.name == fields['dioType'])) {
+      safe['dioType'] = fields['dioType'];
+    }
+    if (fields['errorCode'] case final String code
+        when RegExp(r'^[a-zA-Z][a-zA-Z0-9_]{0,63}$').hasMatch(code)) {
+      safe['errorCode'] = code;
+    }
+    for (final key in ['httpStatus', 'bytes', 'osCode', 'fieldCount']) {
+      if (fields[key] is int) safe[key] = fields[key];
+    }
+    events.add(safe);
+  }
+
+  Future<Map<String, dynamic>> metadata(
+    String platform,
+    Future<Map<String, dynamic>> Function() load,
+  ) async {
+    try {
+      final result = await load();
+      record('metadata.completed', {
+        'platform': platform,
+        'fieldCount': result.length,
+      });
+      return result;
+    } catch (error) {
+      record('metadata.failed', {
+        'platform': platform,
+        ...lxDiagnosticFailure(error),
+      });
+      rethrow;
+    }
+  }
+}
+
 class SourcePlaybackPlan {
   const SourcePlaybackPlan(this.runId, this.expectedSourceHashes, this.samples);
 
@@ -172,6 +376,7 @@ class SourcePlaybackEvidence {
     required this.pauseDriftMs,
     required this.resumeAdvanceMs,
     required this.mediaIdentityMatched,
+    this.mediaHeader = const {},
   });
   final String container;
   final int headerBytes,
@@ -180,6 +385,7 @@ class SourcePlaybackEvidence {
       pauseDriftMs,
       resumeAdvanceMs;
   final bool mediaIdentityMatched;
+  final Map<String, Object?> mediaHeader;
 
   bool get transportPassed =>
       mediaIdentityMatched &&
@@ -204,12 +410,18 @@ class SourcePlaybackEvidence {
     'nativePcmEvidence': 'unknown',
     'humanListening': 'unknown',
     'transportPassed': transportPassed,
+    if (mediaHeader.isNotEmpty) 'mediaHeader': mediaHeader,
   };
 }
 
 class SourcePlaybackGate {
-  const SourcePlaybackGate({required this.engine, required this.playAudio});
+  const SourcePlaybackGate({
+    required this.engine,
+    required this.playAudio,
+    this.diagnostics,
+  });
   final LxSourceEngine engine;
+  final SourcePlaybackDiagnostics? diagnostics;
   final Future<SourcePlaybackEvidence> Function(Uri, SourcePlaybackSample)
   playAudio;
 
@@ -259,7 +471,16 @@ class SourcePlaybackGate {
           final script = raw.replaceFirst(RegExp('^\uFEFF'), '');
           phase = 'initialization';
           onStage?.call(source.sourceKey, phase);
-          final declared = await engine.inspect(script, cancelToken: token);
+          final initializationDiagnostics = <Map<String, Object?>>[];
+          if (diagnostics != null) {
+            result['initializationDiagnostics'] = initializationDiagnostics;
+          }
+          final declared =
+              await (diagnostics?.capture(
+                    initializationDiagnostics,
+                    () => engine.inspect(script, cancelToken: token),
+                  ) ??
+                  engine.inspect(script, cancelToken: token));
           if (!declared.values.any((e) => e.isNotEmpty)) {
             throw const LxSourceException('platform', '没有应用支持的平台');
           }
@@ -319,6 +540,23 @@ class SourcePlaybackGate {
   }
 
   Future<Map<String, Object?>> _sample(
+    SourcePlaybackCandidate source,
+    LxSourceConfig config,
+    SourcePlaybackSample sample,
+    String quality,
+  ) async {
+    final events = <Map<String, Object?>>[];
+    final result =
+        await (diagnostics?.capture(
+              events,
+              () => _sampleResult(source, config, sample, quality),
+            ) ??
+            _sampleResult(source, config, sample, quality));
+    if (diagnostics != null) result['diagnostics'] = events;
+    return result;
+  }
+
+  Future<Map<String, Object?>> _sampleResult(
     SourcePlaybackCandidate source,
     LxSourceConfig config,
     SourcePlaybackSample sample,

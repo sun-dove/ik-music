@@ -173,16 +173,26 @@ Future<void> _run() async {
               ? const IosLxSandbox()
               : const MethodChannelLxSandbox()
         : IkCatalogSandbox(IkSerializedWindowsLxSandbox(windows));
-    final engine = LxSourceRuntimeV3(
-      sandbox: sandbox,
-      dio: sourceDio,
-      environment: Platform.isWindows ? 'desktop' : 'mobile',
-      qqInfoCancellable: (id, token) => qqApi.withCancellation(
-        token,
-        () async => (await qqApi.ensureMetadata(id))?.lxInfo ?? {},
-      ),
-      kugouInfo: kugouCatalog.musicInfo,
-    )..enablePlaybackHttpClassification();
+    final diagnostics = SourcePlaybackDiagnostics();
+    final engine =
+        LxSourceRuntimeV3(
+            sandbox: sandbox,
+            dio: sourceDio,
+            environment: Platform.isWindows ? 'desktop' : 'mobile',
+            qqInfoCancellable: (id, token) => diagnostics.metadata(
+              'tx',
+              () => qqApi.withCancellation(
+                token,
+                () async => (await qqApi.ensureMetadata(id))?.lxInfo ?? {},
+              ),
+            ),
+            kugouInfo: (id, token) => diagnostics.metadata(
+              'kg',
+              () => kugouCatalog.musicInfo(id, token),
+            ),
+          )
+          ..enablePlaybackHttpClassification()
+          ..enableNetworkDiagnostics(diagnostics.record);
     if (Platform.isAndroid) {
       await AudioServicePlayerController.instance.setAllowConcurrentPlayback(
         false,
@@ -207,7 +217,11 @@ Future<void> _run() async {
       'networkPolicy': 'existing_https_public_dns',
       'humanListening': 'unknown',
     });
-    await SourcePlaybackGate(engine: engine, playAudio: _playAudio).run(
+    await SourcePlaybackGate(
+      engine: engine,
+      diagnostics: diagnostics,
+      playAudio: (uri, sample) => _playAudio(uri, sample, diagnostics),
+    ).run(
       candidates: candidates,
       plan: plan,
       onStage: (source, phase) => _status.value =
@@ -287,6 +301,7 @@ Future<void> _run() async {
 Future<SourcePlaybackEvidence> _playAudio(
   Uri uri,
   SourcePlaybackSample sample,
+  SourcePlaybackDiagnostics diagnostics,
 ) async {
   final evidence = <String, Object?>{};
   var stage = 'mediaProbe';
@@ -296,11 +311,12 @@ Future<SourcePlaybackEvidence> _playAudio(
   Duration duration = Duration.zero;
   just_audio.ProcessingState? processingState;
   try {
-    final probe = await _probeAudio(uri);
+    final probe = await _probeAudio(uri, diagnostics);
     evidence.addAll({
       'mediaProbe': 'passed',
       'container': probe.container,
       'headerBytes': probe.bytes,
+      'mediaHeader': probe.header,
     });
     final PlayerAudioController active = Platform.isWindows
         ? MediaKitWindowsAudioController()
@@ -412,15 +428,16 @@ Future<SourcePlaybackEvidence> _playAudio(
       pauseDriftMs: pauseDrift,
       resumeAdvanceMs: resumed,
       mediaIdentityMatched: true,
+      mediaHeader: probe.header,
     );
   } catch (error) {
+    if (error is SourcePlaybackAudioFailure) rethrow;
+    if (stage == 'mediaProbe') {
+      diagnostics.record('media.probe.failed', lxDiagnosticFailure(error));
+    }
     throw SourcePlaybackAudioFailure(
       stage,
-      error is LxSourceException
-          ? error.code
-          : error is TimeoutException
-          ? 'timeout'
-          : 'audioBackend',
+      sourcePlaybackAudioErrorCode(stage, error),
       evidence: {...evidence, ...lxDiagnosticFailure(error)},
     );
   } finally {
@@ -461,13 +478,15 @@ Future<void> _until(
   }
 }
 
-Future<({String container, int bytes})> _probeAudio(Uri original) async {
+Future<({String container, int bytes, Map<String, Object?> header})>
+_probeAudio(Uri original, SourcePlaybackDiagnostics diagnostics) async {
   final dio = createLxDio();
   final token = CancelToken();
   final timeout = Timer(const Duration(seconds: 20), () => token.cancel());
   try {
     var uri = original;
     for (var redirects = 0; redirects <= 5; redirects++) {
+      diagnostics.record('media.probe.begin', {'host': uri.host});
       final response = await dio.getUri<ResponseBody>(
         uri,
         cancelToken: token,
@@ -479,6 +498,10 @@ Future<({String container, int bytes})> _probeAudio(Uri original) async {
           headers: {'Range': 'bytes=0-8191'},
         ),
       );
+      diagnostics.record('media.probe.response', {
+        'host': uri.host,
+        'httpStatus': response.statusCode,
+      });
       if ([301, 302, 303, 307, 308].contains(response.statusCode)) {
         await response.data?.stream.listen((_) {}).cancel();
         final location = response.headers.value('location');
@@ -498,10 +521,15 @@ Future<({String container, int bytes})> _probeAudio(Uri original) async {
         if (bytes.length >= 8192) break;
       }
       final container = sourcePlaybackAudioContainer(bytes);
+      final header = sourcePlaybackMediaHeader(bytes);
       if (container == 'unknown') {
-        throw const LxSourceException('mediaNotAudio', '没有已识别音频容器');
+        throw SourcePlaybackAudioFailure(
+          'mediaProbe',
+          'mediaNotAudio',
+          evidence: {'mediaProbe': 'failed', 'mediaHeader': header},
+        );
       }
-      return (container: container, bytes: bytes.length);
+      return (container: container, bytes: bytes.length, header: header);
     }
     throw const LxSourceException('mediaRedirect', '媒体重定向失败');
   } finally {

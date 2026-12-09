@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,6 +29,140 @@ void main() {
       sourcePlaybackAudioContainer([0xff, 0xfb, 0x90, 0, 0]),
       'mpeg_audio',
     );
+  });
+
+  test('Windows 媒体探测 DNS 11001 保留真实类别，不误记音频加载失败', () {
+    final error = DioException(
+      requestOptions: RequestOptions(
+        path: 'https://secret.example/?token=private',
+      ),
+      type: DioExceptionType.connectionError,
+      error: const SocketException('含私人地址的错误', osError: OSError('DNS', 11001)),
+    );
+    expect(sourcePlaybackAudioErrorCode('mediaProbe', error), 'mediaDns');
+    expect(sourcePlaybackAudioErrorCode('audioLoad', error), 'audioBackend');
+    expect(
+      sourcePlaybackAudioErrorCode('mediaProbe', const HandshakeException()),
+      'mediaTls',
+    );
+  });
+
+  test('未知媒体只留必要标识，ISO BMFF 音轨线索不自动放宽容器通过条件', () {
+    final body = utf8.encode('<html>credential=private-user-value</html>');
+    expect(sourcePlaybackMediaHeader(body), {
+      'headerBytes': body.length,
+      'container': 'unknown',
+    });
+    final audio = [
+      ..._box('ftyp', [
+        ...ascii.encode('isom'),
+        0,
+        0,
+        0,
+        0,
+        ...ascii.encode('mp42'),
+      ]),
+      ..._box(
+        'moov',
+        _box(
+          'trak',
+          _box(
+            'mdia',
+            _box('hdlr', [...List.filled(8, 0), ...ascii.encode('soun')]),
+          ),
+        ),
+      ),
+    ];
+    final evidence = sourcePlaybackMediaHeader(audio);
+    expect(evidence['majorBrand'], 'isom');
+    expect(evidence['compatibleBrands'], ['mp42']);
+    expect(evidence['audioHandlerInPrefix'], isTrue);
+    expect(evidence['videoHandlerInPrefix'], isFalse);
+    expect(evidence['container'], 'unknown');
+    expect(sourcePlaybackAudioContainer(audio), 'unknown');
+    final unknown = sourcePlaybackMediaHeader(
+      _box('ftyp', [
+        ...ascii.encode('user'),
+        0,
+        0,
+        0,
+        0,
+        ...ascii.encode('pass'),
+      ]),
+    );
+    expect(unknown['majorBrand'], 'other');
+    expect(unknown['otherCompatibleBrands'], 1);
+    expect(jsonEncode(unknown), isNot(contains('pass')));
+    expect(jsonEncode(unknown), isNot(contains('user')));
+    expect(
+      sourcePlaybackMediaHeader(List.filled(9000, 65))['headerBytes'],
+      8192,
+    );
+  });
+
+  test('网络诊断保留 DNS 类别与域名摘要，过滤请求、正文和凭据', () async {
+    final diagnostics = SourcePlaybackDiagnostics();
+    final events = <Map<String, Object?>>[];
+    await diagnostics.capture(events, () async {
+      diagnostics.record('runtime.http.failed', {
+        'host': 'secret.example',
+        'phase': 'musicUrl',
+        'errorCode': 'network',
+        'reason': 'non_public_dns',
+        'dioType': 'connectionError',
+        'errorKind': 'source',
+        'url': 'https://secret.example/?token=private',
+        'headers': {'Authorization': 'private'},
+        'body': 'private',
+        'requestId': 'private',
+        'message': 'private',
+      });
+      await diagnostics.metadata('tx', () async => {'songId': 'private'});
+    });
+    expect(events.first['reason'], 'non_public_dns');
+    expect(events.first['hostSha256'], matches(RegExp(r'^[a-f0-9]{64}$')));
+    expect(events.last, {
+      'event': 'metadata.completed',
+      'platform': 'tx',
+      'fieldCount': 1,
+    });
+    final encoded = jsonEncode(events);
+    for (final forbidden in [
+      'secret.example',
+      'private',
+      'token=',
+      'Authorization',
+      'songId',
+    ]) {
+      expect(encoded, isNot(contains(forbidden)));
+    }
+  });
+
+  test('前一项迟到网络错误仍归原作用域，元数据错误不被诊断吞掉', () async {
+    final diagnostics = SourcePlaybackDiagnostics();
+    final first = <Map<String, Object?>>[], second = <Map<String, Object?>>[];
+    final release = Completer<void>();
+    late Future<void> delayed;
+    await diagnostics.capture(first, () async {
+      delayed = release.future.then(
+        (_) =>
+            diagnostics.record('runtime.http.failed', {'errorKind': 'socket'}),
+      );
+    });
+    await diagnostics.capture(second, () async {
+      release.complete();
+      await delayed;
+      await expectLater(
+        diagnostics.metadata(
+          'kg',
+          () async => throw const SocketException('private'),
+        ),
+        throwsA(isA<SocketException>()),
+      );
+    });
+    expect(first.single['event'], 'runtime.http.failed');
+    expect(second.single['event'], 'metadata.failed');
+    expect(second.single['platform'], 'kg');
   });
 
   test('候选集合不全时不得执行任何脚本，也不能出完整通过报告', () async {
@@ -127,6 +263,70 @@ void main() {
       expect(sample['actualSourceKey'], 'bundled:fixture');
     }
   });
+
+  test('诊断开启后完整 24 候选及 53 声明平台样本均保留且隔离', () async {
+    final diagnostics = SourcePlaybackDiagnostics();
+    final engine = _Engine()..diagnostics = diagnostics;
+    final hashes = [
+      for (var i = 1; i <= 24; i++) i.toRadixString(16).padLeft(64, '0'),
+    ];
+    final candidates = <SourcePlaybackCandidate>[];
+    for (var i = 0; i < 24; i++) {
+      final script = '// fixture-$i';
+      engine.declarations[script] = {
+        if (i != 0) 'tx': ['128k'],
+        'wy': ['128k'],
+        if (i > 2) 'kg': ['128k'],
+      };
+      candidates.add(
+        SourcePlaybackCandidate(
+          sourceKey: 'bundled:fixture-$i',
+          name: '样例$i',
+          version: '1',
+          rawSha256: hashes[i],
+          readScript: () async => script,
+          policyBlock: i >= 19 ? 'catalogPolicyBlocked' : null,
+        ),
+      );
+    }
+    final gate = SourcePlaybackGate(
+      engine: engine,
+      playAudio: _played,
+      diagnostics: diagnostics,
+    );
+    final report = await gate.run(
+      candidates: candidates,
+      plan: _plan(hashes: hashes, includeKugou: true),
+    );
+    expect(report.length, 24);
+    expect(engine.inspections, 19);
+    expect(engine.requests.length, 53);
+    expect(report.expand((e) => e['samples'] as List).length, 53);
+    for (final entry in report.take(19)) {
+      expect((entry['initializationDiagnostics'] as List).length, 1);
+      for (final sample in entry['samples'] as List) {
+        expect((sample['diagnostics'] as List).length, 1);
+        expect(sample['transportPassed'], isTrue);
+        expect(sample['humanListening'], 'unknown');
+      }
+    }
+    expect(
+      report.skip(19).every((e) => e['initialization'] == 'blocked'),
+      isTrue,
+    );
+  });
+}
+
+List<int> _box(String type, List<int> payload) {
+  final length = payload.length + 8;
+  return [
+    length >> 24 & 255,
+    length >> 16 & 255,
+    length >> 8 & 255,
+    length & 255,
+    ...ascii.encode(type),
+    ...payload,
+  ];
 }
 
 SourcePlaybackCandidate _candidate({
@@ -145,6 +345,7 @@ SourcePlaybackPlan _plan({
   List<String> hashes = const [_hash],
   bool extraQq = false,
   bool qqOnly = false,
+  bool includeKugou = false,
 }) => SourcePlaybackPlan.fromJson({
   'schemaVersion': 1,
   'runId': 'fixture',
@@ -153,6 +354,7 @@ SourcePlaybackPlan _plan({
     _song('tx', 'tx-1'),
     if (extraQq) _song('tx', 'tx-2'),
     if (!qqOnly) _song('wy', 'wy-1'),
+    if (includeKugou) _song('kg', 'kg-1'),
   ],
 });
 
@@ -185,6 +387,8 @@ class _Engine implements LxSourceEngine {
   String? failSample;
   final requests = <CustomSourceRequest>[];
   final configs = <LxSourceConfig>[];
+  SourcePlaybackDiagnostics? diagnostics;
+  final declarations = <String, Map<String, List<String>>>{};
 
   @override
   Future<Map<String, List<String>>> inspect(
@@ -192,10 +396,12 @@ class _Engine implements LxSourceEngine {
     CancelToken? cancelToken,
   }) async {
     inspections++;
-    return {
-      'tx': ['128k'],
-      'wy': ['320k'],
-    };
+    diagnostics?.record('runtime.http.begin', {'phase': 'initialize'});
+    return declarations[script] ??
+        {
+          'tx': ['128k'],
+          'wy': ['320k'],
+        };
   }
 
   @override
@@ -206,6 +412,7 @@ class _Engine implements LxSourceEngine {
   }) async {
     configs.add(config);
     requests.add(request);
+    diagnostics?.record('runtime.http.begin', {'phase': 'musicUrl'});
     if (request.song.id == failSample) {
       throw const LxSourceException(
         'sourceUnavailable',
