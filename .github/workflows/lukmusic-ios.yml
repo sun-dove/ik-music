@@ -3,6 +3,10 @@ name: LukMusic iPhone 构建与验收
 on:
   workflow_dispatch:
     inputs:
+      product-only:
+        description: 仅验当前产品调用的沙箱与 Dart 门，保留 PCM 失败状态，可生成安装包
+        type: boolean
+        default: false
       pcm-only:
         description: 仅验证真实 PCM 通路，不生成安装包
         type: boolean
@@ -38,7 +42,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: lukmusic-ios-${{ github.ref }}-${{ (inputs.pcm-only || inputs.pcm-content-only || inputs.pcm-recovery-only) && 'pcm' || 'full' }}
+  group: lukmusic-ios-${{ github.ref }}-${{ inputs.product-only && 'product' || ((inputs.pcm-only || inputs.pcm-content-only || inputs.pcm-recovery-only) && 'pcm' || 'full') }}
   cancel-in-progress: true
 
 env:
@@ -51,6 +55,18 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+      - name: 核对本次验收范围
+        run: |
+          if [ "${{ inputs.product-only }}" = "true" ]; then
+            if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.pcm-only }}" = "true" ] || [ "${{ inputs.pcm-content-only }}" = "true" ] || [ "${{ inputs.pcm-recovery-only }}" = "true" ]; then
+              echo "产品定向模式必须显式调度，且不能与任何 PCM 定向模式同时启用。" >&2
+              exit 1
+            fi
+            echo "IOS_ACCEPTANCE_PROFILE=product-only" >> "$GITHUB_ENV"
+            echo "本次运行完整产品 Dart、沙箱、运行时、启动与联网门；不运行 PCM 研究门，已知内容失败与音效未实现状态保留。"
+          else
+            echo "IOS_ACCEPTANCE_PROFILE=full" >> "$GITHUB_ENV"
+          fi
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.47.5'
@@ -74,12 +90,13 @@ jobs:
         id: preflight
         if: ${{ !inputs.pcm-content-only && !inputs.pcm-recovery-only }}
         run: |
-          checked=(lib/main_ios.dart lib/main_video.dart lib/video_app/ios lib/video_app/video_app.dart lib/video_app/ik/ik_settings_workspace.dart lib/video_app/ik/mobile/ik_mobile_playback.dart lib/video_app/ik/mobile/ik_mobile_lyric_fonts.dart lib/video_app/built_in/fixed_importer.dart lib/video_app/built_in/catalog_panel.dart lib/video_app/lx_source/lx_runtime_v3.dart lib/video_app/lx_source/lx_diagnostics.dart lib/video_app/multi_source/expanded_source_player.dart lib/video_app/built_in/catalog_player.dart lib/video_app/ik/ik_quick_effects_button.dart ios/acceptance)
+          checked=(lib/main_ios.dart lib/main_video.dart lib/video_app/ios lib/video_app/video_app.dart lib/video_app/ik/ik_settings_workspace.dart lib/video_app/ik/mobile/ik_mobile_playback.dart lib/video_app/ik/mobile/ik_mobile_lyric_fonts.dart lib/video_app/built_in/fixed_importer.dart lib/video_app/built_in/catalog_panel.dart lib/video_app/built_in/local_lx_source_bridge.dart lib/video_app/built_in/bundled_source_assets.dart lib/video_app/built_in/bundled_source_bridge.dart lib/platform/kugou lib/features/new_songs/presentation/providers/new_songs_provider.dart lib/video_app/lx_source/lx_runtime_v3.dart lib/video_app/lx_source/lx_diagnostics.dart lib/video_app/multi_source/expanded_source_player.dart lib/video_app/built_in/catalog_player.dart lib/video_app/ik/ik_quick_effects_button.dart ios/acceptance)
           dart analyze "${checked[@]}"
           dart format --output=none --set-exit-if-changed "${checked[@]}"
           pwsh -NoLogo -NoProfile -File scripts/sync_ik_version.ps1 -Check
           flutter test --no-pub --dart-define-from-file=ios/lukmusic-defines.json ios/acceptance/ios_audio_gate.dart ios/acceptance/ios_wiring_test.dart ios/acceptance/ios_effects_test.dart ios/acceptance/ios_ui_test.dart ios/acceptance/ios_source_diagnostics_test.dart
           flutter test --no-pub --dart-define-from-file=ios/lukmusic-defines.json --dart-define=IK_ANDROID_PAGE_PREVIEW=true ios/acceptance/ios_playback_insets_test.dart
+          flutter test --no-pub ios/acceptance/bundled_sources_test.dart ios/acceptance/kugou_new_songs_test.dart ios/acceptance/source_playback_gate_test.dart
 
       - name: 选择实际可用的 iPhone 模拟器
         id: simulator
@@ -123,9 +140,22 @@ jobs:
           key: ${{ steps.pcm-fixtures-cache.outputs.cache-primary-key }}
 
       - name: 执行真实 WebKit 沙箱与 PCM 音频门
+        id: native
         run: |
           flutter build ios --config-only --simulator --debug --no-codesign --no-pub --target ios/acceptance/native_host.dart --dart-define-from-file=ios/lukmusic-defines.json --build-name "$LUKMUSIC_VERSION" --build-number "$LUKMUSIC_BUILD"
           selected_tests=()
+          if [ "$IOS_ACCEPTANCE_PROFILE" = "product-only" ]; then
+            python3 - <<'PY'
+          import re
+          from pathlib import Path
+          source = Path('ios/RunnerTests/LxSandboxTests.swift').read_text()
+          methods = re.findall(r'^  func (test\w+)\(', source, re.MULTILINE)
+          if 'final class LxSandboxTests: XCTestCase' not in source or len(methods) != 9 or len(set(methods)) != 9:
+              raise SystemExit('产品定向模式要求核对完整九项 LxSandboxTests，场景变动时应重新确认范围。')
+          print('本次完整原生沙箱场景：' + ', '.join(methods))
+          PY
+            selected_tests=("-only-testing:RunnerTests/LxSandboxTests")
+          fi
           if [ "${{ inputs.pcm-content-only }}" = "true" ]; then
             echo "定向范围：五个 PreEffects 内容边界场景；其余格式、沙箱及 Dart 门复用相同条件下的已有结果，本次不重新执行。"
             for scenario in Baseline PauseResume ForwardSeek BackwardSeek StopTail; do
@@ -144,7 +174,7 @@ jobs:
           fi
           set -o pipefail
           xcodebuild -quiet test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/LukMusic-Sandbox.xcresult" -clonedSourcePackagesDirPath "$GITHUB_WORKSPACE/build/ios/SourcePackages" "${selected_tests[@]}" BUILD_DIR="$GITHUB_WORKSPACE/build/ios" COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES 2>&1 | tee "$RUNNER_TEMP/LukMusic-XCTest.log"
-          if [ "${{ inputs.pcm-content-only }}" != "true" ] && [ "${{ inputs.pcm-recovery-only }}" != "true" ]; then
+          if [ "$IOS_ACCEPTANCE_PROFILE" != "product-only" ] && [ "${{ inputs.pcm-content-only }}" != "true" ] && [ "${{ inputs.pcm-recovery-only }}" != "true" ]; then
             echo "IOS_NATIVE_GATE_PASSED=1" >> "$GITHUB_ENV"
           fi
 
@@ -155,6 +185,23 @@ jobs:
             xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/LukMusic-Sandbox.xcresult" --format json > "$RUNNER_TEMP/LukMusic-XCTest-summary.json"
             xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/LukMusic-Sandbox.xcresult" --format json > "$RUNNER_TEMP/LukMusic-XCTest-tests.json"
             cat "$RUNNER_TEMP/LukMusic-XCTest-summary.json"
+          fi
+          if [ "$IOS_ACCEPTANCE_PROFILE" = "product-only" ]; then
+            if [ "${{ steps.native.outcome }}" != "success" ]; then
+              echo "本次产品沙箱执行失败，不设置通过标记。" >&2
+              exit 1
+            fi
+            python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          summary = json.loads((Path(os.environ['RUNNER_TEMP']) / 'LukMusic-XCTest-summary.json').read_text())
+          expected = {'totalTestCount': 9, 'passedTests': 9, 'failedTests': 0, 'skippedTests': 0, 'expectedFailures': 0}
+          if any(summary.get(key) != value for key, value in expected.items()):
+              raise SystemExit('产品沙箱门必须实际通过全部九项，不能缺失、失败、跳过或标为预期失败。')
+          with open(os.environ['GITHUB_ENV'], 'a') as output:
+              output.write('IOS_SANDBOX_GATE_PASSED=1\n')
+              output.write('IOS_SANDBOX_REPORT=' + str(Path(os.environ['RUNNER_TEMP']) / 'LukMusic-XCTest-summary.json') + '\n')
+          PY
           fi
           if [ "${{ inputs.pcm-content-only }}" = "true" ]; then
             python3 - <<'PY'
@@ -197,7 +244,7 @@ jobs:
         if: ${{ !inputs.pcm-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.skip-package }}
         run: |
           flutter build ios --release --no-codesign --no-pub --target lib/main_ios.dart --dart-define-from-file=ios/lukmusic-defines.json --build-name "$LUKMUSIC_VERSION" --build-number "$LUKMUSIC_BUILD"
-          python3 scripts/package_ios.py
+          python3 scripts/package_ios.py --profile "$IOS_ACCEPTANCE_PROFILE"
 
       - uses: actions/upload-artifact@v4
         if: ${{ !inputs.pcm-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.skip-package }}

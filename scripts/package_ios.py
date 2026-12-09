@@ -1,5 +1,6 @@
 """校验 iPhone 应用身份并生成供个人签名工具使用的 IPA。"""
 
+import argparse
 import hashlib
 import json
 import os
@@ -9,8 +10,23 @@ import shutil
 import subprocess
 
 root = Path(__file__).resolve().parents[1]
-if any(os.environ.get(key) != '1' for key in ['IOS_NATIVE_GATE_PASSED', 'IOS_RUNTIME_GATE_PASSED', 'IOS_APP_GATE_PASSED']):
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--profile', choices=['full', 'product-only'], default='full')
+profile = parser.parse_args().profile
+product_only = profile == 'product-only'
+if os.environ.get('IOS_ACCEPTANCE_PROFILE', 'full') != profile:
+    raise SystemExit('打包 profile 必须与本次工作流显式选择的验收模式一致。')
+native_gate = 'IOS_SANDBOX_GATE_PASSED' if product_only else 'IOS_NATIVE_GATE_PASSED'
+if any(os.environ.get(key) != '1' for key in [native_gate, 'IOS_RUNTIME_GATE_PASSED', 'IOS_APP_GATE_PASSED']):
     raise SystemExit('先通过本次原生沙箱、完整运行时和正式入口启动门，再生成交付包。')
+if product_only:
+    sandbox_report = os.environ.get('IOS_SANDBOX_REPORT')
+    if not sandbox_report:
+        raise SystemExit('缺少本次产品沙箱九项完整报告，停止打包。')
+    sandbox = json.loads(Path(sandbox_report).read_text(encoding='utf-8'))
+    expected = {'totalTestCount': 9, 'passedTests': 9, 'failedTests': 0, 'skippedTests': 0, 'expectedFailures': 0}
+    if any(sandbox.get(key) != value for key, value in expected.items()):
+        raise SystemExit('本次产品沙箱没有实际通过完整九项，停止打包。')
 version = json.loads((root / 'lukmusic-version.json').read_text(encoding='utf-8'))
 report_path = os.environ.get('IOS_NETWORK_REPORT')
 if not report_path:
@@ -56,14 +72,25 @@ record = {
     'sourceCommit': os.environ.get('GITHUB_SHA', ''),
     'simulator': {'device': os.environ.get('IOS_DEVICE_NAME', ''), 'runtime': os.environ.get('IOS_RUNTIME', '')},
     'dartDefines': json.loads((root / 'ios/lukmusic-defines.json').read_text(encoding='utf-8')),
+    'acceptanceProfile': profile,
     'validation': {
-        'nativeSandbox': 'passed', 'pcmTransport': 'passed', 'dartRuntime': 'passed',
-        'pcmStatefulLifecycle': 'pending', 'nativeAudioEffects': 'not_implemented',
+        'nativeSandbox': 'passed', 'pcmTransport': 'not_run' if product_only else 'passed', 'dartRuntime': 'passed',
+        'pcmStatefulLifecycle': 'failed' if product_only else 'pending', 'nativeAudioEffects': 'not_implemented',
         'appStartupAndSettings': 'passed', 'physicalDevice': 'pending',
         'sourceNetwork': {'outcome': network['outcome'], 'summary': network['summary']},
     },
     'ipa': ipa.name, 'sha256': hashlib.sha256(ipa.read_bytes()).hexdigest(),
 }
+if product_only:
+    record['validation']['nativeSandboxScope'] = {
+        'suite': 'RunnerTests/LxSandboxTests', 'passed': 9, 'failed': 0, 'skipped': 0,
+    }
+    record['validation']['pcmEvidence'] = {
+        'currentRun': 'not_run', 'historicalEvidenceCountedAsCurrentPass': False,
+        'knownRecoveryResult': 'failed', 'knownRecoveryRun': '48103964650',
+        'legalSilence': 'pending', 'statefulDsp': 'pending',
+        'note': '六项恢复对照及内容边界问题仍未解决；历史 PCM 通过记录不代表本次通过，生产尚未接入原生音效。',
+    }
 (output / 'LukMusic-iPhone-build.json').write_text(json.dumps(record, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
 (output / 'LukMusic-iPhone-network.json').write_text(json.dumps(network, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
 (output / 'SHA256SUMS').write_text(f"{record['sha256']}  {ipa.name}\n", encoding='utf-8')
