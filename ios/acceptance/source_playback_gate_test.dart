@@ -31,6 +31,113 @@ void main() {
     );
   });
 
+  test('Android diag2 的 mp42/M4A 音轨诊断派生样例识别为音频', () {
+    final audio = _mp42Audio();
+    final header = sourcePlaybackMediaHeader(audio);
+    expect(header['majorBrand'], 'mp42');
+    expect(header['compatibleBrands'], ['M4A ', 'mp42', 'isom']);
+    expect(header['audioHandlerInPrefix'], isTrue);
+    expect(header['videoHandlerInPrefix'], isFalse);
+    expect(sourcePlaybackAudioContainer(audio), 'm4a');
+    expect(header['container'], 'm4a');
+  });
+
+  test('mp42 必须有 M4A 兼容品牌及完整音频轨道，不能误收视频', () {
+    for (final handlers in [
+      <String>[],
+      ['vide'],
+      ['soun', 'vide'],
+      ['soun', 'text'],
+    ]) {
+      expect(
+        sourcePlaybackAudioContainer(_mp42Audio(handlers: handlers)),
+        'unknown',
+        reason: '轨道类型 $handlers',
+      );
+    }
+    final missingBrand = _mp42Audio();
+    missingBrand.setRange(16, 20, ascii.encode('isom'));
+    expect(sourcePlaybackAudioContainer(missingBrand), 'unknown');
+    final wrongMajor = _mp42Audio();
+    wrongMajor.setRange(8, 12, ascii.encode('isom'));
+    expect(sourcePlaybackAudioContainer(wrongMajor), 'unknown');
+    expect(
+      sourcePlaybackAudioContainer(_mp42Audio(handlers: ['soun', 'soun'])),
+      'm4a',
+    );
+  });
+
+  test('mp42 截断或损坏元数据的全部前缀拒绝，音轨字样不能伪造结构', () {
+    final audio = _mp42Audio();
+    for (var length = 0; length < audio.length; length++) {
+      expect(
+        sourcePlaybackAudioContainer(audio.sublist(0, length)),
+        'unknown',
+        reason: '截断位置 $length/${audio.length}',
+      );
+    }
+    for (final offset in [0, 28, 36, 44, 52]) {
+      for (final size in [0, 1, 7, 0x7fffffff]) {
+        final damaged = [...audio];
+        damaged.setRange(offset, offset + 4, _uint32(size));
+        expect(
+          sourcePlaybackAudioContainer(damaged),
+          'unknown',
+          reason: '损坏盒长 $offset/$size',
+        );
+      }
+    }
+    final fake = [
+      ...audio.take(28),
+      ..._box('free', ascii.encode('moovtrakmdiahdlrsoun')),
+    ];
+    expect(sourcePlaybackAudioContainer(fake), 'unknown');
+    final duplicateHandler = [
+      ...audio.take(28),
+      ..._box(
+        'moov',
+        _box('trak', _box('mdia', [...audio.skip(52), ...audio.skip(52)])),
+      ),
+    ];
+    expect(sourcePlaybackAudioContainer(duplicateHandler), 'unknown');
+  });
+
+  test('mp42 仅媒体载荷允许超出前缀，后续轨道和8192字节边界仍检查', () {
+    final audio = _mp42Audio();
+    final mediaPrefix = [..._uint32(100000), ...ascii.encode('mdat'), 0, 0];
+    expect(sourcePlaybackAudioContainer([...audio, ...mediaPrefix]), 'm4a');
+    expect(
+      sourcePlaybackAudioContainer([
+        ...audio.take(28),
+        ...mediaPrefix,
+        ...audio.skip(28),
+      ]),
+      'unknown',
+    );
+    expect(
+      sourcePlaybackAudioContainer([...audio, ...audio.skip(28)]),
+      'unknown',
+    );
+    expect(sourcePlaybackAudioContainer([...audio, 0]), 'unknown');
+    final padded = [
+      ...audio.take(28),
+      ..._box('free', List.filled(8192 - audio.length - 8, 0)),
+      ...audio.skip(28),
+    ];
+    expect(padded.length, 8192);
+    expect(sourcePlaybackAudioContainer(padded), 'm4a');
+    padded.insertAll(28, _box('free', []));
+    expect(sourcePlaybackAudioContainer(padded), 'unknown');
+    for (final brand in ['M4A ', 'M4B ']) {
+      expect(
+        sourcePlaybackAudioContainer(
+          _box('ftyp', [...ascii.encode(brand), ...List.filled(4, 0)]),
+        ),
+        'm4a',
+      );
+    }
+  });
+
   test('Windows 媒体探测 DNS 11001 保留真实类别，不误记音频加载失败', () {
     final error = DioException(
       requestOptions: RequestOptions(
@@ -319,15 +426,37 @@ void main() {
 
 List<int> _box(String type, List<int> payload) {
   final length = payload.length + 8;
-  return [
-    length >> 24 & 255,
-    length >> 16 & 255,
-    length >> 8 & 255,
-    length & 255,
-    ...ascii.encode(type),
-    ...payload,
-  ];
+  return [..._uint32(length), ...ascii.encode(type), ...payload];
 }
+
+List<int> _uint32(int value) => [
+  value >> 24 & 255,
+  value >> 16 & 255,
+  value >> 8 & 255,
+  value & 255,
+];
+
+List<int> _mp42Audio({List<String> handlers = const ['soun']}) => [
+  ..._box('ftyp', [
+    ...ascii.encode('mp42'),
+    ...List.filled(4, 0),
+    ...ascii.encode('M4A mp42isom'),
+  ]),
+  ..._box('moov', [
+    for (final handler in handlers)
+      ..._box(
+        'trak',
+        _box(
+          'mdia',
+          _box('hdlr', [
+            ...List.filled(8, 0),
+            ...ascii.encode(handler),
+            ...List.filled(12, 0),
+          ]),
+        ),
+      ),
+  ]),
+];
 
 SourcePlaybackCandidate _candidate({
   String? block,

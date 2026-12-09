@@ -118,7 +118,78 @@ String sourcePlaybackAudioContainer(List<int> bytes) {
     if (text.contains('fLaC')) return 'ogg_flac';
   }
   if (at('ftyp', 4) && (at('M4A ', 8) || at('M4B ', 8))) return 'm4a';
+  if (_mp42HasCompleteAudioTracks(bytes)) return 'm4a';
   return 'unknown';
+}
+
+// mp42 不能只凭品牌算音频；仅接受前缀内完整且全部为音频的轨道元数据。
+bool _mp42HasCompleteAudioTracks(List<int> bytes) {
+  final end = bytes.length < 8192 ? bytes.length : 8192;
+  int uint32(int offset) =>
+      (bytes[offset] << 24) |
+      (bytes[offset + 1] << 16) |
+      (bytes[offset + 2] << 8) |
+      bytes[offset + 3];
+  String token(int offset) =>
+      String.fromCharCodes(bytes.sublist(offset, offset + 4));
+  if (end < 20 || token(4) != 'ftyp' || token(8) != 'mp42') return false;
+  final ftypSize = uint32(0);
+  if (ftypSize < 20 || ftypSize > end || (ftypSize - 16) % 4 != 0) {
+    return false;
+  }
+  var audioBrand = false;
+  for (var offset = 16; offset < ftypSize; offset += 4) {
+    audioBrand |= token(offset) == 'M4A ';
+  }
+  if (!audioBrand) return false;
+
+  bool completeTracks(int start, int parentEnd, int depth) {
+    var children = 0;
+    for (var offset = start; offset < parentEnd;) {
+      if (parentEnd - offset < 8) return false;
+      final size = uint32(offset);
+      if (size < 8 || size > parentEnd - offset) return false;
+      final type = token(offset + 4);
+      if (type == ['trak', 'mdia', 'hdlr'][depth]) {
+        children++;
+        if (depth < 2) {
+          if (!completeTracks(offset + 8, offset + size, depth + 1)) {
+            return false;
+          }
+        } else if (size < 32 ||
+            uint32(offset + 8) != 0 ||
+            token(offset + 16) != 'soun') {
+          return false;
+        }
+      } else if (const ['moov', 'trak', 'mdia', 'hdlr'].contains(type)) {
+        return false;
+      }
+      offset += size;
+    }
+    return depth == 0 ? children > 0 : children == 1;
+  }
+
+  var movie = false;
+  for (var offset = ftypSize; offset < end;) {
+    if (end - offset < 8) return false;
+    final size = uint32(offset);
+    final type = token(offset + 4);
+    if (size < 8) return false;
+    if (size > end - offset) {
+      // 只读取媒体前缀，mdat 的载荷可继续；元数据不允许截断。
+      return type == 'mdat' && movie;
+    }
+    if (type == 'moov') {
+      if (movie || !completeTracks(offset + 8, offset + size, 0)) {
+        return false;
+      }
+      movie = true;
+    } else if (const ['ftyp', 'trak', 'mdia', 'hdlr'].contains(type)) {
+      return false;
+    }
+    offset += size;
+  }
+  return movie;
 }
 
 /// 只记录固定容器标识；未知正文不保存原字节、文本或任意十六进制。
