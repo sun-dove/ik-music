@@ -59,6 +59,25 @@ String _songKey(Song song) => '${song.platform.name}:${song.id}';
 String _time(Duration value) =>
     '${value.inMinutes}:${(value.inSeconds % 60).toString().padLeft(2, '0')}';
 
+Widget _playbackSafeArea(
+  BuildContext context, {
+  bool top = true,
+  required Widget child,
+}) {
+  final safeArea = SafeArea(top: top, child: child);
+  if (!ikIosUiEnabled) return safeArea;
+  final media = MediaQuery.of(context);
+  return MediaQuery(
+    // 播放控件已有底内边距，iPhone 手势区沿用导航的最多 16px。
+    data: media.copyWith(
+      padding: media.padding.copyWith(
+        bottom: media.padding.bottom.clamp(0.0, 16.0),
+      ),
+    ),
+    child: safeArea,
+  );
+}
+
 Widget _icon({
   required String label,
   required IconData icon,
@@ -774,7 +793,8 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
     final edgeSpace = refined && size.height > size.width
         ? ((usableHeight - 620) / 15).clamp(0.0, 8.0)
         : 0.0;
-    final content = SafeArea(
+    final content = _playbackSafeArea(
+      context,
       child: Column(
         children: [
           Padding(
@@ -2064,7 +2084,8 @@ Future<T?> _showSheet<T>(
     constraints: BoxConstraints(
       maxHeight: MediaQuery.sizeOf(context).height * .86,
     ),
-    child: SafeArea(
+    child: _playbackSafeArea(
+      context,
       top: false,
       child: Column(
         mainAxisSize: fitContent ? MainAxisSize.min : MainAxisSize.max,

@@ -1,0 +1,353 @@
+import 'package:flutter/material.dart' hide RepeatMode;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mconnect/core/platform/platform_utils.dart';
+import 'package:mconnect/features/audio_effects/presentation/providers/audio_effects_provider.dart';
+import 'package:mconnect/features/library/presentation/providers/likes_provider.dart';
+import 'package:mconnect/features/player/presentation/providers/lyrics_offset_provider.dart';
+import 'package:mconnect/features/player/presentation/providers/lyrics_provider.dart';
+import 'package:mconnect/features/player/presentation/providers/player_provider.dart';
+import 'package:mconnect/l10n/ik_mobile_playback_strings.dart';
+import 'package:mconnect/l10n/ik_impulse_strings.dart';
+import 'package:mconnect/l10n/video_strings.dart';
+import 'package:mconnect/models/platform_type.dart';
+import 'package:mconnect/models/song.dart';
+import 'package:mconnect/video_app/ik/ik_audio_runtime.dart';
+import 'package:mconnect/video_app/ik/ik_spatial_runtime.dart';
+import 'package:mconnect/video_app/ik/mobile/ik_mobile_playback.dart';
+import 'package:mconnect/video_app/ik/mobile/ik_mobile_scope.dart';
+import 'package:mconnect/video_app/multi_source/multi_source_player.dart';
+
+// 正式布局门：真实播放页和底部面板，只替换播放/歌词数据边界。
+// 运行时沿用 ios/lukmusic-defines.json，并传 IK_ANDROID_PAGE_PREVIEW=true，
+// 以同一份组件验证 iOS 调整和 Android 原有几何。
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  tearDown(() {
+    // ignore: invalid_use_of_visible_for_testing_member
+    PlatformUtils.setDebugOverride(null);
+  });
+
+  for (final platform in [AppPlatform.ios, AppPlatform.android]) {
+    for (final inset in [34.0, 0.0]) {
+      for (final scene in [
+        (name: '普通屏', size: const Size(393, 852), scale: 1.0, extra: 8.0),
+        (name: '短屏', size: const Size(320, 568), scale: 1.0, extra: 0.0),
+        (name: '大字', size: const Size(393, 852), scale: 1.8, extra: 8.0),
+        (name: '横向短屏大字', size: const Size(852, 393), scale: 1.8, extra: 0.0),
+      ]) {
+        testWidgets('${platform.name} ${scene.name} inset=$inset 播放末排与更多贴底且可点击', (
+          tester,
+        ) async {
+          final actions = <String>[];
+          await _showPlayer(
+            tester,
+            platform: platform,
+            size: scene.size,
+            inset: inset,
+            textScale: scene.scale,
+            actions: actions,
+          );
+          final controls = find.byKey(
+            const ValueKey('ik-mobile-player-shortcuts'),
+          );
+          final close = find.byKey(const ValueKey('ik-mobile-player-close'));
+          final playerGap = scene.size.height - tester.getRect(controls).bottom;
+          final closeTop = tester.getRect(close).top;
+          final safeBottom = platform == AppPlatform.ios && inset > 16
+              ? 16.0
+              : inset;
+          await _tap(
+            tester,
+            find.byKey(const ValueKey('ik-mobile-player-more')),
+          );
+          final sheet = find.byKey(
+            const ValueKey('ik-mobile-player-more-sheet'),
+          );
+          final scroll = find.byKey(
+            const ValueKey('ik-mobile-player-more-scroll'),
+          );
+          final lastAction = find.widgetWithText(
+            ListTile,
+            IkMobilePlaybackStrings.songActions,
+          );
+          await tester.drag(scroll, const Offset(0, -1200));
+          await tester.pumpAndSettle();
+          final moreGap = scene.size.height - tester.getRect(lastAction).bottom;
+          debugPrint(
+            '${platform.name} ${scene.name} inset=$inset '
+            'playerBottomGap=$playerGap moreBottomGap=$moreGap closeTop=$closeTop',
+          );
+          expect(tester.getRect(sheet).bottom, scene.size.height);
+          expect(playerGap, closeTo(safeBottom + 16 + scene.extra, .01));
+          expect(closeTop, closeTo(59 + scene.extra, .01));
+          expect(moreGap, closeTo(safeBottom + 8, .01));
+          expect(tester.getRect(lastAction).height, greaterThanOrEqualTo(48));
+          if (scene.name == '普通屏') {
+            expect(
+              tester.getSize(sheet).height,
+              lessThan(scene.size.height * .86),
+            );
+          }
+          if (scene.name == '横向短屏大字') {
+            final state = tester.state<ScrollableState>(
+              find.descendant(of: scroll, matching: find.byType(Scrollable)),
+            );
+            expect(state.position.maxScrollExtent, greaterThan(0));
+            expect(state.position.extentAfter, closeTo(0, .01));
+          }
+          await _tap(tester, lastAction);
+          expect(actions, ['song']);
+          expect(sheet, findsNothing);
+          await _tap(tester, close);
+          expect(actions, ['song', 'close']);
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox());
+        });
+      }
+
+      testWidgets('${platform.name} inset=$inset 队列与播放详情保留顶部并可滚到底', (
+        tester,
+      ) async {
+        final player = await _showPlayer(
+          tester,
+          platform: platform,
+          inset: inset,
+          textScale: 1.8,
+        );
+        final safeBottom = platform == AppPlatform.ios && inset > 16
+            ? 16.0
+            : inset;
+        await _tap(
+          tester,
+          find.byKey(const ValueKey('ik-mobile-player-queue')),
+        );
+        final queueSheet = find.byKey(const ValueKey('ik-mobile-queue-sheet'));
+        final queueScroll = find.byKey(
+          const ValueKey('ik-mobile-queue-scroll'),
+        );
+        expect(tester.getRect(queueSheet).top, closeTo(852 * .14, .01));
+        expect(
+          tester.getRect(queueScroll).bottom,
+          closeTo(852 - safeBottom, .01),
+        );
+        await tester.drag(queueScroll, const Offset(0, -5000));
+        await tester.pumpAndSettle();
+        final lastRow = find.byKey(const ValueKey('ik-mobile-queue-row-29'));
+        expect(
+          tester.getRect(lastRow).bottom,
+          lessThanOrEqualTo(852 - safeBottom),
+        );
+        await _tap(
+          tester,
+          find.descendant(
+            of: lastRow,
+            matching: find.byTooltip(VideoStrings.play),
+          ),
+        );
+        expect(player.queueSelections, [29]);
+        await _tap(tester, find.byKey(const ValueKey('ik-mobile-queue-close')));
+        await _tap(tester, find.byKey(const ValueKey('ik-mobile-player-more')));
+        await _tap(
+          tester,
+          find.widgetWithText(ListTile, IkMobilePlaybackStrings.sourceDetails),
+        );
+        final details = find.byKey(
+          const ValueKey('ik-mobile-playback-details'),
+        );
+        final detailsScroll = find.byKey(
+          const ValueKey('ik-mobile-playback-details-scroll'),
+        );
+        expect(tester.getRect(details).top, closeTo(852 * .14, .01));
+        expect(
+          tester.getRect(detailsScroll).bottom,
+          closeTo(852 - safeBottom, .01),
+        );
+        final lastAttempt = find.byKey(const ValueKey('ik-mobile-attempt-29'));
+        await tester.scrollUntilVisible(
+          lastAttempt,
+          300,
+          scrollable: find.descendant(
+            of: detailsScroll,
+            matching: find.byType(Scrollable),
+          ),
+          maxScrolls: 30,
+        );
+        await tester.drag(detailsScroll, const Offset(0, -300));
+        await tester.pumpAndSettle();
+        expect(lastAttempt, findsOneWidget);
+        expect(
+          tester.getRect(lastAttempt).bottom,
+          closeTo(852 - safeBottom - 28, .01),
+        );
+        await _tap(
+          tester,
+          find.byKey(const ValueKey('ik-mobile-playback-details-close')),
+        );
+        expect(details, findsNothing);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      });
+    }
+  }
+
+  testWidgets('iOS 快捷音效面板末尾设置入口可见可点，沿用 16px 手势间距', (tester) async {
+    final audio = IkAudioCoordinator(
+      setFade: (_, _) {},
+      applyEqualizer: (_) async => throw UnsupportedError('equalizer'),
+    );
+    final spatial = IkSpatialCoordinator(
+      capability: () => null,
+      initial: const SpatialSettings(),
+      save: (_) async {},
+      pollAutomatically: false,
+    );
+    await audio.apply(const AudioEffectsSettings());
+    await spatial.initialize();
+    final actions = <String>[];
+    await _showPlayer(
+      tester,
+      platform: AppPlatform.ios,
+      textScale: 1.8,
+      actions: actions,
+      audio: audio,
+      spatial: spatial,
+    );
+    await _tap(tester, find.byKey(const ValueKey('ik-mobile-player-effects')));
+    final sheet = find.byKey(const ValueKey('ik-mobile-effects-sheet'));
+    final scroll = find.descendant(
+      of: sheet,
+      matching: find.byType(SingleChildScrollView),
+    );
+    await tester.drag(scroll, const Offset(0, -3000));
+    await tester.pumpAndSettle();
+    final last = find.widgetWithText(
+      ListTile,
+      IkImpulseStrings.systemEffectsUnavailable,
+    );
+    expect(tester.getRect(sheet).bottom, 852);
+    expect(tester.getRect(last).bottom, closeTo(852 - 16 - 8, .01));
+    expect(tester.widget<ListTile>(last).enabled, isFalse);
+    final settings = find.widgetWithText(
+      ListTile,
+      IkImpulseStrings.audioSettings,
+    );
+    expect(tester.widget<ListTile>(settings).enabled, isTrue);
+    await _tap(tester, settings);
+    expect(actions, ['audio']);
+    expect(sheet, findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+}
+
+Future<_Player> _showPlayer(
+  WidgetTester tester, {
+  required AppPlatform platform,
+  Size size = const Size(393, 852),
+  double inset = 34,
+  double textScale = 1,
+  List<String>? actions,
+  IkAudioCoordinator? audio,
+  IkSpatialCoordinator? spatial,
+}) async {
+  // ignore: invalid_use_of_visible_for_testing_member
+  PlatformUtils.setDebugOverride(platform);
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  final player = _Player();
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        playerProvider.overrideWith((ref) => player),
+        likesProvider.overrideWith((ref) => _Likes()),
+        lyricsProvider.overrideWith((ref) async => null),
+        lyricsOffsetProvider.overrideWith((ref) => LyricsOffsetNotifier()),
+        ikMobileGramophoneProvider.overrideWithValue(true),
+        ikMobileVinylPlayerProvider.overrideWithValue(true),
+        if (audio != null) ...[
+          audioEffectsSettingsStoreProvider.overrideWithValue(
+            MemoryAudioEffectsSettingsStore(),
+          ),
+          ikAudioRuntimeProvider.overrideWith((ref) => audio),
+        ],
+        if (spatial != null)
+          ikSpatialRuntimeProvider.overrideWith((ref) => spatial),
+        sourcePlaybackViewProvider.overrideWith(
+          (ref) => SourcePlaybackView(
+            details: List.generate(30, (index) => '播放尝试记录 $index').join('\n'),
+          ),
+        ),
+      ],
+      child: IkMobileScope.configured(
+        onRecent: () {},
+        compactDetails: true,
+        refinedPages: true,
+        child: MaterialApp(
+          theme: ThemeData(
+            platform: platform == AppPlatform.ios
+                ? TargetPlatform.iOS
+                : TargetPlatform.android,
+          ),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              padding: EdgeInsets.only(top: 59, bottom: inset),
+              viewPadding: EdgeInsets.only(top: 59, bottom: inset),
+              textScaler: TextScaler.linear(textScale),
+              disableAnimations: true,
+            ),
+            child: child!,
+          ),
+          home: IkMobilePlayerPage(
+            onAudio: () => actions?.add('audio'),
+            onBack: () => actions?.add('close'),
+            onLyricsSettings: () => actions?.add('lyrics'),
+            onSongMore: (_) => actions?.add('song'),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  expect(tester.takeException(), isNull);
+  return player;
+}
+
+Future<void> _tap(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
+}
+
+class _Player extends StateNotifier<PlayerState> implements PlayerNotifier {
+  _Player() : super(PlayerState(currentSong: _songs.first, playlist: _songs));
+
+  static final _songs = List.generate(
+    30,
+    (index) => Song(
+      id: '/gate/$index.mp3',
+      platform: PlatformType.local,
+      name: '验收歌曲 $index',
+      artists: const [],
+    ),
+  );
+  final queueSelections = <int>[];
+
+  @override
+  Future<void> playPlaylist(List<Song> songs, {int startIndex = 0}) async {
+    queueSelections.add(startIndex);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Likes extends StateNotifier<LikesState> implements LikesNotifier {
+  _Likes() : super(const LikesState());
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}

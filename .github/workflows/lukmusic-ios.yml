@@ -74,11 +74,12 @@ jobs:
         id: preflight
         if: ${{ !inputs.pcm-content-only && !inputs.pcm-recovery-only }}
         run: |
-          checked=(lib/main_ios.dart lib/main_video.dart lib/video_app/ios lib/video_app/video_app.dart lib/video_app/ik/ik_settings_workspace.dart lib/video_app/ik/mobile/ik_mobile_playback.dart lib/video_app/ik/mobile/ik_mobile_lyric_fonts.dart lib/video_app/built_in/fixed_importer.dart lib/video_app/lx_source/lx_runtime_v3.dart lib/video_app/lx_source/lx_diagnostics.dart lib/video_app/multi_source/expanded_source_player.dart lib/video_app/built_in/catalog_player.dart lib/video_app/ik/ik_quick_effects_button.dart ios/acceptance)
+          checked=(lib/main_ios.dart lib/main_video.dart lib/video_app/ios lib/video_app/video_app.dart lib/video_app/ik/ik_settings_workspace.dart lib/video_app/ik/mobile/ik_mobile_playback.dart lib/video_app/ik/mobile/ik_mobile_lyric_fonts.dart lib/video_app/built_in/fixed_importer.dart lib/video_app/built_in/catalog_panel.dart lib/video_app/lx_source/lx_runtime_v3.dart lib/video_app/lx_source/lx_diagnostics.dart lib/video_app/multi_source/expanded_source_player.dart lib/video_app/built_in/catalog_player.dart lib/video_app/ik/ik_quick_effects_button.dart ios/acceptance)
           dart analyze "${checked[@]}"
           dart format --output=none --set-exit-if-changed "${checked[@]}"
           pwsh -NoLogo -NoProfile -File scripts/sync_ik_version.ps1 -Check
           flutter test --no-pub --dart-define-from-file=ios/lukmusic-defines.json ios/acceptance/ios_audio_gate.dart ios/acceptance/ios_wiring_test.dart ios/acceptance/ios_effects_test.dart ios/acceptance/ios_ui_test.dart ios/acceptance/ios_source_diagnostics_test.dart
+          flutter test --no-pub --dart-define-from-file=ios/lukmusic-defines.json --dart-define=IK_ANDROID_PAGE_PREVIEW=true ios/acceptance/ios_playback_insets_test.dart
 
       - name: 选择实际可用的 iPhone 模拟器
         id: simulator
