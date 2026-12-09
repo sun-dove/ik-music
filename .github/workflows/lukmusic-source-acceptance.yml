@@ -2,6 +2,12 @@ name: LukMusic 三端音源独立验收包
 
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: 选择本次需要构建的验收平台
+        type: choice
+        default: all
+        options: [all, windows, android, ios]
   push:
     branches: [codex/ios-personal]
     paths:
@@ -20,6 +26,7 @@ env:
 
 jobs:
   windows:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'windows' }}
     runs-on: windows-2022
     timeout-minutes: 60
     defaults:
@@ -60,6 +67,7 @@ jobs:
           retention-days: 7
           path: build/lukmusic-source-acceptance/*
   android:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'android' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -124,6 +132,7 @@ jobs:
           retention-days: 7
           path: build/lukmusic-source-acceptance/*
   ios:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.platform == 'all' || inputs.platform == 'ios' }}
     runs-on: macos-15-intel
     timeout-minutes: 60
     steps:

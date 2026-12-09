@@ -2,8 +2,11 @@
 
 import json
 from pathlib import Path
+import sys
 
 
+sys.stdout.reconfigure(encoding='utf-8')
+sys.stderr.reconfigure(encoding='utf-8')
 root = Path(__file__).resolve().parents[1]
 version = json.loads((root / 'lukmusic-version.json').read_text(encoding='utf-8'))
 assets = root / 'assets/bundled-sources'
