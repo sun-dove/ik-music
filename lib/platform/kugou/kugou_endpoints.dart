@@ -48,6 +48,9 @@ class KugouEndpoints {
   /// `special.list.info[].songs` adds more. This replaces [recommend].
   static const String homepage = 'http://m.kugou.com/?json=true';
 
+  /// 官方移动站新歌页，后接地区 type 并传 json=true。
+  static const String newSongs = 'https://m.kugou.com/newsong/index';
+
   /// Artist / album content endpoints (all plain JSON, probed live).
   static const String singerInfo =
       'http://mobilecdnbj.kugou.com/api/v3/singer/info';

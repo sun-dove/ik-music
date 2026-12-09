@@ -676,6 +676,46 @@ class KugouApi {
     return _decodeResponse(res.data);
   }
 
+  /// 官方新歌地区：1 华语、2 欧美、4 韩国、5 日本。
+  /// 其他 type 会被服务端静默回落为华语，因此请求与返回都必须校验。
+  Future<List<Map<String, dynamic>>> getNewSongList({required int type}) async {
+    if (!const [1, 2, 4, 5].contains(type)) {
+      throw ArgumentError.value(type, 'type', '酷狗新歌页不提供该地区');
+    }
+    final response = await _dio.get(
+      '${KugouEndpoints.newSongs}/$type',
+      queryParameters: {'json': 'true'},
+      options: Options(responseType: ResponseType.plain),
+    );
+    final data = _decodeResponse(response.data);
+    if (int.tryParse(data['type'].toString()) != type) {
+      throw ApiException(message: '酷狗新歌接口返回的地区与请求不一致');
+    }
+    final rows = data['newSongList'];
+    if (rows is! List) {
+      throw ApiException(message: '酷狗新歌接口返回了无效的歌曲列表');
+    }
+    final songs = <Map<String, dynamic>>[];
+    for (final row in rows) {
+      if (row is! Map<String, dynamic>) {
+        throw ApiException(message: '酷狗新歌接口返回了无效的歌曲数据');
+      }
+      final hash = row['hash'];
+      final name = row['songname'] ?? row['filename'];
+      final duration = int.tryParse(row['duration'].toString());
+      if (hash is! String ||
+          hash.trim().isEmpty ||
+          name is! String ||
+          name.trim().isEmpty ||
+          duration == null ||
+          duration < 0) {
+        throw ApiException(message: '酷狗新歌接口返回的歌曲字段不完整');
+      }
+      songs.add(row);
+    }
+    return songs;
+  }
+
   /// Every chart Kugou publishes (`rank/list`, 25 rows).
   Future<Map<String, dynamic>> getToplists({
     int page = 1,

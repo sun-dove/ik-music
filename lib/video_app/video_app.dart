@@ -3226,7 +3226,7 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
     final updater = ikAndroidPagePreviewEnabled || ikIosUiEnabled
         ? ref.read(ikSourceUpdaterProvider)
         : null;
-    final localBridge = ikAndroidPagePreviewEnabled
+    final localBridge = ikAndroidPagePreviewEnabled || ikIosUiEnabled
         ? ref.read(ikLocalLxSourceBridgeProvider)
         : null;
     final sourceCatalog = ikIosUiEnabled
@@ -3527,7 +3527,9 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
   }
 
   String _localSourceDisplayMessage(IkLocalLxSourceBridge bridge) {
-    if (!_windowsPagePreview && !ikAndroidPagePreviewEnabled) {
+    if (!_windowsPagePreview &&
+        !ikAndroidPagePreviewEnabled &&
+        !ikIosUiEnabled) {
       return bridge.message ?? IkLocalLxStrings.loading;
     }
     final results = bridge.results;
@@ -3567,7 +3569,8 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
             bridge.message == IkLocalLxStrings.noManifest)) {
       return const SizedBox.shrink();
     }
-    final builtInLabels = _windowsPagePreview || ikAndroidPagePreviewEnabled;
+    final builtInLabels =
+        _windowsPagePreview || ikAndroidPagePreviewEnabled || ikIosUiEnabled;
     final failures = bridge.results.where((item) => item.retryable);
     final others = bridge.results.where((item) => !item.retryable);
     Widget row(IkLocalLxSourceResult item) => ListTile(

@@ -22,10 +22,15 @@ import 'kugou_api.dart';
 
 class KugouPlatform extends MusicPlatform {
   final KugouApi _api;
+  final bool _enableNewSongs;
   User? _currentUser;
   bool _personalDailyUserIdInferred = false;
 
-  KugouPlatform({KugouApi? api}) : _api = api ?? KugouApi();
+  KugouPlatform({KugouApi? api, bool enableNewSongs = false})
+    : _api = api ?? KugouApi(),
+      // 公开参数名称保持无前缀，能力状态仅由本适配器读取。
+      // ignore: prefer_initializing_formals
+      _enableNewSongs = enableNewSongs;
 
   KugouApi get api => _api;
 
@@ -75,12 +80,9 @@ class KugouPlatform extends MusicPlatform {
   @override
   bool get supportsAlbumPage => true;
 
-  /// No live 新歌 endpoint: `/api/v3/newcd/list` answers `Access Deny !!!` and
-  /// `/api/v3/album/newsongs` answers `Access Deny ! No Actions !`, and
-  /// `rank/list` publishes no 新歌榜 (probed 2026-10-06). Reported honestly as
-  /// unsupported instead of returning an empty list.
+  /// 正式入口可启用官方移动站新歌页；缺省保留旧入口的不支持行为。
   @override
-  bool get supportsNewSongs => false;
+  bool get supportsNewSongs => _enableNewSongs;
 
   // --- Auth ---
 
@@ -1612,13 +1614,55 @@ class KugouPlatform extends MusicPlatform {
     int limit = 100,
     NewSongRegion region = NewSongRegion.all,
   }) async {
-    // Honest degradation: every candidate endpoint is refused or absent, and
-    // `rank/list` publishes no 新歌榜. Returning `[]` would be indistinguishable
-    // from "no new songs today".
+    if (_enableNewSongs) {
+      return _getMobileNewSongs(limit: limit, region: region);
+    }
+    // 未启用官方移动站能力时，保留旧接口拒绝访问的明确提示。
     throw UnsupportedActionException(
       '酷狗音乐',
       details: '新歌接口（newcd/list、album/newsongs）已被服务端拒绝访问',
     );
+  }
+
+  Future<List<Song>> _getMobileNewSongs({
+    required int limit,
+    required NewSongRegion region,
+  }) async {
+    if (limit <= 0) return const [];
+    final types = switch (region) {
+      NewSongRegion.all => const [1, 2, 4, 5],
+      NewSongRegion.chinese => const [1],
+      NewSongRegion.western => const [2],
+      NewSongRegion.korean => const [4],
+      NewSongRegion.japanese => const [5],
+      NewSongRegion.hongKongTaiwan => throw UnsupportedActionException(
+        platformName,
+        details: '酷狗官方新歌页不提供港台地区分类',
+      ),
+    };
+    try {
+      final lists = await Future.wait(
+        types.map((type) => _api.getNewSongList(type: type)),
+      );
+      final songs = <Song>[];
+      final seen = <String>{};
+      // 全部交错保留四个地区的官方顺序，addtime 不是发行时间。
+      for (
+        var index = 0;
+        songs.length < limit && lists.any((list) => index < list.length);
+        index++
+      ) {
+        for (final list in lists) {
+          if (index >= list.length) continue;
+          final song = _parseSong(list[index]);
+          if (seen.add(song.id.toUpperCase())) songs.add(song);
+          if (songs.length >= limit) break;
+        }
+      }
+      return songs;
+    } on Object catch (error) {
+      throw apiExceptionOf(error);
+    }
   }
 
   // --- VIP ---

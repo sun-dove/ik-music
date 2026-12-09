@@ -68,6 +68,7 @@ import 'video_app/built_in/catalog_coordinator.dart';
 import 'video_app/built_in/catalog_player.dart';
 import 'video_app/built_in/fixed_importer.dart';
 import 'video_app/built_in/managed_settings.dart';
+import 'video_app/built_in/local_lx_source_bridge.dart';
 import 'video_app/built_in/source_updater.dart';
 import 'video_app/multi_source/source_candidates_v3.dart';
 import 'video_app/multi_source/balanced_source_planner.dart';
@@ -151,21 +152,6 @@ Future<void> _startIos() async {
     enableSmartBalanced: true,
   );
   sourceSettings.load();
-  const historyKey = 'ik.playback.sourceSuccess.v1';
-  Future<void> historyWrites = Future.value();
-  balancedPlanner.enablePersistentHistory(
-    settings.get(historyKey),
-    sourceSettings.value,
-    (snapshot) {
-      historyWrites = historyWrites.then((_) async {
-        try {
-          await settings.put(historyKey, snapshot);
-        } catch (_) {
-          // 保存失败只影响下次启动的来源顺序。
-        }
-      });
-    },
-  );
 
   late IkQqAuthenticatedPlaybackApi qqApi;
   late IkQqGuestStandardRecovery qqGuestRecovery;
@@ -209,16 +195,48 @@ Future<void> _startIos() async {
       return state.currentSong != null || state.isTransitioning;
     },
   );
+  late final IkLocalLxSourceBridge localSourceBridge;
   final sourceUpdater = IkSourceUpdater(
     coordinator: catalogCoordinator,
     engine: sourceEngine,
     isResolving: () => container.read(playerProvider).isTransitioning,
+    isLocalImportBusy: () => localSourceBridge.busy,
+  );
+  final support = await getApplicationSupportDirectory();
+  localSourceBridge = IkLocalLxSourceBridge.bundled(
+    settings: sourceSettings,
+    engine: sourceEngine,
+    directory: Directory('${support.path}/bundled-lx-sources'),
+    runtimeId: 'ios-lx3',
+    catalog: sourceCatalog,
+    isSourceWorkBusy: () {
+      final playback = container.read(playerProvider);
+      return catalogCoordinator.busy ||
+          sourceUpdater.busy ||
+          playback.isPlaying ||
+          playback.isTransitioning;
+    },
+  );
+  await localSourceBridge.reconcileStartup();
+  const historyKey = 'ik.playback.sourceSuccess.v1';
+  Future<void> historyWrites = Future.value();
+  balancedPlanner.enablePersistentHistory(
+    settings.get(historyKey),
+    sourceSettings.value,
+    (snapshot) {
+      historyWrites = historyWrites.then((_) async {
+        try {
+          await settings.put(historyKey, snapshot);
+        } catch (_) {
+          // 保存失败只影响下次启动的来源顺序。
+        }
+      });
+    },
   );
   final unifiedPreferences = IkManagedMusicPreferences(
     preferences,
     sources: sourceSettings,
   )..load();
-  final support = await getApplicationSupportDirectory();
   final mobileAppearance = WindowsAppearance(
     preferences: unifiedPreferences,
     directory: Directory('${support.path}/appearance'),
@@ -278,6 +296,7 @@ Future<void> _startIos() async {
       ikPlayerLyricBrowseTimeProvider.overrideWithValue(true),
       ikSourceCatalogProvider.overrideWithValue(catalogCoordinator),
       ikSourceUpdaterProvider.overrideWithValue(sourceUpdater),
+      ikLocalLxSourceBridgeProvider.overrideWithValue(localSourceBridge),
       floatingLyricsProvider.overrideWith(
         (ref) => IkStrictFloatingLyricsNotifier(),
       ),
@@ -573,7 +592,9 @@ Future<void> _startIos() async {
       onResolved: onResolved,
     ),
   );
-  PlatformRegistry.register(KugouPlatform(api: KugouApi(dio: kugouDio)));
+  PlatformRegistry.register(
+    KugouPlatform(api: KugouApi(dio: kugouDio), enableNewSongs: true),
+  );
   container.read(ikSpatialRuntimeProvider);
   if (ikClearImpulsePreviewEnabled) {
     container.read(ikImpulseRuntimeProvider);
@@ -608,6 +629,7 @@ Future<void> _startIos() async {
   );
   WidgetsBinding.instance.addPostFrameCallback((_) {
     unawaited(() async {
+      await localSourceBridge.importOnce();
       await catalogCoordinator.prepareOnce();
       sourceUpdater.start();
     }());

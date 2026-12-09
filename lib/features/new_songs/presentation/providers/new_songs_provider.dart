@@ -26,8 +26,8 @@ const Map<NewSongRegion, String> newSongRegionLabels = {
 /// * 网易云 has no 港台 new-song region at all (verified: `areaId` 6/14/60 all
 ///   return an empty `data`), so its adapter throws
 ///   [UnsupportedActionException] and the page states it;
-/// * 酷狗 does not implement the feature (`supportsNewSongs == false`), so it is
-///   never called and says so;
+/// * 酷狗由正式入口启用官方移动站新歌，港台分类沿不支持通道说明；
+///   未启用的旧入口保留能力提示，不发请求；
 /// * QQ answers for every region and ignores `limit`, so the adapter truncates.
 class NewSongsState {
   final NewSongRegion region;

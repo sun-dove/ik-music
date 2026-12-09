@@ -152,23 +152,6 @@ Future<void> main() async {
     enableSmartBalanced: useBalancedPlayback,
   );
   sourceSettings.load();
-  if (balancedPlanner != null) {
-    const historyKey = 'ik.playback.sourceSuccess.v1';
-    Future<void> historyWrites = Future.value();
-    balancedPlanner.enablePersistentHistory(
-      settings.get(historyKey),
-      sourceSettings.value,
-      (snapshot) {
-        historyWrites = historyWrites.then((_) async {
-          try {
-            await settings.put(historyKey, snapshot);
-          } catch (_) {
-            // 保存失败只影响下次启动的来源顺序。
-          }
-        });
-      },
-    );
-  }
   late IkQqAuthenticatedPlaybackApi qqApi;
   late IkQqGuestStandardRecovery qqGuestRecovery;
   final kugouCatalog = VideoKugouCatalog();
@@ -218,26 +201,40 @@ Future<void> main() async {
           isLocalImportBusy: () => localSourceBridge?.busy == true,
         )
       : null;
-  Directory? mobileSourceDirectory;
-  if (ikAndroidPagePreviewEnabled) {
-    try {
-      mobileSourceDirectory = await getExternalStorageDirectory();
-    } catch (_) {
-      // 迁移目录暂不可用时，继续加载手机已有的音源与页面。
-    }
-  }
-  if (PlatformUtils.isWindows || mobileSourceDirectory != null) {
-    localSourceBridge = IkLocalLxSourceBridge(
+  if (PlatformUtils.isWindows || PlatformUtils.isAndroid) {
+    final sourceSupport =
+        windowsStorage ?? await getApplicationSupportDirectory();
+    localSourceBridge = IkLocalLxSourceBridge.bundled(
       settings: sourceSettings,
       engine: sourceEngine,
-      directory: Directory(
-        '${mobileSourceDirectory?.path ?? File(Platform.resolvedExecutable).parent.path}/local-lx-sources',
-      ),
+      directory: Directory('${sourceSupport.path}/bundled-lx-sources'),
       runtimeId: '${Platform.operatingSystem}-lx3',
-      isSourceWorkBusy: () =>
-          catalogCoordinator.busy ||
-          sourceUpdater?.busy == true ||
-          container.read(playerProvider).isTransitioning,
+      catalog: sourceCatalog,
+      isSourceWorkBusy: () {
+        final playback = container.read(playerProvider);
+        return catalogCoordinator.busy ||
+            sourceUpdater?.busy == true ||
+            playback.isPlaying ||
+            playback.isTransitioning;
+      },
+    );
+    await localSourceBridge.reconcileStartup();
+  }
+  if (balancedPlanner != null) {
+    const historyKey = 'ik.playback.sourceSuccess.v1';
+    Future<void> historyWrites = Future.value();
+    balancedPlanner.enablePersistentHistory(
+      settings.get(historyKey),
+      sourceSettings.value,
+      (snapshot) {
+        historyWrites = historyWrites.then((_) async {
+          try {
+            await settings.put(historyKey, snapshot);
+          } catch (_) {
+            // 保存失败只影响下次启动的来源顺序。
+          }
+        });
+      },
     );
   }
   final previewFont =
@@ -646,7 +643,9 @@ Future<void> main() async {
       onResolved: onResolved,
     ),
   );
-  PlatformRegistry.register(KugouPlatform(api: KugouApi(dio: kugouDio)));
+  PlatformRegistry.register(
+    KugouPlatform(api: KugouApi(dio: kugouDio), enableNewSongs: true),
+  );
   container.read(ikSpatialRuntimeProvider);
   if (ikClearImpulsePreviewEnabled) {
     container.read(ikImpulseRuntimeProvider);

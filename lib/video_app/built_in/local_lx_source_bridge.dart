@@ -12,7 +12,11 @@ import '../../l10n/ik_local_lx_strings.dart';
 import '../lx_source/lx_source.dart';
 import '../multi_source/source_checks.dart';
 import '../multi_source/source_collection.dart';
+import 'bundled_source_assets.dart';
+import 'catalog.dart';
 import 'managed_settings.dart';
+
+part 'bundled_source_bridge.dart';
 
 final ikLocalLxSourceBridgeProvider = Provider<IkLocalLxSourceBridge?>(
   (ref) => null,
@@ -40,7 +44,22 @@ class IkLocalLxSourceBridge extends ChangeNotifier {
     required this.directory,
     required this.runtimeId,
     bool Function()? isSourceWorkBusy,
-  }) : isSourceWorkBusy = isSourceWorkBusy ?? (() => false);
+  }) : isSourceWorkBusy = isSourceWorkBusy ?? (() => false),
+       _bundledAssets = null,
+       _bundledCatalog = null;
+
+  /// 包内资源模式；旧默认构造仍只处理原伴随目录。
+  IkLocalLxSourceBridge.bundled({
+    required this.settings,
+    required this.engine,
+    required this.directory,
+    required this.runtimeId,
+    required IkSourceCatalog catalog,
+    IkBundledSourceAssets? assets,
+    bool Function()? isSourceWorkBusy,
+  }) : isSourceWorkBusy = isSourceWorkBusy ?? (() => false),
+       _bundledAssets = assets ?? IkBundledSourceAssets(),
+       _bundledCatalog = catalog;
 
   static const receiptKey = 'ik.sources.localLxReceipts.v1';
   static const _maxScriptBytes = 1024 * 1024;
@@ -50,6 +69,10 @@ class IkLocalLxSourceBridge extends ChangeNotifier {
   final Directory directory;
   final String runtimeId;
   final bool Function() isSourceWorkBusy;
+  final IkBundledSourceAssets? _bundledAssets;
+  final IkSourceCatalog? _bundledCatalog;
+  IkBundledSourceManifest? _bundledManifest;
+  bool _startupReconciled = false;
   final _results = <String, IkLocalLxSourceResult>{};
   Map<String, Map<String, dynamic>> _receipts = {};
   CancelToken? _activeToken;
@@ -59,6 +82,9 @@ class IkLocalLxSourceBridge extends ChangeNotifier {
   String? message;
   List<IkLocalLxSourceResult> get results => List.unmodifiable(_results.values);
   bool get retryQueued => _retryTimer != null;
+
+  /// 仅在播放、下载等源消费者启动前调用；无网络初始化，也不调用busy闭包。
+  Future<void> reconcileStartup() => _reconcileBundledStartup();
 
   Future<void> importOnce() async {
     if (_started || _disposed) return;
@@ -130,6 +156,7 @@ class IkLocalLxSourceBridge extends ChangeNotifier {
   }
 
   Future<void> _run({required bool retry}) async {
+    if (_bundledAssets != null) return _runBundled(retry: retry);
     if (_disposed || busy) return;
     busy = true;
     message = IkLocalLxStrings.opening;
