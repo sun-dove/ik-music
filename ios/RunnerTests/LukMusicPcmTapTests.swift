@@ -1539,6 +1539,452 @@ final class LukMusicPcmTapTests: XCTestCase {
   }
 }
 
+/// 独立合法静音门：原内容门的所有失败保持；无效 sink 只记录为待验证，不能冒充媒体静音。
+extension LukMusicPcmTapTests {
+  private enum LegalSilenceScene: String {
+    case crossing, seek, pauseResume
+  }
+
+  private func silenceTime(_ row: [String: NSNumber], duration: Bool = false) -> CMTime {
+    let prefix = duration ? "duration" : "start"
+    return CMTime(value: row["\(prefix)Value"]!.int64Value,
+      timescale: row["\(prefix)Scale"]!.int32Value,
+      flags: CMTimeFlags(rawValue: row["\(prefix)Flags"]!.uint32Value),
+      epoch: row["\(prefix)Epoch"]!.int64Value)
+  }
+
+  private func verifySilenceReferences(_ full: ContentReference, range: ContentReference,
+                                       fixtureURL: URL, manifest: [String: Any]) throws {
+    let data = try Data(contentsOf: fixtureURL)
+    let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    guard manifest["fileName"] as? String == fixtureURL.lastPathComponent,
+          (manifest["byteLength"] as? NSNumber)?.intValue == data.count,
+          manifest["sha256"] as? String == digest,
+          (manifest["sampleRate"] as? NSNumber)?.intValue == 48000,
+          (manifest["channels"] as? NSNumber)?.intValue == 2,
+          (manifest["frameCount"] as? NSNumber)?.intValue == 384000,
+          (manifest["zeroStartFrame"] as? NSNumber)?.intValue == 48000,
+          (manifest["zeroEndFrameExclusive"] as? NSNumber)?.intValue == 144000,
+          full.left.count == 384000, full.right.count == 384000,
+          range.left.count == 312000, range.right.count == 312000 else {
+      throw GateError("独立静音素材SHA、清单或完整/1.5秒范围参考帧数不符")
+    }
+    for (reference, initial) in [(full, 0), (range, 72000)] {
+      var expected = initial
+      for chunk in reference.chunks {
+        guard chunk.pts.isNumeric, chunk.pts.epoch == 0, chunk.frames > 0,
+              abs(chunk.pts.seconds * 48000 - Double(expected)) <= 0.000001 else {
+          throw GateError("合法静音参考PTS不连续：\(chunk.report)，期望\(expected)")
+        }
+        expected += chunk.frames
+      }
+      guard expected == 384000 else { throw GateError("合法静音参考未解码到8秒") }
+    }
+    // 完整检查每一个 Float32 位值，精确零不能用能量阈值或抽样替代。
+    for frame in full.left.indices {
+      for word in [full.left[frame], full.right[frame]] {
+        let zero = frame >= 48000 && frame < 144000
+        guard Float(bitPattern: word).isFinite, zero ? word == 0 : word & 0x7fffffff != 0 else {
+          throw GateError("Apple参考第\(frame)帧的合法零区/非零锚点不符")
+        }
+      }
+    }
+    for frame in range.left.indices where
+      range.left[frame] != full.left[frame + 72000] ||
+      range.right[frame] != full.right[frame + 72000] {
+      throw GateError("无损素材完整与范围解码第\(frame + 72000)帧位值不同")
+    }
+  }
+
+  private func alignLegalSilence(_ tap: LukMusicPcmTap, reference: ContentReference,
+                                 scene: LegalSilenceScene, resetEpoch: UInt64)
+    -> ([String: Any], [String]) {
+    let trace = tap.traceSnapshot()
+    let captured = tap.contentSnapshot()
+    let snapshot = tap.snapshot()
+    let callbacks = trace.filter { $0["event"]?.intValue == 1 }
+    var issues: [String] = []
+    var alignment: [[String: Any]] = []
+    let count = snapshot["traceCount"]!.intValue
+    if count > snapshot["traceCapacity"]!.intValue || trace.count != count ||
+       trace.enumerated().contains(where: { $0.element["sequence"]!.intValue != $0.offset + 1 }) {
+      issues.append("固定记录容量溢出或序列不完整：\(trace.count)/\(count)")
+    }
+    if snapshot["inFlight"]!.intValue != 0 ||
+       snapshot["callbacksEntered"]!.uint64Value != snapshot["callbacksCompleted"]!.uint64Value ||
+       UInt64(callbacks.count) != snapshot["callbacksEntered"]!.uint64Value ||
+       callbacks.enumerated().contains(where: { $0.element["callback"]!.intValue != $0.offset + 1 }) {
+      issues.append("回调缺失、未完成或序号不连续")
+    }
+    if snapshot["status"]!.intValue != 0 || callbacks.contains(where: { $0["result"]!.intValue != 0 }) {
+      issues.append("原生PCM或GetSourceAudio返回错误")
+    }
+    if trace.contains(where: {
+      let entered = $0["entered"]!.uint64Value
+      let completed = $0["completed"]!.uint64Value
+      return $0["inFlight"]!.intValue > 1 || entered < completed || entered - completed > 1
+    }) { issues.append("出现并发或异常回调边界") }
+    let prepares = trace.filter { $0["event"]?.intValue == 2 }
+    if prepares.isEmpty || prepares.contains(where: {
+      let flags = $0["formatFlags"]!.uint32Value
+      return $0["sampleRate"]!.intValue != 48000 || $0["channels"]!.intValue != 2 ||
+        $0["formatID"]!.uint32Value != kAudioFormatLinearPCM || $0["bitsPerChannel"]!.intValue != 32 ||
+        flags & kAudioFormatFlagIsFloat == 0 || flags & kAudioFormatFlagIsBigEndian != 0 ||
+        $0["bytesPerFrame"]!.intValue != (flags & kAudioFormatFlagIsNonInterleaved != 0 ? 4 : 8)
+    }) { issues.append("tap prepare缺失或不是48k双声道Float32") }
+    var events = [30, 31, 70]
+    if scene == .seek { events += [71, 72, 73, 74, 14, 75, 76, 77] }
+    if scene == .pauseResume { events += [80, 81, 82, 83] }
+    events += [90, 91, 92, 93, 38]
+    for event in events where trace.filter({ $0["event"]!.intValue == event }).count != 1 {
+      issues.append("控制边界\(event)缺失或重复")
+    }
+    let markers = events.compactMap { event in trace.first { $0["event"]!.intValue == event } }
+    for pair in zip(markers, markers.dropFirst()) where
+      pair.0["sequence"]!.intValue >= pair.1["sequence"]!.intValue {
+      issues.append("控制边界顺序错误：\(pair.0["event"]!)->\(pair.1["event"]!)")
+    }
+    if trace.contains(where: { !Set(events + [1, 2, 3]).contains($0["event"]!.intValue) }) {
+      issues.append("存在未分类的控制记录")
+    }
+    let seekBegin = trace.first { $0["event"]!.intValue == 73 }
+    let seekEnd = trace.first { $0["event"]!.intValue == 74 }
+    let detached = trace.first { $0["event"]!.intValue == 93 }
+    if let settled = trace.first(where: { $0["event"]!.intValue == 38 }),
+       callbacks.contains(where: { $0["callback"]!.uint64Value > settled["entered"]!.uint64Value }) {
+      issues.append("卸载稳定边界之后仍有新回调")
+    }
+    var payloads: [Int: [[NSNumber]]] = [:]
+    for capture in captured {
+      guard let sequence = capture["sequence"] as? NSNumber,
+            let windows = capture["windows"] as? [[NSNumber]], payloads[sequence.intValue] == nil else {
+        issues.append("内容窗口缺字段或重复序号")
+        continue
+      }
+      payloads[sequence.intValue] = windows
+    }
+    let captureSequences = Set(trace.filter { $0["contentCapture"]?.intValue == 1 }
+      .map { $0["sequence"]!.intValue })
+    if Set(payloads.keys) != captureSequences { issues.append("内容窗口与trace未一一对应") }
+    var oldEnd: Int?
+    var targetEnd: Int?
+    var targetRows: [[String: NSNumber]] = []
+    var sourceZeroBlocks = 0
+    var targetZeroFrames = 0
+    var beforeAnchors = 0
+    var afterAnchors = 0
+    var pendingSinkBlocks = 0
+    var windowWordCount = 0
+    for row in callbacks {
+      let callback = row["callback"]!.uint64Value
+      let sequence = row["sequence"]!.intValue
+      let frames = row["returned"]!.intValue
+      let beforeSeek = seekBegin.map { callback <= $0["completed"]!.uint64Value } ?? false
+      let afterSeek = seekEnd.map { callback > $0["entered"]!.uint64Value } ?? false
+      var evidence: [String: Any] = ["sequence": sequence, "callback": callback, "returned": frames,
+        "controlRegion": scene != .seek ? "continuous" : beforeSeek ? "before_seek" :
+          afterSeek ? "entered_after_seek_complete" : "seek_inflight",
+        "enteredAfterDetach": detached.map { callback > $0["entered"]!.uint64Value } ?? false]
+      guard frames >= 0, frames <= row["requested"]!.intValue else {
+        evidence["classification"] = "unknown_invalid_returned_frames"
+        alignment.append(evidence)
+        issues.append("cb\(callback)：返回帧数越界")
+        continue
+      }
+      if frames == 0 {
+        evidence["classification"] = "empty_callback_no_media_progress"
+        if row["resetConsumed"]!.uint64Value != 0 { issues.append("cb\(callback)：空回调消费reset") }
+        alignment.append(evidence)
+        continue
+      }
+      guard row["contentCapture"]!.intValue == 1, [1, 2].contains(row["contentLayout"]!.intValue),
+            let windows = payloads[sequence], windows.count == 5,
+            windows.enumerated().allSatisfy({
+              let start = row["window\($0.offset)Start"]!.intValue
+              let count = row["window\($0.offset)Count"]!.intValue
+              return start >= 0 && count >= 0 && count <= 32 && start + count <= frames &&
+                $0.element.count == count * 2
+            }) else {
+        evidence["classification"] = "unknown_missing_capture"
+        alignment.append(evidence)
+        issues.append("cb\(callback)：整块hash或5窗口缺失/越界")
+        continue
+      }
+      let actualHash = UInt64(bitPattern: row["contentHash"]!.int64Value)
+      let first = row["firstNonzeroFrame"]!.intValue
+      let last = row["lastNonzeroFrame"]!.intValue
+      let activeFrames = first >= 0 ? last - first + 1 : 0
+      let starts = [0, frames > 32 ? (frames - 32) / 2 : 0, max(0, frames - 32),
+        max(0, first), activeFrames > 32 ? last + 1 - 32 : max(0, first)]
+      guard (first == -1 && last == -1) || (first >= 0 && first <= last && last < frames),
+            windows.enumerated().allSatisfy({ index, _ in
+              row["window\(index)Start"]!.intValue == starts[index] &&
+                row["window\(index)Count"]!.intValue == min(32, index >= 3 ? activeFrames : frames - starts[index])
+            }) else {
+        evidence["classification"] = "unknown_capture_geometry"
+        alignment.append(evidence)
+        issues.append("cb\(callback)：5窗口位置/长度或非零边界不完整")
+        continue
+      }
+      let startTime = silenceTime(row)
+      let duration = silenceTime(row, duration: true)
+      let validRange = startTime.isNumeric && startTime.epoch == 0 && duration.isNumeric &&
+        duration.epoch == 0 && duration.seconds > 0
+      evidence["contentHash"] = String(actualHash, radix: 16)
+      evidence["validPositiveMediaRange"] = validRange
+      if first == -1 && last == -1 && !validRange {
+        var zeroHash: UInt64 = 14695981039346656037
+        for _ in 0..<(frames * 2) { zeroHash = zeroHash &* 1099511628211 }
+        let exactZeros = actualHash == zeroHash && row["paddingZeroBits"]!.intValue == 1 &&
+          row["nonzeroSamples"]!.uint64Value == 0 && row["inputEnergyBits"]!.int64Value == 0 &&
+          row["sampleCount"]!.intValue == frames * 2 &&
+          windows.flatMap { $0 }.allSatisfy { $0.uint32Value == 0 }
+        evidence["classification"] = exactZeros ? "observed_sink_pending_validation" : "unknown_zero_bits"
+        evidence["countsAsMediaProgress"] = false
+        if exactZeros { pendingSinkBlocks += 1 }
+        issues.append("cb\(callback)：\(exactZeros ? "无效/零时长全零sink仍待独立验证，不能计媒体进度" : "全零标记与整块位值不符")")
+        if row["resetConsumed"]!.uint64Value != 0 { issues.append("cb\(callback)：非媒体sink消费reset") }
+        alignment.append(evidence)
+        continue
+      }
+      guard validRange, startTime.seconds >= 0,
+            abs(startTime.seconds * 48000 - (startTime.seconds * 48000).rounded()) <= 0.000001,
+            abs(duration.seconds * 48000 - Double(frames)) <= 0.000001,
+            let referenceStart = reference.indexAtTimelineFrame(startTime.seconds * 48000),
+            referenceStart + frames <= reference.left.count else {
+        evidence["classification"] = "unknown_media_time_or_duration"
+        alignment.append(evidence)
+        issues.append("cb\(callback)：PTS/时长与返回帧数不能完整映射参考")
+        continue
+      }
+      let start = Int((startTime.seconds * 48000).rounded())
+      let end = start + frames
+      let expectedHash = reference.hash(start: referenceStart, frames: frames, first: 0, last: frames - 1)
+      let windowsExact = windows.enumerated().allSatisfy { index, words in
+        let offset = row["window\(index)Start"]!.intValue
+        return words.enumerated().allSatisfy { wordIndex, word in
+          let frame = referenceStart + offset + wordIndex / 2
+          return word.uint32Value == (wordIndex % 2 == 0 ? reference.left[frame] : reference.right[frame])
+        }
+      }
+      var expectedFirst = -1
+      var expectedLast = -1
+      var expectedNonzero = 0
+      for frame in 0..<frames {
+        for word in [reference.left[referenceStart + frame], reference.right[referenceStart + frame]]
+          where word & 0x7fffffff != 0 {
+          if expectedFirst < 0 { expectedFirst = frame }
+          expectedLast = frame
+          expectedNonzero += 1
+        }
+      }
+      evidence["referenceFirstFrame"] = start
+      evidence["referenceEndFrame"] = end
+      evidence["referenceHash"] = expectedHash.map { String($0, radix: 16) } ?? "missing"
+      evidence["windowsExact"] = windowsExact
+      evidence["wholeHashExact"] = expectedHash == actualHash
+      guard expectedHash == actualHash, windowsExact, first == expectedFirst, last == expectedLast,
+            row["sampleCount"]!.intValue == frames * 2,
+            row["nonzeroSamples"]!.intValue == expectedNonzero else {
+        evidence["classification"] = "unknown_reference_mismatch"
+        alignment.append(evidence)
+        issues.append("cb\(callback)：整块hash、全部窗口或非零边界不符")
+        continue
+      }
+      let sourceZero = expectedNonzero == 0
+      if sourceZero && (start < 48000 || end > 144000 || row["inputEnergyBits"]!.int64Value != 0) {
+        evidence["classification"] = "unknown_zero_outside_fixture_silence"
+        alignment.append(evidence)
+        issues.append("cb\(callback)：全零块不在素材已知静音区")
+        continue
+      }
+      evidence["classification"] = sourceZero ? "matched_legal_source_silence" : "matched_source_content"
+      windowWordCount += windows.reduce(0) { $0 + $1.count }
+      if end <= 48000 && expectedNonzero == frames * 2 { beforeAnchors += 1 }
+      var target = scene != .seek
+      if scene == .seek {
+        let oldContinuation = oldEnd.map { $0 == start } ?? start == 0
+        if beforeSeek || (targetEnd == nil && !afterSeek && oldContinuation && start != 72000) {
+          evidence["epoch"] = beforeSeek ? "before_seek" : "proven_preseek_tail"
+          if !oldContinuation { issues.append("cb\(callback)：seek前内容gap/overlap") }
+          oldEnd = end
+        } else if targetEnd != nil || (start == 72000 && !oldContinuation) {
+          target = true
+        } else {
+          evidence["epoch"] = "unknown_seek_boundary"
+          issues.append("cb\(callback)：不能唯一归入原连续流或1.5秒目标流")
+        }
+      }
+      if target {
+        let expectedStart = targetEnd ?? (scene == .seek ? 72000 : 0)
+        evidence["epoch"] = targetEnd == nil ? "target_first" : "target"
+        evidence["contentGapFrames"] = start - expectedStart
+        if start != expectedStart { issues.append("cb\(callback)：目标媒体gap/overlap=\(start - expectedStart)帧") }
+        targetEnd = end
+        targetRows.append(row)
+        targetZeroFrames += max(0, min(end, 144000) - max(start, scene == .seek ? 72000 : 48000))
+        if sourceZero { sourceZeroBlocks += 1 }
+        if start >= 144000 && expectedNonzero == frames * 2 { afterAnchors += 1 }
+      }
+      alignment.append(evidence)
+    }
+    if beforeAnchors < 1 || afterAnchors < 2 || sourceZeroBlocks < 1 ||
+       targetZeroFrames != (scene == .seek ? 72000 : 96000) || (targetEnd ?? 0) < 160800 {
+      issues.append("缺少两侧非零锚点或静音区完整连续覆盖：前\(beforeAnchors)，后\(afterAnchors)，静音块\(sourceZeroBlocks)，零区帧\(targetZeroFrames)，目标末帧\(targetEnd ?? -1)")
+    }
+    let consumed = callbacks.filter { $0["resetConsumed"]!.uint64Value != 0 }
+    if scene == .seek {
+      if resetEpoch == 0 || consumed.count != 1 ||
+         snapshot["resetRequested"]!.uint64Value != resetEpoch ||
+         snapshot["resetApplied"]!.uint64Value != resetEpoch ||
+         targetRows.first?["firstNonzeroFrame"]?.intValue != -1 ||
+         targetRows.first?["resetConsumed"]?.uint64Value != resetEpoch ||
+         targetRows.first?["resetAfterProcess"]?.uint64Value != resetEpoch ||
+         consumed.first?["callback"]?.uint64Value != targetRows.first?["callback"]?.uint64Value {
+        issues.append("seek后的第一个合法静音PCM未消费对应reset；不得等后续有声块才确认")
+      }
+    } else if !consumed.isEmpty || snapshot["resetRequested"]!.uint64Value != 0 ||
+      snapshot["resetApplied"]!.uint64Value != 0 {
+      issues.append("连续/暂停恢复场景意外请求或消费reset")
+    }
+    let input = snapshot["inputEnergy"]!.doubleValue
+    let output = snapshot["outputEnergy"]!.doubleValue
+    if input <= 0 || abs(output / input - 0.25) >= 0.002 { issues.append("真实PCM探针增益能量不符") }
+    return (["alignment": alignment, "trace": trace, "capturedWindows": captured,
+      "snapshot": snapshot, "prepare": prepares, "sourceSilenceCallbacks": sourceZeroBlocks,
+      "targetSilenceFrames": targetZeroFrames, "pendingSinkCallbacks": pendingSinkBlocks,
+      "matchedWindowWords": windowWordCount, "beforeNonzeroAnchors": beforeAnchors,
+      "afterNonzeroAnchors": afterAnchors, "targetMatchedCallbacks": targetRows.count,
+      "referenceFrames": reference.left.count, "referenceChunks": reference.chunks.map { $0.report },
+      "resetEpoch": resetEpoch, "statefulDSPGate": "pending_not_enabled"], issues)
+  }
+
+  private func runLegalSilence(_ scene: LegalSilenceScene) async throws {
+    try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+    try AVAudioSession.sharedInstance().setActive(true)
+    let directory = try fixtureDirectory()
+    let fixtureURL = directory.appendingPathComponent("probe-legal-silence-48000.wav")
+    let manifest = try XCTUnwrap(JSONSerialization.jsonObject(with:
+      Data(contentsOf: directory.appendingPathComponent("silence-probe.json"))) as? [String: Any])
+    // 播放器创建前完整收取两份参考，参考失败不能转成skip或抽样。
+    let reference = try decodeContentReference(fixtureURL)
+    let rangeReference = try decodeContentReference(fixtureURL, startingAt: 1.5)
+    try verifySilenceReferences(reference, range: rangeReference, fixtureURL: fixtureURL, manifest: manifest)
+    let referenceExport = try exportContentReference(reference, fixtureURL: fixtureURL)
+    let rangeExport = try exportContentReference(rangeReference, fixtureURL: fixtureURL, requestedStart: 1.5)
+    let server = try PcmHTTPFixtureServer(directory: directory)
+    try await server.start()
+    let player = AVQueuePlayer()
+    let tap = recoveryTap()
+    var executionIssues: [String] = []
+    var pauseObservations: [[String: Any]] = []
+    var resetEpoch: UInt64 = 0
+    do {
+      let item = AVPlayerItem(url: server.url(fixtureURL.lastPathComponent))
+      try await attachRecoveryTap(tap, to: item)
+      player.insert(item, after: nil)
+      tap.markProbeEvent(70, at: player.currentTime())
+      player.play()
+      if scene == .seek {
+        try await contentClock(player, atLeast: 0.3)
+        tap.markProbeEvent(71, at: player.currentTime())
+        player.pause()
+        tap.markProbeEvent(72, at: player.currentTime())
+        let target = CMTime(seconds: 1.5, preferredTimescale: 48000)
+        tap.markProbeEvent(73, at: target)
+        let done = await withCheckedContinuation { continuation in
+          player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { done in
+            tap.markProbeEvent(74, at: target)
+            continuation.resume(returning: done)
+          }
+        }
+        guard done, player.currentTime().isNumeric,
+              abs(player.currentTime().seconds - 1.5) <= 0.000001 else {
+          throw GateError("静音中段精确seek失败")
+        }
+        resetEpoch = tap.requestHistoryReset(afterSeekTo: target)
+        tap.markProbeEvent(75, at: player.currentTime())
+        tap.markProbeEvent(76, at: player.currentTime())
+        player.play()
+        try await contentClock(player, atLeast: 1.8)
+        tap.markProbeEvent(77, at: player.currentTime())
+      } else if scene == .pauseResume {
+        try await contentClock(player, atLeast: 1.5)
+        player.pause()
+        let paused = player.currentTime()
+        tap.markProbeEvent(80, at: paused)
+        guard paused.isNumeric, paused.seconds >= 1.5, paused.seconds < 2.5 else {
+          throw GateError("暂停没有发生在已知静音内部")
+        }
+        for index in 0..<7 {
+          if index > 0 { try await Task.sleep(nanoseconds: 100_000_000) }
+          let current = player.currentTime()
+          pauseObservations.append(["index": index, "wallTime": Date().timeIntervalSince1970,
+            "clockValue": current.value, "clockScale": current.timescale,
+            "clockFlags": current.flags.rawValue, "clockEpoch": current.epoch,
+            "rate": player.rate, "timeControlStatus": player.timeControlStatus.rawValue,
+            "snapshot": tap.snapshot()])
+          guard current.isNumeric, player.rate == 0, player.timeControlStatus == .paused,
+                abs(current.seconds - paused.seconds) <= 0.02 else {
+            throw GateError("合法静音暂停时播放时钟未冻结")
+          }
+        }
+        tap.markProbeEvent(81, at: player.currentTime())
+        tap.markProbeEvent(82, at: player.currentTime())
+        player.play()
+        try await contentClock(player, atLeast: paused.seconds + 0.3)
+        guard player.currentTime().seconds < 3 else { throw GateError("恢复推进未在静音内观察到") }
+        tap.markProbeEvent(83, at: player.currentTime())
+      }
+      try await contentClock(player, atLeast: 3.6)
+      tap.markProbeEvent(90, at: player.currentTime())
+    } catch { executionIssues.append("执行失败：\(error)") }
+    player.pause()
+    let finalPosition = player.currentTime()
+    tap.markProbeEvent(91, at: finalPosition)
+    tap.markProbeEvent(92, at: finalPosition)
+    player.removeAllItems()
+    tap.detach()
+    tap.markProbeEvent(93, at: finalPosition)
+    do { try await settleRecoveryTap(tap, at: finalPosition) }
+    catch { executionIssues.append("收尾失败：\(error)") }
+    try? await Task.sleep(nanoseconds: 300_000_000)
+    server.stop()
+    var (report, issues) = alignLegalSilence(tap, reference: reference, scene: scene, resetEpoch: resetEpoch)
+    issues += executionIssues
+    report["schemaVersion"] = 1
+    report["scene"] = scene.rawValue
+    report["fixtureFile"] = fixtureURL.lastPathComponent
+    report["fixtureManifest"] = manifest
+    report["referenceExport"] = referenceExport
+    report["rangeReferenceExport"] = rangeExport
+    report["pauseObservations"] = pauseObservations
+    report["executionIssues"] = executionIssues
+    report["issues"] = issues
+    report["legalSilenceGate"] = issues.isEmpty ? "passed" : "failed"
+    let data = try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys])
+    let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
+    attachment.name = "LukMusic-PCM-legal-silence-\(scene.rawValue)"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+    let summary: [String: Any] = ["scene": scene.rawValue, "issues": issues,
+      "sourceSilenceCallbacks": report["sourceSilenceCallbacks"]!,
+      "targetSilenceFrames": report["targetSilenceFrames"]!,
+      "pendingSinkCallbacks": report["pendingSinkCallbacks"]!,
+      "alignment": report["alignment"]!, "resetEpoch": resetEpoch,
+      "statefulDSPGate": "pending_not_enabled"]
+    print("LUKMUSIC_IOS_PCM_LEGAL_SILENCE=\(String(decoding: try JSONSerialization.data(withJSONObject: summary, options: [.sortedKeys]), as: UTF8.self))")
+    guard issues.isEmpty else {
+      throw GateError("\(scene.rawValue)：合法静音门失败，\(issues.count)项：\(issues.joined(separator: "; "))")
+    }
+    print("LUKMUSIC_IOS_PCM_LEGAL_SILENCE_PASS=\(scene.rawValue)")
+  }
+
+  func testPreEffectsLegalSilenceCrossing() async throws { try await runLegalSilence(.crossing) }
+  func testPreEffectsLegalSilenceSeek() async throws { try await runLegalSilence(.seek) }
+  func testPreEffectsLegalSilencePauseResume() async throws { try await runLegalSilence(.pauseResume) }
+}
+
 /// 真实 HTTP progressive download，支持 AVFoundation 的 HEAD / byte-range 请求。
 /// 所有网络回调均使用主队列，不让 Network 的 Sendable 回调跨 actor。
 private final class PcmHTTPFixtureServer {

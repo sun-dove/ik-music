@@ -23,6 +23,10 @@ on:
         description: 仅执行三项 AAC噪声替代与无损音频定位对照，不生成安装包
         type: boolean
         default: false
+      pcm-silence-only:
+        description: 仅执行三项真实媒体静音与跳转暂停对照，不生成安装包
+        type: boolean
+        default: false
       skip-package:
         description: 执行全部验收和联网报告后停止，不生成安装包
         type: boolean
@@ -38,6 +42,7 @@ on:
       - 'scripts/package_ios.py'
       - 'scripts/prepare_ios_audio.py'
       - 'scripts/prepare_ios_codec_probes.py'
+      - 'scripts/prepare_ios_silence_probe.py'
       - 'pubspec.yaml'
       - 'pubspec.lock'
       - 'lukmusic-version.json'
@@ -47,7 +52,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: lukmusic-ios-${{ github.ref }}-${{ inputs.product-only && 'product' || ((inputs.pcm-only || inputs.pcm-content-only || inputs.pcm-recovery-only || inputs.pcm-codec-only) && 'pcm' || 'full') }}
+  group: lukmusic-ios-${{ github.ref }}-${{ inputs.product-only && 'product' || ((inputs.pcm-only || inputs.pcm-content-only || inputs.pcm-recovery-only || inputs.pcm-codec-only || inputs.pcm-silence-only) && 'pcm' || 'full') }}
   cancel-in-progress: true
 
 env:
@@ -63,7 +68,7 @@ jobs:
       - name: 核对本次验收范围
         run: |
           if [ "${{ inputs.product-only }}" = "true" ]; then
-            if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.pcm-only }}" = "true" ] || [ "${{ inputs.pcm-content-only }}" = "true" ] || [ "${{ inputs.pcm-recovery-only }}" = "true" ] || [ "${{ inputs.pcm-codec-only }}" = "true" ]; then
+            if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.pcm-only }}" = "true" ] || [ "${{ inputs.pcm-content-only }}" = "true" ] || [ "${{ inputs.pcm-recovery-only }}" = "true" ] || [ "${{ inputs.pcm-codec-only }}" = "true" ] || [ "${{ inputs.pcm-silence-only }}" = "true" ]; then
               echo "产品定向模式必须显式调度，且不能与任何 PCM 定向模式同时启用。" >&2
               exit 1
             fi
@@ -73,8 +78,14 @@ jobs:
             echo "IOS_ACCEPTANCE_PROFILE=full" >> "$GITHUB_ENV"
           fi
           if [ "${{ inputs.pcm-codec-only }}" = "true" ]; then
-            if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.product-only }}" = "true" ] || [ "${{ inputs.pcm-only }}" = "true" ] || [ "${{ inputs.pcm-content-only }}" = "true" ] || [ "${{ inputs.pcm-recovery-only }}" = "true" ]; then
+            if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.product-only }}" = "true" ] || [ "${{ inputs.pcm-only }}" = "true" ] || [ "${{ inputs.pcm-content-only }}" = "true" ] || [ "${{ inputs.pcm-recovery-only }}" = "true" ] || [ "${{ inputs.pcm-silence-only }}" = "true" ]; then
               echo "编解码对照必须独立显式调度，不与其他模式混用。" >&2
+              exit 1
+            fi
+          fi
+          if [ "${{ inputs.pcm-silence-only }}" = "true" ]; then
+            if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.product-only }}" = "true" ] || [ "${{ inputs.pcm-only }}" = "true" ] || [ "${{ inputs.pcm-content-only }}" = "true" ] || [ "${{ inputs.pcm-recovery-only }}" = "true" ] || [ "${{ inputs.pcm-codec-only }}" = "true" ]; then
+              echo "合法静音对照必须独立显式调度，不与其他模式混用。" >&2
               exit 1
             fi
           fi
@@ -99,7 +110,7 @@ jobs:
 
       - name: 检查 iOS 接线与相关共享接口
         id: preflight
-        if: ${{ !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only }}
+        if: ${{ !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only && !inputs.pcm-silence-only }}
         run: |
           checked=(lib/main_ios.dart lib/main_video.dart lib/video_app/ios lib/video_app/video_app.dart lib/video_app/ik/ik_settings_workspace.dart lib/video_app/ik/mobile/ik_mobile_playback.dart lib/video_app/ik/mobile/ik_mobile_lyric_fonts.dart lib/video_app/built_in/fixed_importer.dart lib/video_app/built_in/catalog_panel.dart lib/video_app/built_in/local_lx_source_bridge.dart lib/video_app/built_in/bundled_source_assets.dart lib/video_app/built_in/bundled_source_bridge.dart lib/platform/kugou lib/features/new_songs/presentation/providers/new_songs_provider.dart lib/video_app/lx_source/lx_runtime_v3.dart lib/video_app/lx_source/lx_diagnostics.dart lib/video_app/multi_source/expanded_source_player.dart lib/video_app/built_in/catalog_player.dart lib/video_app/ik/ik_quick_effects_button.dart ios/acceptance)
           dart analyze "${checked[@]}"
@@ -107,7 +118,7 @@ jobs:
           pwsh -NoLogo -NoProfile -File scripts/sync_ik_version.ps1 -Check
           flutter test --no-pub --dart-define-from-file=ios/lukmusic-defines.json ios/acceptance/ios_audio_gate.dart ios/acceptance/ios_wiring_test.dart ios/acceptance/ios_effects_test.dart ios/acceptance/ios_ui_test.dart ios/acceptance/ios_source_diagnostics_test.dart
           flutter test --no-pub --dart-define-from-file=ios/lukmusic-defines.json --dart-define=IK_ANDROID_PAGE_PREVIEW=true ios/acceptance/ios_playback_insets_test.dart
-          flutter test --no-pub ios/acceptance/bundled_sources_test.dart ios/acceptance/kugou_new_songs_test.dart ios/acceptance/source_playback_gate_test.dart
+          flutter test --no-pub ios/acceptance/bundled_sources_test.dart ios/acceptance/kugou_new_songs_test.dart ios/acceptance/source_playback_gate_test.dart ios/acceptance/impulse_bundled_assets_test.dart
 
       - name: 选择实际可用的 iPhone 模拟器
         id: simulator
@@ -151,10 +162,15 @@ jobs:
           key: ${{ steps.pcm-fixtures-cache.outputs.cache-primary-key }}
 
       - name: 准备独立编解码对照素材
-        if: ${{ inputs.pcm-codec-only || (!inputs.product-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only) }}
+        if: ${{ inputs.pcm-codec-only || (!inputs.product-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-silence-only) }}
         run: |
           if ! command -v ffmpeg >/dev/null; then HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg; fi
           python3 scripts/prepare_ios_codec_probes.py
+
+      - name: 准备独立合法静音素材
+        if: ${{ inputs.pcm-silence-only || (!inputs.product-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only) }}
+        run: |
+          python3 scripts/prepare_ios_silence_probe.py
 
       - name: 执行真实 WebKit 沙箱与 PCM 音频门
         id: native
@@ -195,9 +211,15 @@ jobs:
               selected_tests+=("-only-testing:RunnerTests/LukMusicPcmTapTests/testPreEffectsCodec${scenario}")
             done
           fi
+          if [ "${{ inputs.pcm-silence-only }}" = "true" ]; then
+            echo "独立诊断：跨真实静音、定位到静音、静音中暂停恢复；保留原内容门，不生成安装包。"
+            for scenario in Crossing Seek PauseResume; do
+              selected_tests+=("-only-testing:RunnerTests/LukMusicPcmTapTests/testPreEffectsLegalSilence${scenario}")
+            done
+          fi
           set -o pipefail
           xcodebuild -quiet test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/LukMusic-Sandbox.xcresult" -clonedSourcePackagesDirPath "$GITHUB_WORKSPACE/build/ios/SourcePackages" "${selected_tests[@]}" BUILD_DIR="$GITHUB_WORKSPACE/build/ios" COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES 2>&1 | tee "$RUNNER_TEMP/LukMusic-XCTest.log"
-          if [ "$IOS_ACCEPTANCE_PROFILE" != "product-only" ] && [ "${{ inputs.pcm-content-only }}" != "true" ] && [ "${{ inputs.pcm-recovery-only }}" != "true" ] && [ "${{ inputs.pcm-codec-only }}" != "true" ]; then
+          if [ "$IOS_ACCEPTANCE_PROFILE" != "product-only" ] && [ "${{ inputs.pcm-content-only }}" != "true" ] && [ "${{ inputs.pcm-recovery-only }}" != "true" ] && [ "${{ inputs.pcm-codec-only }}" != "true" ] && [ "${{ inputs.pcm-silence-only }}" != "true" ]; then
             echo "IOS_NATIVE_GATE_PASSED=1" >> "$GITHUB_ENV"
           fi
 
@@ -253,33 +275,43 @@ jobs:
               raise SystemExit('编解码对照必须实际执行完整三项，不能缺失、跳过或标为预期失败。')
           PY
           fi
+          if [ "${{ inputs.pcm-silence-only }}" = "true" ]; then
+            python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          summary = json.loads((Path(os.environ['RUNNER_TEMP']) / 'LukMusic-XCTest-summary.json').read_text())
+          if summary.get('totalTestCount') != 3 or summary.get('skippedTests') != 0 or summary.get('expectedFailures') != 0:
+              raise SystemExit('合法静音对照必须实际执行完整三项，不能缺失、跳过或标为预期失败。')
+          PY
+          fi
 
       - name: 执行完整 Dart 音源运行时门
-        if: ${{ !cancelled() && !inputs.pcm-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only && steps.preflight.outcome == 'success' && steps.simulator.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.pcm-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only && !inputs.pcm-silence-only && steps.preflight.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: |
           python3 scripts/verify_ios_runtime.py --device "$IOS_DEVICE" --log "$RUNNER_TEMP/LukMusic-Runtime.log" --dart-define-from-file=ios/lukmusic-defines.json --build-timeout 1800
           echo "IOS_RUNTIME_GATE_PASSED=1" >> "$GITHUB_ENV"
 
       - name: 执行正式入口启动与首页门
-        if: ${{ !cancelled() && !inputs.pcm-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only && steps.preflight.outcome == 'success' && steps.simulator.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.pcm-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only && !inputs.pcm-silence-only && steps.preflight.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: |
           python3 scripts/verify_ios_runtime.py --gate app --device "$IOS_DEVICE" --log "$RUNNER_TEMP/LukMusic-App.log" --dart-define-from-file=ios/lukmusic-defines.json --build-timeout 1800
           echo "IOS_APP_GATE_PASSED=1" >> "$GITHUB_ENV"
 
       - name: 完整报告全部音源实际联网结果
-        if: ${{ !cancelled() && !inputs.pcm-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only && steps.preflight.outcome == 'success' && steps.simulator.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.pcm-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only && !inputs.pcm-silence-only && steps.preflight.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: |
           python3 scripts/verify_ios_runtime.py --gate network --device "$IOS_DEVICE" --log "$RUNNER_TEMP/LukMusic-Network.log" --network-report "$RUNNER_TEMP/LukMusic-Network.json" --dart-define-from-file=ios/lukmusic-defines.json --build-timeout 1800
           echo "IOS_NETWORK_REPORT=$RUNNER_TEMP/LukMusic-Network.json" >> "$GITHUB_ENV"
 
       - name: 构建 iPhone arm64 自用安装包
-        if: ${{ !inputs.pcm-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only && !inputs.skip-package }}
+        if: ${{ !inputs.pcm-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only && !inputs.pcm-silence-only && !inputs.skip-package }}
         run: |
-          flutter build ios --release --no-codesign --no-pub --target lib/main_ios.dart --dart-define-from-file=ios/lukmusic-defines.json --build-name "$LUKMUSIC_VERSION" --build-number "$LUKMUSIC_BUILD"
+          set -o pipefail
+          flutter build ios --release --no-codesign --no-pub --target lib/main_ios.dart --dart-define-from-file=ios/lukmusic-defines.json --build-name "$LUKMUSIC_VERSION" --build-number "$LUKMUSIC_BUILD" --verbose 2>&1 | tee "$RUNNER_TEMP/LukMusic-ProductBuild.log"
           python3 scripts/package_ios.py --profile "$IOS_ACCEPTANCE_PROFILE"
 
       - uses: actions/upload-artifact@v4
-        if: ${{ !inputs.pcm-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only && !inputs.skip-package }}
+        if: ${{ !inputs.pcm-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only && !inputs.pcm-silence-only && !inputs.skip-package }}
         with:
           name: LukMusic-iPhone-unsigned
           if-no-files-found: error
@@ -300,4 +332,5 @@ jobs:
             ${{ runner.temp }}/LukMusic-App.log
             ${{ runner.temp }}/LukMusic-Network.log
             ${{ runner.temp }}/LukMusic-Network.json
+            ${{ runner.temp }}/LukMusic-ProductBuild.log
             ${{ runner.temp }}/LukMusic-Sandbox.xcresult

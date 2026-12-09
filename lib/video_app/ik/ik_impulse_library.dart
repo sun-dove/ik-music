@@ -258,7 +258,10 @@ final ikImpulseLibraryProvider =
           await store.put('ik.impulse.library.v1', value);
         },
         supportDirectory: getApplicationSupportDirectory,
-        bundledAssets: Platform.isAndroid ? ikAndroidImpulseAssets : const [],
+        bundledAssets:
+            Platform.isAndroid || Platform.isIOS || Platform.isWindows
+            ? ikAndroidImpulseAssets
+            : const [],
       );
     });
 

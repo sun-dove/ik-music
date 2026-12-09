@@ -141,7 +141,7 @@ flutter:
     - assets/audio-effects/Clear-impulse-NOTICE
     - assets/audio-effects/FFTConvolver-LICENSE
     - path: assets/audio-effects/android-presets/
-      platforms: [android]
+      platforms: [android, ios, windows]
     - assets/fonts/PingFangSC-Regular.otf
     - path: assets/lyrics-fonts/
       platforms: [android]
