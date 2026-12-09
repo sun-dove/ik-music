@@ -1,4 +1,5 @@
 import AVFoundation
+import CryptoKit
 import Foundation
 import Network
 import XCTest
@@ -501,6 +502,70 @@ final class LukMusicPcmTapTests: XCTestCase {
       }
       return hash
     }
+  }
+
+  private static var exportedReferenceManifests: [String: Data] = [:]
+
+  /// 只在非实时 XCTest 主线程、创建播放器前运行；不触及 tap 音频回调。
+  /// 相同完整参考在一个测试进程中仅附一次，失败测试仍保留附件与摘要引用。
+  private func exportContentReference(_ reference: ContentReference,
+                                      fixtureURL: URL) throws -> [String: Any] {
+    guard !reference.left.isEmpty, reference.left.count == reference.right.count,
+          reference.left.count <= 1_048_576 else {
+      throw GateError("完整参考导出帧数无效或超过8MiB预算")
+    }
+    // 既有参考读取把Float32LE直接拷入UInt32；显式确认该解释的主机前提。
+    guard UInt32(littleEndian: 0x01020304) == 0x01020304 else {
+      throw GateError("参考UInt32读取需小端主机，当前主机不能导出为可信位值")
+    }
+    var interleaved = [UInt32]()
+    interleaved.reserveCapacity(reference.left.count * 2)
+    for frame in reference.left.indices {
+      // 显式写 littleEndian，不能靠本次模拟器或真机的本机字节序猜测文件格式。
+      interleaved.append(reference.left[frame].littleEndian)
+      interleaved.append(reference.right[frame].littleEndian)
+    }
+    let pcm = interleaved.withUnsafeBytes { Data($0) }
+    let fixture = try Data(contentsOf: fixtureURL)
+    func digest(_ data: Data) -> String {
+      SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+    let hash = digest(pcm)
+    let pcmName = "LukMusic-PCM-reference-\(hash).f32le"
+    let manifestName = "LukMusic-PCM-reference-\(hash)-manifest"
+    let manifest: [String: Any] = [
+      "schemaVersion": 1, "kind": "LukMusicApplePCMReference",
+      "fixtureFile": fixtureURL.lastPathComponent,
+      "fixtureByteLength": fixture.count, "fixtureSha256": digest(fixture),
+      "sampleRate": 48000, "channels": 2, "frameCount": reference.left.count,
+      "sampleFormat": "Float32", "byteOrder": "little", "nativeByteOrder": "little",
+      "interleaved": true,
+      "channelOrder": ["left", "right"], "byteLength": pcm.count,
+      "pcmSha256": hash, "completeDecode": true,
+      "planarWordsFnv1a64": String(try XCTUnwrap(reference.hash(start: 0,
+        frames: reference.left.count, first: 0, last: reference.left.count - 1)), radix: 16),
+      "pcmAttachmentName": pcmName, "manifestAttachmentName": manifestName,
+      "chunks": reference.chunks.map { $0.report },
+      "evidenceRole": "diagnostic_reference_not_a_relaxed_content_gate",
+    ]
+    let summary = try JSONSerialization.data(withJSONObject: manifest, options: [.sortedKeys])
+    if let previous = Self.exportedReferenceManifests[hash] {
+      guard previous == summary else {
+        throw GateError("相同PCM摘要关联不同PTS/素材元数据，不能复用附件")
+      }
+    } else {
+      let binary = XCTAttachment(data: pcm, uniformTypeIdentifier: "public.data")
+      binary.name = pcmName
+      binary.lifetime = .keepAlways
+      add(binary)
+      let metadata = XCTAttachment(data: summary, uniformTypeIdentifier: "public.json")
+      metadata.name = manifestName
+      metadata.lifetime = .keepAlways
+      add(metadata)
+      Self.exportedReferenceManifests[hash] = summary
+    }
+    print("LUKMUSIC_IOS_PCM_REFERENCE=\(String(decoding: summary, as: UTF8.self))")
+    return manifest
   }
 
   private func decodeContentReference(_ url: URL) throws -> ContentReference {
@@ -1284,6 +1349,14 @@ final class LukMusicPcmTapTests: XCTestCase {
     var referenceError: Error?
     do { reference = try decodeContentReference(directory.appendingPathComponent("probe-48000.m4a")) }
     catch { referenceError = error }
+    var referenceExport: [String: Any]?
+    var referenceExportIssues: [String] = []
+    if let reference {
+      do {
+        referenceExport = try exportContentReference(reference,
+          fixtureURL: directory.appendingPathComponent("probe-48000.m4a"))
+      } catch { referenceExportIssues.append("完整参考导出失败：\(error)") }
+    }
     let server = try PcmHTTPFixtureServer(directory: directory)
     try await server.start()
     let asset = AVURLAsset(url: server.url("probe-48000.m4a"))
@@ -1291,7 +1364,7 @@ final class LukMusicPcmTapTests: XCTestCase {
     var generations: [(name: String, tap: LukMusicPcmTap, target: Double)] = []
     var items: [AVPlayerItem] = []
     var detached = Set<String>()
-    var executionIssues: [String] = []
+    var executionIssues: [String] = referenceExportIssues
     do {
       let firstItem = AVPlayerItem(asset: asset)
       items.append(firstItem)
@@ -1377,6 +1450,7 @@ final class LukMusicPcmTapTests: XCTestCase {
       report["executionIssues"] = executionIssues
       report["issues"] = generationIssues
       report["sameAsset"] = items.allSatisfy { $0.asset === asset }
+      report["referenceExport"] = referenceExport as Any? ?? NSNull()
       let data = try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys])
       let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
       attachment.name = "LukMusic-PCM-recovery-\(scene)-\(generation.name)"
