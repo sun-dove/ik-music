@@ -509,7 +509,8 @@ final class LukMusicPcmTapTests: XCTestCase {
   /// 只在非实时 XCTest 主线程、创建播放器前运行；不触及 tap 音频回调。
   /// 相同完整参考在一个测试进程中仅附一次，失败测试仍保留附件与摘要引用。
   private func exportContentReference(_ reference: ContentReference,
-                                      fixtureURL: URL) throws -> [String: Any] {
+                                      fixtureURL: URL,
+                                      requestedStart: Double? = nil) throws -> [String: Any] {
     guard !reference.left.isEmpty, reference.left.count == reference.right.count,
           reference.left.count <= 1_048_576 else {
       throw GateError("完整参考导出帧数无效或超过8MiB预算")
@@ -533,7 +534,7 @@ final class LukMusicPcmTapTests: XCTestCase {
     let hash = digest(pcm)
     let pcmName = "LukMusic-PCM-reference-\(hash).f32le"
     let manifestName = "LukMusic-PCM-reference-\(hash)-manifest"
-    let manifest: [String: Any] = [
+    var manifest: [String: Any] = [
       "schemaVersion": 1, "kind": "LukMusicApplePCMReference",
       "fixtureFile": fixtureURL.lastPathComponent,
       "fixtureByteLength": fixture.count, "fixtureSha256": digest(fixture),
@@ -548,6 +549,11 @@ final class LukMusicPcmTapTests: XCTestCase {
       "chunks": reference.chunks.map { $0.report },
       "evidenceRole": "diagnostic_reference_not_a_relaxed_content_gate",
     ]
+    if let requestedStart {
+      manifest["decodeRange"] = ["requestedStartSeconds": requestedStart,
+        "requestedEnd": "positive_infinity", "actualFrames": reference.left.count,
+        "note": "AVAssetReader范围解码不保证与AVPlayer定位预取上下文等价"]
+    }
     let summary = try JSONSerialization.data(withJSONObject: manifest, options: [.sortedKeys])
     if let previous = Self.exportedReferenceManifests[hash] {
       guard previous == summary else {
@@ -568,9 +574,14 @@ final class LukMusicPcmTapTests: XCTestCase {
     return manifest
   }
 
-  private func decodeContentReference(_ url: URL) throws -> ContentReference {
+  private func decodeContentReference(_ url: URL,
+                                      startingAt seconds: Double? = nil) throws -> ContentReference {
     let asset = AVURLAsset(url: url)
     let reader = try AVAssetReader(asset: asset)
+    if let seconds {
+      reader.timeRange = CMTimeRange(start: CMTime(seconds: seconds, preferredTimescale: 48000),
+                                    duration: .positiveInfinity)
+    }
     let track = try XCTUnwrap(asset.tracks(withMediaType: .audio).first)
     let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
       AVFormatIDKey: kAudioFormatLinearPCM,
@@ -1341,25 +1352,36 @@ final class LukMusicPcmTapTests: XCTestCase {
   }
 
   private func runContentRecovery(_ scene: String, mode: ContentRecovery,
-                                  initial: Double, target: Double) async throws {
+                                  initial: Double, target: Double,
+                                  fixtureName: String = "probe-48000.m4a",
+                                  exportRangeReference: Bool = false) async throws {
     try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
     try AVAudioSession.sharedInstance().setActive(true)
     let directory = try fixtureDirectory()
     var reference: ContentReference?
     var referenceError: Error?
-    do { reference = try decodeContentReference(directory.appendingPathComponent("probe-48000.m4a")) }
+    do { reference = try decodeContentReference(directory.appendingPathComponent(fixtureName)) }
     catch { referenceError = error }
     var referenceExport: [String: Any]?
+    var rangeReferenceExport: [String: Any]?
     var referenceExportIssues: [String] = []
     if let reference {
       do {
         referenceExport = try exportContentReference(reference,
-          fixtureURL: directory.appendingPathComponent("probe-48000.m4a"))
+          fixtureURL: directory.appendingPathComponent(fixtureName))
       } catch { referenceExportIssues.append("完整参考导出失败：\(error)") }
+    }
+    if exportRangeReference {
+      do {
+        let rangeReference = try decodeContentReference(directory.appendingPathComponent(fixtureName),
+                                                       startingAt: initial)
+        rangeReferenceExport = try exportContentReference(rangeReference,
+          fixtureURL: directory.appendingPathComponent(fixtureName), requestedStart: initial)
+      } catch { referenceExportIssues.append("独立范围参考导出失败：\(error)") }
     }
     let server = try PcmHTTPFixtureServer(directory: directory)
     try await server.start()
-    let asset = AVURLAsset(url: server.url("probe-48000.m4a"))
+    let asset = AVURLAsset(url: server.url(fixtureName))
     let player = AVQueuePlayer()
     var generations: [(name: String, tap: LukMusicPcmTap, target: Double)] = []
     var items: [AVPlayerItem] = []
@@ -1447,10 +1469,14 @@ final class LukMusicPcmTapTests: XCTestCase {
       }
       report["scene"] = scene
       report["mode"] = mode.rawValue
+      report["fixtureFile"] = fixtureName
       report["executionIssues"] = executionIssues
       report["issues"] = generationIssues
       report["sameAsset"] = items.allSatisfy { $0.asset === asset }
       report["referenceExport"] = referenceExport as Any? ?? NSNull()
+      if exportRangeReference {
+        report["rangeReferenceExport"] = rangeReferenceExport as Any? ?? NSNull()
+      }
       let data = try JSONSerialization.data(withJSONObject: report, options: [.sortedKeys])
       let attachment = XCTAttachment(data: data, uniformTypeIdentifier: "public.json")
       attachment.name = "LukMusic-PCM-recovery-\(scene)-\(generation.name)"
@@ -1496,6 +1522,20 @@ final class LukMusicPcmTapTests: XCTestCase {
   }
   func testPreEffectsContentReattachedTapBackwardSeek() async throws {
     try await runContentRecovery("reattached-tap-backward", mode: .reattachedTap, initial: 6, target: 1)
+  }
+
+  // 独立诊断保留全部原严格断言；无损或关闭PNS的结果不替代原AAC内容门。
+  func testPreEffectsCodecDefaultAACAtOneSecond() async throws {
+    try await runContentRecovery("codec-default-aac-1s", mode: .coldStart, initial: 1, target: 1,
+      exportRangeReference: true)
+  }
+  func testPreEffectsCodecNoPNSAtOneSecond() async throws {
+    try await runContentRecovery("codec-nopns-aac-1s", mode: .coldStart, initial: 1, target: 1,
+      fixtureName: "probe-codec-nopns-48000.m4a", exportRangeReference: true)
+  }
+  func testPreEffectsCodecLosslessAtOneSecond() async throws {
+    try await runContentRecovery("codec-lossless-1s", mode: .coldStart, initial: 1, target: 1,
+      fixtureName: "probe-codec-lossless-48000.wav", exportRangeReference: true)
   }
 }
 
