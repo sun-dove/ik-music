@@ -128,6 +128,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/source-catalog/pdone-v1.json
+    - assets/bundled-sources/manifest.json
     - assets/branding/lukmusic/app-icon.png
     - assets/platform-icons/qq-music.jpg
     - assets/platform-icons/netease-music.jpg

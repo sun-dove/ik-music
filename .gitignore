@@ -162,6 +162,8 @@ android/build/
 /output/
 /outputs/
 /work/
+/assets/bundled-sources/scripts/
+/assets/source-acceptance/
 /交付说明.md
 /docs/验收证据/
 __pycache__/
