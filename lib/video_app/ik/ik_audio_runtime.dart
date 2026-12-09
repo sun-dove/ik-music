@@ -7,6 +7,7 @@ import '../../features/audio_effects/presentation/providers/audio_effects_provid
 import '../../features/player/data/playback_notification_service.dart';
 import '../../features/player/presentation/providers/player_provider.dart';
 import '../../l10n/ik_runtime_strings.dart';
+import '../ios/ios_effects_bridge.dart';
 import 'mobile/ik_mobile_preview.dart';
 
 enum IkAudioStatus { idle, applying, applied, unsupported, failed }
@@ -38,6 +39,26 @@ final ikAudioRuntimeProvider =
             player.setFadeOptions(enabled: enabled, duration: duration),
         applyEqualizer: player.applyEqualizerSettingsVerified,
       );
+      Future<void>? iosCapabilityReady;
+      if (ikIosEffectsEnabled) {
+        final capability = player.spatialAudioCapability;
+        if (capability is IosEqualizerPlaybackGate) {
+          iosCapabilityReady = (capability as IosEqualizerPlaybackGate)
+              .supportsIosEqualizer()
+              .then((ready) {
+                if (!coordinator.mounted || !ready) return;
+                coordinator.waitForPlaybackWhen(
+                  () => !ref.read(playerProvider).isPlaying,
+                );
+              });
+          ref.listen(playerProvider.select((state) => state.isPlaying), (
+            _,
+            playing,
+          ) {
+            if (playing) unawaited(coordinator.applyWaitingEqualizer());
+          });
+        }
+      }
       if (ikAndroidPagePreviewEnabled) {
         final audio = AudioServicePlayerController.instance;
         coordinator.waitForPlaybackWhen(
@@ -67,7 +88,16 @@ final ikAudioRuntimeProvider =
       );
       // 延迟首次发布，避免 provider 在 widget 建树过程中更新自身依赖。
       final initial = ref.read(audioEffectsSettingsProvider);
-      unawaited(Future<void>.microtask(() => coordinator.apply(initial)));
+      unawaited(
+        Future<void>.microtask(() async {
+          try {
+            await iosCapabilityReady;
+          } catch (_) {
+            // 接线失败由正式 apply 入口呈现，不能永久停在等待播放。
+          }
+          await coordinator.apply(initial);
+        }),
+      );
       return coordinator;
     });
 

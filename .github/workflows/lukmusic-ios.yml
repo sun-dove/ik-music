@@ -3,6 +3,10 @@ name: LukMusic iPhone 构建与验收
 on:
   workflow_dispatch:
     inputs:
+      effects-only:
+        description: 仅验真实原生音效与播放器接缝，不生成正式安装包
+        type: boolean
+        default: false
       product-only:
         description: 仅验当前产品调用的沙箱与 Dart 门，保留 PCM 失败状态，可生成安装包
         type: boolean
@@ -52,7 +56,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: lukmusic-ios-${{ github.ref }}-${{ inputs.product-only && 'product' || ((inputs.pcm-only || inputs.pcm-content-only || inputs.pcm-recovery-only || inputs.pcm-codec-only || inputs.pcm-silence-only) && 'pcm' || 'full') }}
+  group: lukmusic-ios-${{ github.ref }}-${{ inputs.effects-only && 'effects' || (inputs.product-only && 'product' || ((inputs.pcm-only || inputs.pcm-content-only || inputs.pcm-recovery-only || inputs.pcm-codec-only || inputs.pcm-silence-only) && 'pcm' || 'full')) }}
   cancel-in-progress: true
 
 env:
@@ -61,6 +65,7 @@ env:
 
 jobs:
   ios:
+    if: ${{ !inputs.effects-only }}
     runs-on: macos-15-intel
     timeout-minutes: 120
     steps:
@@ -334,3 +339,115 @@ jobs:
             ${{ runner.temp }}/LukMusic-Network.json
             ${{ runner.temp }}/LukMusic-ProductBuild.log
             ${{ runner.temp }}/LukMusic-Sandbox.xcresult
+
+  effects:
+    if: ${{ inputs.effects-only }}
+    runs-on: macos-15-intel
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - name: 核对独立音效验收范围
+        run: |
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.product-only }}" = "true" ] || [ "${{ inputs.pcm-only }}" = "true" ] || [ "${{ inputs.pcm-content-only }}" = "true" ] || [ "${{ inputs.pcm-recovery-only }}" = "true" ] || [ "${{ inputs.pcm-codec-only }}" = "true" ] || [ "${{ inputs.pcm-silence-only }}" = "true" ] || [ "${{ inputs.skip-package }}" = "true" ]; then
+            echo "音效门必须单独显式调度，不能与其他模式混用。" >&2
+            exit 1
+          fi
+          echo "本次只验证原生音效、真实PCM及just_audio接缝，不修改产品define、不打包。"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+          channel: stable
+          cache: true
+      - name: 准备固定依赖与隔离音效插件
+        id: prepare
+        run: |
+          flutter config --no-enable-swift-package-manager
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          cp pubspec.lock "$RUNNER_TEMP/LukMusic-hosted-lock.yaml"
+          python3 scripts/prepare_ios_effects.py
+          python3 scripts/prepare_ios_effects_acceptance.py
+          flutter pub get --offline
+          ruby -ryaml -e 'a=YAML.load_file(ARGV[0]); b=YAML.load_file("pubspec.lock"); original=a["packages"].delete("just_audio"); patched=b["packages"].delete("just_audio"); abort("隔离副本必须保持0.9.46及path来源") unless original["version"] == "0.9.46" && patched["version"] == "0.9.46" && patched["source"] == "path" && patched["description"]["path"] == ".ik-packages/just_audio"; abort("无关固定依赖发生变化") unless a == b' "$RUNNER_TEMP/LukMusic-hosted-lock.yaml"
+          dart analyze lib/video_app/ios/ios_effects_bridge.dart lib/video_app/ios/ios_audio_service.dart lib/video_app/ik/ik_audio_runtime.dart ios/acceptance/ios_effects_bridge_test.dart ios/acceptance/ios_effects_runtime_gate.dart
+          flutter test --no-pub ios/acceptance/ios_effects_bridge_test.dart ios/acceptance/ios_audio_gate.dart ios/acceptance/ios_wiring_test.dart ios/acceptance/ios_effects_test.dart
+      - name: 选择音效验收模拟器
+        id: simulator
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess
+          catalog = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', 'available', '--json']))
+          candidates = [(runtime, device) for runtime, devices in catalog['devices'].items() if '.iOS-' in runtime for device in devices if re.match(r'iPhone 1[5-8](?: |$)', device['name']) and device.get('isAvailable')]
+          if not candidates:
+              raise SystemExit('没有可用的目标iPhone模拟器')
+          runtime, device = sorted(candidates, key=lambda pair: (tuple(map(int, re.findall(r'\d+', pair[0]))), pair[1]['name']), reverse=True)[0]
+          with open(os.environ['GITHUB_ENV'], 'a') as output:
+              output.write(f"IOS_DEVICE={device['udid']}\n")
+          print(device['name'], runtime)
+          if device['state'] != 'Booted':
+              subprocess.run(['xcrun', 'simctl', 'boot', device['udid']], check=True)
+          subprocess.run(['xcrun', 'simctl', 'bootstatus', device['udid'], '-b'], check=True)
+          PY
+      - name: 恢复已核验编解码素材
+        uses: actions/cache/restore@v4
+        with:
+          path: build/ios/lukmusic-pcm-fixtures
+          key: lukmusic-pcm-fixtures-ffmpeg-epoch1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/prepare_ios_audio.py') }}
+      - name: 核验完整素材并配置原生工程
+        id: configured
+        run: |
+          if ! python3 scripts/prepare_ios_audio.py --verify-pcm-fixtures; then
+            if ! command -v ffmpeg >/dev/null; then HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg; fi
+            python3 scripts/prepare_ios_audio.py --pcm-fixtures-only
+          fi
+          python3 scripts/prepare_ios_audio.py --verify-pcm-fixtures
+          flutter build ios --config-only --simulator --debug --no-codesign --no-pub --target ios/acceptance/native_host.dart --dart-define-from-file=ios/lukmusic-defines.json
+          test -f ios/Pods/Target\ Support\ Files/just_audio/just_audio.debug.xcconfig
+          grep -F 'LUKMUSIC_EFFECTS_ACCEPTANCE=1' 'ios/Pods/Target Support Files/just_audio/just_audio.debug.xcconfig'
+          if [ -f .ik-packages/just_audio/darwin/just_audio/Package.swift ]; then
+            echo "音效隔离副本仍会绕过CocoaPods编译配置。" >&2
+            exit 1
+          fi
+      - name: 执行完整 DSP 数值与真实播放器生命周期门
+        id: native
+        run: |
+          set -o pipefail
+          xcodebuild -quiet test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/LukMusic-Effects.xcresult" -only-testing:RunnerTests/LukMusicEffectsDspTests -only-testing:RunnerTests/LukMusicEffectsLifecycleTests BUILD_DIR="$GITHUB_WORKSPACE/build/ios" COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES 2>&1 | tee "$RUNNER_TEMP/LukMusic-Effects-XCTest.log"
+      - name: 核对完整原生音效结果
+        if: ${{ !cancelled() && steps.configured.outcome == 'success' }}
+        run: |
+          xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/LukMusic-Effects.xcresult" --format json > "$RUNNER_TEMP/LukMusic-Effects-summary.json"
+          xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/LukMusic-Effects.xcresult" --format json > "$RUNNER_TEMP/LukMusic-Effects-tests.json"
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          names = []
+          for name in ('LukMusicEffectsDspTests', 'LukMusicEffectsLifecycleTests'):
+              source = (Path('ios/RunnerTests') / (name + '.mm')).read_text()
+              methods = re.findall(r'^- \(void\)(test\w+)\s*\{', source, re.M)
+              if not methods or len(methods) != len(set(methods)):
+                  raise SystemExit('正式门方法缺失或重复：' + name)
+              names.extend(name + '/' + method for method in methods)
+          summary = json.loads((Path(os.environ['RUNNER_TEMP']) / 'LukMusic-Effects-summary.json').read_text())
+          expected = {'totalTestCount': len(names), 'passedTests': len(names), 'failedTests': 0, 'skippedTests': 0, 'expectedFailures': 0}
+          print(json.dumps({'expected': names, 'actual': summary}, ensure_ascii=False))
+          if any(summary.get(key) != value for key, value in expected.items()):
+              raise SystemExit('原生音效必须实际通过全部场景，不允许缺失、失败或跳过。')
+          PY
+      - name: 执行真正 just_audio 七项音效接缝
+        if: ${{ !cancelled() && steps.configured.outcome == 'success' }}
+        run: |
+          python3 scripts/verify_ios_effects_runtime.py --device "$IOS_DEVICE" --log "$RUNNER_TEMP/LukMusic-Effects-Runtime.log" --report "$RUNNER_TEMP/LukMusic-Effects-Runtime.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: LukMusic-iPhone-effects-diagnostics
+          if-no-files-found: ignore
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/LukMusic-Effects-XCTest.log
+            ${{ runner.temp }}/LukMusic-Effects-summary.json
+            ${{ runner.temp }}/LukMusic-Effects-tests.json
+            ${{ runner.temp }}/LukMusic-Effects-Runtime.log
+            ${{ runner.temp }}/LukMusic-Effects-Runtime.json
+            ${{ runner.temp }}/LukMusic-Effects.xcresult

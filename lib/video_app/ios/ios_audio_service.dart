@@ -5,9 +5,12 @@ import 'package:audio_session/audio_session.dart';
 import 'package:just_audio/just_audio.dart' as just_audio;
 
 import '../../core/diagnostics/diagnostics_service.dart';
+import '../../features/player/data/impulse_audio_capability.dart';
 import '../../features/player/data/playback_notification_service.dart';
 import '../../features/player/data/player_audio_controller.dart';
+import '../../features/player/data/spatial_audio_capability.dart';
 import '../../models/song.dart';
+import 'ios_effects_bridge.dart';
 
 /// iOS 独立音频入口：锁屏处理器持久存在，播放后端可按原恢复流程重建。
 class IosAudioService implements PlaybackNotificationController {
@@ -325,11 +328,18 @@ class _IosPlayerAudioController
         PlayerAudioController,
         PlaybackSpeedCapable,
         SkipSilenceCapable,
-        VerifiedEqualizerCapable {
-  _IosPlayerAudioController(this._audio, this._handler);
+        VerifiedEqualizerCapable,
+        IosEqualizerPlaybackGate,
+        SpatialAudioCapable,
+        ImpulseAudioCapable,
+        ImpulsePresetCapable,
+        ImpulseImportCapable {
+  _IosPlayerAudioController(this._audio, this._handler)
+    : _effects = IosEffectsBridge(_audio.player);
 
   final JustAudioController _audio;
   final IosPlaybackAudioHandler _handler;
+  final IosEffectsBridge _effects;
   int _loadRequest = 0;
 
   @override
@@ -352,6 +362,10 @@ class _IosPlayerAudioController
     final request = ++_loadRequest;
     _handler.clearError(_audio);
     try {
+      await _effects.preparePlayback();
+      if (request != _loadRequest) {
+        throw just_audio.PlayerInterruptedException('加载已被更新的播放请求替换');
+      }
       await _audio.setUrl(url);
     } catch (error, stack) {
       if (request == _loadRequest &&
@@ -379,18 +393,50 @@ class _IosPlayerAudioController
   @override
   Future<void> setPlaybackSpeed(double speed) => _audio.setPlaybackSpeed(speed);
 
-  // 旧音效恢复入口旁路，明确验收入口则报告不支持，不能伪装已应用。
   @override
   Future<void> applyEqualizer({
     required bool enabled,
     required List<double> bandGains,
-  }) async {}
+  }) => _effects.applyEqualizer(enabled: enabled, bandGains: bandGains);
 
   @override
   Future<void> applyEqualizerVerified({
     required bool enabled,
     required List<double> bandGains,
-  }) async => throw UnsupportedError('equalizer');
+  }) => _effects.applyEqualizer(
+    enabled: enabled,
+    bandGains: bandGains,
+    verify: true,
+  );
+
+  @override
+  Future<bool> supportsIosEqualizer() => _effects.supportsIosEqualizer();
+  @override
+  Future<bool> supportsSpatialAudio() => _effects.supportsSpatialAudio();
+  @override
+  Future<bool> supportsImpulseAudio() => _effects.supportsImpulseAudio();
+  @override
+  Future<bool> supportsImpulsePresets() => _effects.supportsImpulsePresets();
+  @override
+  Future<bool> supportsImpulseImports() => _effects.supportsImpulseImports();
+  @override
+  Future<void> applySpatialAudio(SpatialSettings settings, int requestId) =>
+      _effects.applySpatialAudio(settings, requestId);
+  @override
+  Future<SpatialProcessingReport> readSpatialAudio() =>
+      _effects.readSpatialAudio();
+  @override
+  Future<void> applyImpulseAudio(ImpulseSettings settings, int requestId) =>
+      _effects.applyImpulseAudio(settings, requestId);
+  @override
+  Future<ImpulseProcessingReport> readImpulseAudio() =>
+      _effects.readImpulseAudio();
+  @override
+  Future<void> importImpulseFile(int presetId, String path) =>
+      _effects.importImpulseFile(presetId, path);
+  @override
+  Future<void> removeImportedImpulse(int presetId) =>
+      _effects.removeImportedImpulse(presetId);
 
   @override
   Future<void> setSkipSilence(bool enabled) async =>
@@ -400,6 +446,10 @@ class _IosPlayerAudioController
   Future<void> dispose() async {
     _loadRequest++;
     _handler.unbindAudioController(_audio);
-    await _audio.dispose();
+    try {
+      await _audio.dispose();
+    } finally {
+      await _effects.dispose();
+    }
   }
 }
