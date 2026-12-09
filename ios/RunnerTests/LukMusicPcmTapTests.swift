@@ -1803,7 +1803,7 @@ extension LukMusicPcmTapTests {
       if end <= 48000 && expectedNonzero == frames * 2 { beforeAnchors += 1 }
       var target = scene != .seek
       if scene == .seek {
-        let oldContinuation = oldEnd.map { $0 == start } ?? start == 0
+        let oldContinuation = oldEnd.map { $0 == start } ?? (start == 0)
         if beforeSeek || (targetEnd == nil && !afterSeek && oldContinuation && start != 72000) {
           evidence["epoch"] = beforeSeek ? "before_seek" : "proven_preseek_tail"
           if !oldContinuation { issues.append("cb\(callback)：seek前内容gap/overlap") }

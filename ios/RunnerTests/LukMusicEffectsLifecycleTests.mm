@@ -198,8 +198,12 @@
   [player play];
   if (![self processed:session player:player request:20 position:0.35]) return;
   XCTAssertGreaterThan([[session readEqualizer][@"inputOutputDifferenceEnergy"] doubleValue], 0.01);
+  const uint64_t firstReset = [[session readEqualizer][@"resetEpoch"] unsignedLongLongValue];
   AVPlayerItem *next = [AVPlayerItem playerItemWithURL:[self wave:48000 mono:NO silence:NO]];
   if (![self prepare:session item:next]) return;
+  [self observeFor:0.15];
+  XCTAssertEqual([[session readEqualizer][@"resetEpoch"] unsignedLongLongValue], firstReset,
+                 @"预加载下一首不能重建当前相同配置的音效图");
   [session setCurrentItem:next];
   XCTAssertEqual([[session readEqualizer][@"processedFrames"] unsignedLongLongValue], 0ULL);
   [player replaceCurrentItemWithPlayerItem:next];
