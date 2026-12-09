@@ -1,0 +1,156 @@
+name: LukMusic 三端音源独立验收包
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/ios-personal]
+    paths:
+      - '.github/workflows/lukmusic-source-acceptance.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lukmusic-source-acceptance-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PUB_HOSTED_URL: https://pub.flutter-io.cn
+  DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      VIDEO_MUSIC_BUILD: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - name: 核对公共构建输入
+        run: python scripts/verify_public_source_inputs.py
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+          channel: stable
+          cache: true
+      - name: 构建 Windows 独立验收入口与音源宿主
+        run: |
+          $ErrorActionPreference = 'Stop'
+          flutter pub get --enforce-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git diff --exit-code -- pubspec.lock
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/sync_ik_version.ps1 -Check
+          $version = Get-Content -LiteralPath lukmusic-version.json -Raw | ConvertFrom-Json
+          flutter build windows --release --no-pub --target ios/acceptance/source_playback_host.dart --build-name $version.version --build-number $version.build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bundle = Join-Path $env:GITHUB_WORKSPACE 'build/windows/x64/runner/Release'
+          ./scripts/build_windows_lx_host.ps1 -OutputDirectory "$bundle/data/lx-host" -DependencyDirectory "$env:RUNNER_TEMP/lukmusic-source-dependencies" -OutputName 'LukMusicSourceHost.exe'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $output = Join-Path $env:GITHUB_WORKSPACE 'build/lukmusic-source-acceptance'
+          New-Item -ItemType Directory -Path $output -Force | Out-Null
+          Compress-Archive -Path "$bundle/*" -DestinationPath "$output/LukMusic-SourceAcceptance-$($version.version)-build$($version.build)-windows-x64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LukMusic-SourceAcceptance-Windows
+          if-no-files-found: error
+          retention-days: 7
+          path: build/lukmusic-source-acceptance/*
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      VIDEO_MUSIC_BUILD: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - name: 核对公共构建输入
+        run: python3 scripts/verify_public_source_inputs.py
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+          channel: stable
+          cache: true
+      - name: 准备固定 Android 工具链
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+      - name: 配置原有 Android 签名
+        env:
+          IK_ANDROID_KEYSTORE_BASE64: ${{ secrets.IK_ANDROID_KEYSTORE_BASE64 }}
+          IK_ANDROID_STORE_PASSWORD: ${{ secrets.IK_ANDROID_STORE_PASSWORD }}
+          IK_ANDROID_KEY_ALIAS: ${{ secrets.IK_ANDROID_KEY_ALIAS }}
+          IK_ANDROID_KEY_PASSWORD: ${{ secrets.IK_ANDROID_KEY_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import base64, os
+          from pathlib import Path
+          names = ['IK_ANDROID_KEYSTORE_BASE64', 'IK_ANDROID_STORE_PASSWORD', 'IK_ANDROID_KEY_ALIAS', 'IK_ANDROID_KEY_PASSWORD']
+          if any(not os.environ.get(name) for name in names):
+              raise SystemExit('缺少原有 Android 签名配置')
+          root = Path(os.environ['RUNNER_TEMP'])
+          key = root / 'lukmusic-source.p12'
+          key.write_bytes(base64.b64decode(''.join(os.environ[names[0]].split()), validate=True))
+          key.chmod(0o600)
+          props = root / 'lukmusic-source-signing.properties'
+          values = {'storeFile': str(key), 'storePassword': os.environ[names[1]], 'keyAlias': os.environ[names[2]], 'keyPassword': os.environ[names[3]]}
+          def escape(value):
+              data = value.encode('utf-16-be')
+              return ''.join('\\u' + data[i:i+2].hex() for i in range(0, len(data), 2))
+          props.write_text(''.join(name + '=' + escape(value) + '\n' for name, value in values.items()), encoding='ascii')
+          props.chmod(0o600)
+          with open(os.environ['GITHUB_ENV'], 'a') as output:
+              output.write('VIDEO_MUSIC_SIGNING_PROPERTIES=' + str(props) + '\n')
+          PY
+      - name: 构建 Android arm64 独立验收入口
+        run: |
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          pwsh -NoLogo -NoProfile -File scripts/sync_ik_version.ps1 -Check
+          version=$(python3 -c 'import json; print(json.load(open("lukmusic-version.json"))["version"])')
+          build=$(python3 -c 'import json; print(json.load(open("lukmusic-version.json"))["build"])')
+          flutter build apk --release --split-per-abi --target-platform android-arm64 --no-pub --target ios/acceptance/source_playback_host.dart --build-name "$version" --build-number "$build" --dart-define=IK_ANDROID_PAGE_PREVIEW=true
+          mkdir -p build/lukmusic-source-acceptance
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "build/lukmusic-source-acceptance/LukMusic-SourceAcceptance-$version-build$build-arm64-v8a.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LukMusic-SourceAcceptance-Android
+          if-no-files-found: error
+          retention-days: 7
+          path: build/lukmusic-source-acceptance/*
+  ios:
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: 核对公共构建输入
+        run: python3 scripts/verify_public_source_inputs.py
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+          channel: stable
+          cache: true
+      - name: 核对依赖与独立验收契约
+        run: |
+          flutter pub get --enforce-lockfile
+          git diff --exit-code -- pubspec.lock
+          pwsh -NoLogo -NoProfile -File scripts/sync_ik_version.ps1 -Check
+          dart analyze ios/acceptance/source_playback_gate.dart ios/acceptance/source_playback_host.dart ios/acceptance/source_playback_gate_test.dart lib/video_app/built_in/bundled_source_assets.dart
+          flutter test --no-pub ios/acceptance/source_playback_gate_test.dart
+      - name: 构建无私人输入的 iPhone 验收入口
+        run: |
+          version=$(python3 -c 'import json; print(json.load(open("lukmusic-version.json"))["version"])')
+          build=$(python3 -c 'import json; print(json.load(open("lukmusic-version.json"))["build"])')
+          flutter build ios --release --no-codesign --no-pub --target ios/acceptance/source_playback_host.dart --dart-define-from-file=ios/lukmusic-defines.json --build-name "$version" --build-number "$build"
+          python3 scripts/package_source_acceptance.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LukMusic-SourceAcceptance-iPhone-unsigned
+          if-no-files-found: error
+          retention-days: 7
+          path: build/lukmusic-source-acceptance/*
