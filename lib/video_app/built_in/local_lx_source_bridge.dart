@@ -45,6 +45,7 @@ class IkLocalLxSourceBridge extends ChangeNotifier {
     required this.runtimeId,
     bool Function()? isSourceWorkBusy,
   }) : isSourceWorkBusy = isSourceWorkBusy ?? (() => false),
+       retainUnavailableSources = false,
        _bundledAssets = null,
        _bundledCatalog = null;
 
@@ -56,6 +57,7 @@ class IkLocalLxSourceBridge extends ChangeNotifier {
     required this.runtimeId,
     required IkSourceCatalog catalog,
     IkBundledSourceAssets? assets,
+    this.retainUnavailableSources = false,
     bool Function()? isSourceWorkBusy,
   }) : isSourceWorkBusy = isSourceWorkBusy ?? (() => false),
        _bundledAssets = assets ?? IkBundledSourceAssets(),
@@ -68,6 +70,7 @@ class IkLocalLxSourceBridge extends ChangeNotifier {
   final LxSourceEngine engine;
   final Directory directory;
   final String runtimeId;
+  final bool retainUnavailableSources;
   final bool Function() isSourceWorkBusy;
   final IkBundledSourceAssets? _bundledAssets;
   final IkSourceCatalog? _bundledCatalog;

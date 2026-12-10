@@ -24,6 +24,9 @@ abstract final class IkSourceWorkspaceStrings {
   static const noSourcesHint = '可在上方导入链接，或展开内置目录查看准备进度';
   static const sourceList = '来源列表';
   static const mySources = '我的音源';
+  static const updatableSources = '可更新音源';
+  static const retainedUnavailable = '未就绪，已停用';
+  static String skippedUnavailable(int count) => '已跳过 $count 项未就绪音源';
   static const sourceName = '来源名称';
   static const sourceOrder = '顺序';
   static const dragOrder = '按住上下拖动排序';

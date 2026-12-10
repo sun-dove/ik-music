@@ -253,6 +253,16 @@ class IkSourceUpdater extends ChangeNotifier {
     return null;
   }
 
+  /// 只读管理页分组能力；不请求网络，也不代表更新或播放已通过。
+  bool canUpdateEntry(SourceEntry source) {
+    final origin = source.config.origin;
+    return origin.scheme == 'https' &&
+        origin.host.isNotEmpty &&
+        origin.userInfo.isEmpty &&
+        !origin.hasFragment &&
+        _blocked(source) == null;
+  }
+
   String? _blocked(SourceEntry source, {bool automatic = false}) {
     if (source.config.origin.scheme == 'file') {
       return IkSourceUpdateStrings.noLocalUpdateUrl;

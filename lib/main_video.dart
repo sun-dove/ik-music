@@ -210,6 +210,7 @@ Future<void> main() async {
       directory: Directory('${sourceSupport.path}/bundled-lx-sources'),
       runtimeId: '${Platform.operatingSystem}-lx3',
       catalog: sourceCatalog,
+      retainUnavailableSources: true,
       isSourceWorkBusy: () {
         final playback = container.read(playerProvider);
         return catalogCoordinator.busy ||

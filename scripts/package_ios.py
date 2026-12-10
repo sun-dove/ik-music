@@ -11,13 +11,19 @@ import subprocess
 
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--profile', choices=['full', 'product-only'], default='full')
+parser.add_argument('--profile', choices=['full', 'product-only', 'product-offline'], default='full')
 profile = parser.parse_args().profile
-product_only = profile == 'product-only'
+product_only = profile in ('product-only', 'product-offline')
+offline_sources = profile == 'product-offline'
 if os.environ.get('IOS_ACCEPTANCE_PROFILE', 'full') != profile:
     raise SystemExit('打包 profile 必须与本次工作流显式选择的验收模式一致。')
 native_gate = 'IOS_SANDBOX_GATE_PASSED' if product_only else 'IOS_NATIVE_GATE_PASSED'
-if any(os.environ.get(key) != '1' for key in [native_gate, 'IOS_RUNTIME_GATE_PASSED', 'IOS_APP_GATE_PASSED']):
+required_gates = [native_gate, 'IOS_RUNTIME_GATE_PASSED']
+if not offline_sources:
+    required_gates.append('IOS_APP_GATE_PASSED')
+if any(os.environ.get(key) != '1' for key in required_gates):
+    if offline_sources:
+        raise SystemExit('先通过本次原生沙箱与完整运行时门，再生成离线基包。')
     raise SystemExit('先通过本次原生沙箱、完整运行时和正式入口启动门，再生成交付包。')
 if product_only:
     sandbox_report = os.environ.get('IOS_SANDBOX_REPORT')
@@ -28,13 +34,27 @@ if product_only:
     if any(sandbox.get(key) != value for key, value in expected.items()):
         raise SystemExit('本次产品沙箱没有实际通过完整九项，停止打包。')
 version = json.loads((root / 'lukmusic-version.json').read_text(encoding='utf-8'))
-report_path = os.environ.get('IOS_NETWORK_REPORT')
-if not report_path:
-    raise SystemExit('缺少本次完整音源联网报告，停止打包。')
-network = json.loads(Path(report_path).read_text(encoding='utf-8'))
-if network.get('complete') is not True or network.get('outcome') not in ('passed', 'degraded'):
-    raise SystemExit('本次音源联网报告不完整，停止打包。')
+if offline_sources:
+    network = {'complete': False, 'outcome': 'not_run', 'summary': None}
+else:
+    report_path = os.environ.get('IOS_NETWORK_REPORT')
+    if not report_path:
+        raise SystemExit('缺少本次完整音源联网报告，停止打包。')
+    network = json.loads(Path(report_path).read_text(encoding='utf-8'))
+    if network.get('complete') is not True or network.get('outcome') not in ('passed', 'degraded'):
+        raise SystemExit('本次音源联网报告不完整，停止打包。')
 app = root / 'build/ios/iphoneos/Runner.app'
+if offline_sources:
+    assets = app / 'Frameworks/App.framework/flutter_assets/assets'
+    sources = assets / 'bundled-sources'
+    manifest = sources / 'manifest.json'
+    empty_manifest = {'schemaVersion': 1, 'productVersion': version['version'], 'productBuild': version['build'], 'sources': []}
+    if json.loads(manifest.read_text(encoding='utf-8')) != empty_manifest:
+        raise SystemExit('离线基包必须包含当前产品版本的空音源清单。')
+    extra_sources = any(path.is_file() and path != manifest for path in sources.rglob('*'))
+    samples = any(path.is_file() for path in (assets / 'source-acceptance').rglob('*'))
+    if extra_sources or samples:
+        raise SystemExit('离线基包不得包含额外音源文件或验收样本。')
 info = plistlib.loads((app / 'Info.plist').read_bytes())
 expected = {
     'CFBundleDisplayName': 'LukMusic',
@@ -85,6 +105,12 @@ if product_only:
     record['validation']['nativeSandboxScope'] = {
         'suite': 'RunnerTests/LxSandboxTests', 'passed': 9, 'failed': 0, 'skipped': 0,
     }
+if offline_sources:
+    record['purpose'] = '供本机注入音源后个人签名的 iPhone 产品基包'
+    record['validation'].update({
+        'appStartupAndSettings': 'not_run', 'pcmStatefulLifecycle': 'not_run', 'nativeAudioEffects': 'not_run',
+    })
+elif product_only:
     record['validation']['pcmEvidence'] = {
         'currentRun': 'not_run', 'historicalEvidenceCountedAsCurrentPass': False,
         'knownRecoveryResult': 'failed', 'knownRecoveryRun': '48103964650',

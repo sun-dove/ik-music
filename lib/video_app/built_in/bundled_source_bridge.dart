@@ -1,7 +1,7 @@
 part of 'local_lx_source_bridge.dart';
 
 extension _IkBundledSourceBridge on IkLocalLxSourceBridge {
-  IkCatalogEntry? _publicBundleEntry(IkBundledSource source) {
+  IkCatalogEntry? _publicBundleIdentity(IkBundledSource source) {
     final entry = _bundledCatalog!.entries
         .where(
           (entry) => source.publicSourceKey == null
@@ -16,6 +16,11 @@ extension _IkBundledSourceBridge on IkLocalLxSourceBridge {
             entry.byteLength != source.byteLength)) {
       throw IkLocalLxSourceBridge._invalidManifest;
     }
+    return entry;
+  }
+
+  IkCatalogEntry? _publicBundleEntry(IkBundledSource source) {
+    final entry = _publicBundleIdentity(source);
     final blocked = entry?.blockReason(runtimeId);
     if (blocked != null) throw LxSourceException('platform', blocked);
     return entry;
@@ -91,6 +96,7 @@ extension _IkBundledSourceBridge on IkLocalLxSourceBridge {
         return;
       }
       _loadReceipts();
+      final unavailable = <(IkBundledSource, String)>[];
       for (final source in manifest.sources) {
         if (_disposed) break;
         try {
@@ -108,6 +114,7 @@ extension _IkBundledSourceBridge on IkLocalLxSourceBridge {
             _setBundled(source, 'deferred', IkLocalLxStrings.deferred);
           } else {
             final recorded = await _recordBundleFailure(source, code);
+            if (retainUnavailableSources) unavailable.add((source, code));
             _setBundled(
               source,
               'failed',
@@ -117,6 +124,19 @@ extension _IkBundledSourceBridge on IkLocalLxSourceBridge {
               ),
             );
           }
+        }
+      }
+      for (final (source, failureCode) in unavailable) {
+        if (_disposed) break;
+        try {
+          await _retainUnavailableBundled(source, failureCode);
+        } catch (error) {
+          final code = error is LxSourceException ? error.code : 'storage';
+          _setBundled(
+            source,
+            code == 'busy' || code == 'cancelled' ? 'deferred' : 'failed',
+            IkLocalLxSourceBridge._failure(code),
+          );
         }
       }
       if (!_disposed) {
@@ -545,6 +565,78 @@ extension _IkBundledSourceBridge on IkLocalLxSourceBridge {
       );
       await _persistBundlePlan(plan, notifyPlayback: true);
       _showBundlePlan(source, plan, imported: prior == null);
+    });
+  }
+
+  Future<void> _retainUnavailableBundled(
+    IkBundledSource source,
+    String failureCode,
+  ) async {
+    _checkAvailable();
+    final raw = await _bundledAssets!.readScript(source);
+    final public = _publicBundleIdentity(source);
+    await settings.serialize(() async {
+      _checkAvailable();
+      final plan = _planBundle(source, raw, public);
+      if (plan.stopped || plan.entry != null) {
+        await _persistBundlePlan(plan, notifyPlayback: true);
+        _showBundlePlan(source, plan);
+        return;
+      }
+      if (plan.collection.entries.any(
+        (entry) => entry.id == source.sourceKey,
+      )) {
+        throw const LxSourceException(
+          'integrity',
+          IkLocalLxStrings.conflictingSource,
+        );
+      }
+      final origin = public == null
+          ? (await _bundledAssets.materialize(source, directory)).uri
+          : _bundledCatalog!.origin(public);
+      final script = _bundleScript(raw);
+      final scriptHash = hashes.sha256.convert(utf8.encode(script)).toString();
+      final entry = SourceEntry(
+        source.sourceKey,
+        LxSourceConfig(
+          name: source.name,
+          version: source.version,
+          origin: origin,
+          script: script,
+          sha256: scriptHash,
+          sources: const {},
+          enabled: false,
+        ),
+      );
+      final records = {...plan.records};
+      for (final key in [
+        source.sourceKey,
+        if (public != null) public.sourceKey,
+      ]) {
+        // 仅登记可删除的正文身份；失败项不能得到初始化通过记录。
+        records[key] = (records[key] ?? const IkManagedRecord()).copyWith(
+          entryId: entry.id,
+          contentSha256: source.sha256,
+          scriptSha256: scriptHash,
+          disabled: true,
+          failureCode: failureCode,
+        );
+      }
+      await _persistBundlePlan(
+        _BundledPlan(
+          plan.collection.copyWith(
+            entries: [...plan.collection.entries, entry],
+          ),
+          records,
+          entry: entry,
+        ),
+        notifyPlayback: true,
+      );
+      _setBundled(
+        source,
+        'failed',
+        '已保留为停用音源，可在音源管理中删除；${IkLocalLxSourceBridge._failure(failureCode)}',
+      );
     });
   }
 

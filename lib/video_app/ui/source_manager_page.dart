@@ -47,6 +47,8 @@ class SourceManagerPage extends StatefulWidget {
     this.onUpdateAll,
     this.onUpdateEntry,
     this.updateStatus,
+    this.canUpdateSource,
+    this.isRetainedUnavailable,
     this.keepBackgroundDraft = false,
     this.backgroundBusy = false,
     this.backgroundDirty = false,
@@ -85,6 +87,8 @@ class SourceManagerPage extends StatefulWidget {
     this.onUpdateAll,
     this.onUpdateEntry,
     this.updateStatus,
+    this.canUpdateSource,
+    this.isRetainedUnavailable,
     this.keepBackgroundDraft = false,
     this.backgroundBusy = false,
     this.backgroundDirty = false,
@@ -120,6 +124,8 @@ class SourceManagerPage extends StatefulWidget {
   final Future<LxSourceConfig> Function(SourceEntry, CancelToken)?
   onUpdateEntry;
   final String? Function(SourceEntry)? updateStatus;
+  final bool Function(SourceEntry)? canUpdateSource;
+  final bool Function(SourceEntry)? isRetainedUnavailable;
   final bool keepBackgroundDraft, backgroundBusy, backgroundDirty;
   final ValueChanged<SourceCollection>? onDraftChanged;
   final Future<void> Function(SourceCollection)? onBackgroundCheck,
@@ -181,6 +187,106 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
             ),
       )
       .toList();
+
+  bool _canUpdate(SourceEntry entry) =>
+      widget.canUpdateSource?.call(entry) ?? true;
+
+  bool _canUse(SourceEntry entry) =>
+      !(widget.isRetainedUnavailable?.call(entry) ?? false);
+
+  List<SourceEntry> _orderGroup(SourceEntry entry) {
+    if (widget.canUpdateSource == null) return _value.entries;
+    final updatable = _canUpdate(entry);
+    return _value.entries
+        .where((candidate) => _canUpdate(candidate) == updatable)
+        .toList();
+  }
+
+  bool _canMove(SourceEntry entry, int delta) {
+    final group = _orderGroup(entry);
+    final index = group.indexWhere((candidate) => candidate.id == entry.id);
+    return index >= 0 && index + delta >= 0 && index + delta < group.length;
+  }
+
+  void _moveWithinGroup(SourceEntry entry, int delta) {
+    final group = _orderGroup(entry);
+    final ids = group.map((item) => item.id).toSet();
+    final reordered = SourceCollection(entries: group).move(entry.id, delta);
+    var next = 0;
+    setState(
+      () => _value = _value.copyWith(
+        entries: [
+          for (final item in _value.entries)
+            ids.contains(item.id) ? reordered.entries[next++] : item,
+        ],
+      ),
+    );
+  }
+
+  String _displayName(SourceEntry entry) {
+    if (widget.canUpdateSource == null ||
+        _value.entries
+                .where((item) => item.config.name == entry.config.name)
+                .length <
+            2) {
+      return entry.config.name;
+    }
+    return '${entry.config.name} · ${entry.config.version}'
+        '${entry.config.origin.scheme == 'file' ? ' · 内置版本' : ''}';
+  }
+
+  Widget _sourceListSliver(
+    List<SourceEntry> entries,
+    Widget Function(SourceEntry, int) row, {
+    bool reorderable = true,
+    ReorderItemProxyDecorator? proxyDecorator,
+  }) {
+    Widget list(List<SourceEntry> group) => reorderable
+        ? SliverReorderableList(
+            itemCount: group.length,
+            proxyDecorator: proxyDecorator,
+            onReorderItem: (from, to) {
+              if (_operationBusy || _filtered || from == to) return;
+              _moveWithinGroup(group[from], to - from);
+            },
+            itemBuilder: (_, index) => row(group[index], index),
+          )
+        : SliverList.builder(
+            itemCount: group.length,
+            itemBuilder: (_, index) => row(group[index], index),
+          );
+    if (widget.canUpdateSource == null) return list(entries);
+    final groups = [
+      (
+        label: IkSourceWorkspaceStrings.updatableSources,
+        entries: entries.where(_canUpdate).toList(),
+      ),
+      (
+        label: IkLocalLxStrings.builtInTitle,
+        entries: entries.where((entry) => !_canUpdate(entry)).toList(),
+      ),
+    ];
+    return SliverMainAxisGroup(
+      slivers: [
+        for (final group in groups)
+          if (group.entries.isNotEmpty) ...[
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 12,
+                ),
+                child: Text(
+                  '${group.label}（${group.entries.length}）',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+              ),
+            ),
+            list(group.entries),
+          ],
+      ],
+    );
+  }
 
   @override
   void didChangeDependencies() {
@@ -475,10 +581,12 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
       _value = _value.replace(entry.id, config);
       _message = IkSourceWorkspaceStrings.draftUpdated;
     });
-    await _record(SourceEntry(entry.id, config), 'initialized');
+    final updated = SourceEntry(entry.id, config);
+    if (_canUse(updated)) await _record(updated, 'initialized');
   });
 
-  Future<void> _inspect(List<SourceEntry> entries) => _run((token) async {
+  Future<void> _inspect(List<SourceEntry> requested) => _run((token) async {
+    final entries = requested.where(_canUse).toList();
     var completed = 0, failures = 0;
     setState(() {
       _notChecked.addAll(entries.map((entry) => entry.id));
@@ -516,13 +624,17 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
       completed++;
     }
     if (mounted) {
+      final summary = ExpandedStrings.checkSummary(
+        token.isCancelled,
+        completed,
+        entries.length,
+        failures,
+      );
+      final skipped = requested.length - entries.length;
       setState(
-        () => _message = ExpandedStrings.checkSummary(
-          token.isCancelled,
-          completed,
-          entries.length,
-          failures,
-        ),
+        () => _message = skipped == 0
+            ? summary
+            : '$summary\n${IkSourceWorkspaceStrings.skippedUnavailable(skipped)}',
       );
     }
   });
@@ -535,6 +647,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
   }
 
   String _status(SourceEntry entry) {
+    if (!_canUse(entry)) return IkSourceWorkspaceStrings.retainedUnavailable;
     if (_runningId == entry.id) return ExpandedStrings.checking;
     if (_notChecked.contains(entry.id)) return ExpandedStrings.notCheckedNow;
     final record = _checks[entry.id];
@@ -571,9 +684,9 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
           ),
         );
       case _SourceAction.up:
-        setState(() => _value = _value.move(entry.id, -1));
+        _moveWithinGroup(entry, -1);
       case _SourceAction.down:
-        setState(() => _value = _value.move(entry.id, 1));
+        _moveWithinGroup(entry, 1);
       case _SourceAction.remove:
         final confirmed = await showDialog<bool>(
           context: context,
@@ -1169,7 +1282,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                   IconButton(
                     key: const ValueKey('manager-inspect-all'),
                     tooltip: ExpandedStrings.inspectList,
-                    onPressed: _operationBusy || entries.isEmpty
+                    onPressed: _operationBusy || !entries.any(_canUse)
                         ? null
                         : () => _inspect(entries),
                     icon: const Icon(Icons.fact_check_outlined),
@@ -1292,19 +1405,13 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                 ),
               )
             else
-              SliverReorderableList(
-                itemCount: entries.length,
+              _sourceListSliver(
+                entries,
+                (entry, index) =>
+                    _modernWorkspaceRow(entry, index, theme, wide),
                 proxyDecorator: widget.showReorderHandles
                     ? _sourceDragProxy
                     : null,
-                onReorderItem: (from, to) {
-                  if (_busy || _filtered) return;
-                  setState(
-                    () => _value = _value.move(entries[from].id, to - from),
-                  );
-                },
-                itemBuilder: (context, index) =>
-                    _modernWorkspaceRow(entries[index], index, theme, wide),
               ),
           ],
         );
@@ -1334,7 +1441,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
       runSpacing: 3,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Text(config.name, style: theme.textTheme.titleSmall),
+        Text(_displayName(entry), style: theme.textTheme.titleSmall),
         if (_value.preferred?.id == entry.id)
           Text(
             IkSourceWorkspaceStrings.preferred,
@@ -1415,7 +1522,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                   child: Switch.adaptive(
                     key: ValueKey('manager-enabled-${entry.id}'),
                     value: config.enabled,
-                    onChanged: _busy
+                    onChanged: _busy || !_canUse(entry)
                         ? null
                         : (value) => setState(
                             () => _value = _value.replace(
@@ -1458,7 +1565,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                       children: [
                         TextButton.icon(
                           key: ValueKey('manager-prefer-${entry.id}'),
-                          onPressed: _busy || !config.enabled
+                          onPressed: _busy || !config.enabled || !_canUse(entry)
                               ? null
                               : () => _action(entry, _SourceAction.prefer),
                           icon: const Icon(
@@ -1469,7 +1576,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                         ),
                         IconButton(
                           tooltip: ExpandedStrings.moveUp,
-                          onPressed: _busy || _filtered || order == 0
+                          onPressed: _busy || _filtered || !_canMove(entry, -1)
                               ? null
                               : () => _action(entry, _SourceAction.up),
                           icon: const Icon(
@@ -1479,10 +1586,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                         ),
                         IconButton(
                           tooltip: ExpandedStrings.moveDown,
-                          onPressed:
-                              _busy ||
-                                  _filtered ||
-                                  order == _value.entries.length - 1
+                          onPressed: _busy || _filtered || !_canMove(entry, 1)
                               ? null
                               : () => _action(entry, _SourceAction.down),
                           icon: const Icon(
@@ -1501,7 +1605,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                               ),
                             ),
                           ),
-                        _refinedMenu(entry, order),
+                        _refinedMenu(entry),
                       ],
                     ),
                   ],
@@ -1839,67 +1943,63 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
     child: Padding(padding: const EdgeInsets.all(16), child: child),
   );
 
-  Widget _organizedListView(
-    List<SourceEntry> entries,
-    ThemeData theme,
-  ) => CustomScrollView(
-    key: const ValueKey('manager-scroll'),
-    slivers: [
-      SliverToBoxAdapter(child: _organizedPolicy(theme)),
-      SliverToBoxAdapter(child: _organizedFilters(entries, theme)),
-      if (entries.isEmpty)
-        SliverToBoxAdapter(
-          child: Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    _value.entries.isEmpty
-                        ? IkSourceWorkspaceStrings.noSources
-                        : ExpandedStrings.noMatches,
-                    textAlign: TextAlign.center,
+  Widget _organizedListView(List<SourceEntry> entries, ThemeData theme) =>
+      CustomScrollView(
+        key: const ValueKey('manager-scroll'),
+        slivers: [
+          SliverToBoxAdapter(child: _organizedPolicy(theme)),
+          SliverToBoxAdapter(child: _organizedFilters(entries, theme)),
+          if (entries.isEmpty)
+            SliverToBoxAdapter(
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _value.entries.isEmpty
+                            ? IkSourceWorkspaceStrings.noSources
+                            : ExpandedStrings.noMatches,
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 10),
+                      if (_value.entries.isEmpty)
+                        OutlinedButton.icon(
+                          key: const ValueKey('manager-empty-add'),
+                          onPressed: () =>
+                              setState(() => _organizedView = 'add'),
+                          icon: const Icon(Icons.add_link_rounded),
+                          label: const Text(
+                            IkSourceWorkspaceStrings.addSources,
+                          ),
+                        )
+                      else
+                        TextButton(
+                          key: const ValueKey('manager-empty-reset'),
+                          onPressed: () => setState(() {
+                            _search.clear();
+                            _platform = 'all';
+                            _enabledOnly = false;
+                          }),
+                          child: const Text(ExpandedStrings.clearSearch),
+                        ),
+                    ],
                   ),
-                  const SizedBox(height: 10),
-                  if (_value.entries.isEmpty)
-                    OutlinedButton.icon(
-                      key: const ValueKey('manager-empty-add'),
-                      onPressed: () => setState(() => _organizedView = 'add'),
-                      icon: const Icon(Icons.add_link_rounded),
-                      label: const Text(IkSourceWorkspaceStrings.addSources),
-                    )
-                  else
-                    TextButton(
-                      key: const ValueKey('manager-empty-reset'),
-                      onPressed: () => setState(() {
-                        _search.clear();
-                        _platform = 'all';
-                        _enabledOnly = false;
-                      }),
-                      child: const Text(ExpandedStrings.clearSearch),
-                    ),
-                ],
+                ),
+              ),
+            )
+          else
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              sliver: _sourceListSliver(
+                entries,
+                (entry, index) => _organizedRow(entry, index, theme),
               ),
             ),
-          ),
-        )
-      else
-        SliverPadding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          sliver: SliverReorderableList(
-            itemCount: entries.length,
-            onReorderItem: (from, to) {
-              if (_busy || _filtered) return;
-              setState(() => _value = _value.move(entries[from].id, to - from));
-            },
-            itemBuilder: (context, index) =>
-                _organizedRow(entries[index], index, theme),
-          ),
-        ),
-      const SliverToBoxAdapter(child: SizedBox(height: 12)),
-    ],
-  );
+          const SliverToBoxAdapter(child: SizedBox(height: 12)),
+        ],
+      );
 
   Widget _organizedPolicy(ThemeData theme) => Padding(
     padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
@@ -2028,7 +2128,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
               IconButton(
                 key: const ValueKey('manager-inspect-all'),
                 tooltip: ExpandedStrings.inspectList,
-                onPressed: _operationBusy || entries.isEmpty
+                onPressed: _operationBusy || !entries.any(_canUse)
                     ? null
                     : () => _inspect(entries),
                 icon: const Icon(Icons.fact_check_outlined),
@@ -2347,9 +2447,6 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
   Future<void> _mobileEntryMenu(SourceEntry entry) => _mobileSheet(
     entry.config.name,
     (sheetContext) {
-      final index = _value.entries.indexWhere(
-        (candidate) => candidate.id == entry.id,
-      );
       Widget action(
         _SourceAction action,
         String label,
@@ -2388,35 +2485,38 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
             _SourceAction.prefer,
             ExpandedStrings.prefer,
             Icons.star_outline,
-            enabled: entry.config.enabled,
+            enabled: entry.config.enabled && _canUse(entry),
           ),
           action(
             _SourceAction.inspect,
             ExpandedStrings.inspect,
             Icons.fact_check_outlined,
+            enabled: _canUse(entry),
           ),
-          action(
-            _SourceAction.update,
-            ExpandedStrings.update,
-            Icons.system_update_alt,
-          ),
+          if (_canUpdate(entry))
+            action(
+              _SourceAction.update,
+              ExpandedStrings.update,
+              Icons.system_update_alt,
+            ),
           action(
             _SourceAction.downloads,
             ExpandedStrings.allowDownloads,
             Icons.download_outlined,
+            enabled: _canUse(entry),
           ),
           if (_filtered) const Text(IkMobileSourceStrings.filteredOrderHint),
           action(
             _SourceAction.up,
             ExpandedStrings.moveUp,
             Icons.arrow_upward,
-            enabled: !_filtered && index > 0,
+            enabled: !_filtered && _canMove(entry, -1),
           ),
           action(
             _SourceAction.down,
             ExpandedStrings.moveDown,
             Icons.arrow_downward,
-            enabled: !_filtered && index < _value.entries.length - 1,
+            enabled: !_filtered && _canMove(entry, 1),
           ),
           action(
             _SourceAction.remove,
@@ -2565,7 +2665,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(
-                      entry.config.name,
+                      _displayName(entry),
                       style: Theme.of(context).textTheme.titleSmall,
                     ),
                     if (_value.preferred?.id == entry.id)
@@ -2578,7 +2678,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                 )
               else
                 Text(
-                  entry.config.name,
+                  _displayName(entry),
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
               const SizedBox(height: 4),
@@ -2596,7 +2696,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
             key: ValueKey('manager-enabled-${entry.id}'),
             materialTapTargetSize: MaterialTapTargetSize.padded,
             value: entry.config.enabled,
-            onChanged: _operationBusy
+            onChanged: _operationBusy || !_canUse(entry)
                 ? null
                 : (value) => setState(
                     () => _value = _value.replace(
@@ -2783,7 +2883,8 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                                 ),
                                 TextButton(
                                   key: const ValueKey('manager-inspect-all'),
-                                  onPressed: _operationBusy || entries.isEmpty
+                                  onPressed:
+                                      _operationBusy || !entries.any(_canUse)
                                       ? null
                                       : () => _inspect(entries),
                                   child: const Text(
@@ -2810,27 +2911,12 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                     else
                       SliverPadding(
                         padding: const EdgeInsets.symmetric(horizontal: 16),
-                        sliver: widget.showReorderHandles
-                            ? SliverReorderableList(
-                                itemCount: entries.length,
-                                proxyDecorator: _sourceDragProxy,
-                                onReorderItem: (from, to) {
-                                  if (_operationBusy || _filtered) return;
-                                  setState(
-                                    () => _value = _value.move(
-                                      entries[from].id,
-                                      to - from,
-                                    ),
-                                  );
-                                },
-                                itemBuilder: (_, index) =>
-                                    _mobileSourceRow(entries[index], index),
-                              )
-                            : SliverList.builder(
-                                itemCount: entries.length,
-                                itemBuilder: (_, index) =>
-                                    _mobileSourceRow(entries[index], index),
-                              ),
+                        sliver: _sourceListSliver(
+                          entries,
+                          _mobileSourceRow,
+                          reorderable: widget.showReorderHandles,
+                          proxyDecorator: _sourceDragProxy,
+                        ),
                       ),
                     const SliverToBoxAdapter(child: SizedBox(height: 16)),
                   ],
@@ -3080,7 +3166,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                                       key: const ValueKey(
                                         'manager-inspect-all',
                                       ),
-                                      onPressed: _busy || entries.isEmpty
+                                      onPressed: _busy || !entries.any(_canUse)
                                           ? null
                                           : () => _inspect(entries),
                                       child: const Text(
@@ -3128,20 +3214,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                     else
                       SliverPadding(
                         padding: const EdgeInsets.symmetric(horizontal: 12),
-                        sliver: SliverReorderableList(
-                          itemCount: entries.length,
-                          onReorderItem: (from, to) {
-                            if (_busy || _filtered) return;
-                            setState(
-                              () => _value = _value.move(
-                                entries[from].id,
-                                to - from,
-                              ),
-                            );
-                          },
-                          itemBuilder: (context, index) =>
-                              _row(entries[index], index),
-                        ),
+                        sliver: _sourceListSliver(entries, _row),
                       ),
                   ],
                 ),
@@ -3266,17 +3339,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                     ),
                   )
                 else
-                  SliverReorderableList(
-                    itemCount: entries.length,
-                    onReorderItem: (from, to) {
-                      if (_busy || _filtered) return;
-                      setState(
-                        () => _value = _value.move(entries[from].id, to - from),
-                      );
-                    },
-                    itemBuilder: (context, index) =>
-                        _refinedRow(entries[index], index),
-                  ),
+                  _sourceListSliver(entries, _refinedRow),
                 const SliverToBoxAdapter(child: SizedBox(height: 16)),
               ],
             ),
@@ -3521,7 +3584,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
             const SizedBox(width: 8),
             TextButton(
               key: const ValueKey('manager-inspect-all'),
-              onPressed: _operationBusy || entries.isEmpty
+              onPressed: _operationBusy || !entries.any(_canUse)
                   ? null
                   : () => _inspect(entries),
               child: const Text(ExpandedStrings.inspectList),
@@ -3591,7 +3654,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                                         WrapCrossAlignment.center,
                                     children: [
                                       Text(
-                                        config.name,
+                                        _displayName(entry),
                                         style: theme.textTheme.titleSmall,
                                       ),
                                       if (_value.preferred?.id == entry.id)
@@ -3633,7 +3696,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                 Switch.adaptive(
                   key: ValueKey('manager-enabled-${entry.id}'),
                   value: config.enabled,
-                  onChanged: _busy
+                  onChanged: _busy || !_canUse(entry)
                       ? null
                       : (value) => setState(
                           () => _value = _value.replace(
@@ -3642,7 +3705,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                           ),
                         ),
                 ),
-                _refinedMenu(entry, index),
+                _refinedMenu(entry),
                 const SizedBox(width: 4),
               ],
             ),
@@ -3692,7 +3755,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Text(
-                        entry.config.name,
+                        _displayName(entry),
                         style: theme.textTheme.titleSmall,
                       ),
                       if (preferred)
@@ -3736,7 +3799,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                 Switch.adaptive(
                   key: ValueKey('manager-enabled-${entry.id}'),
                   value: entry.config.enabled,
-                  onChanged: _busy
+                  onChanged: _busy || !_canUse(entry)
                       ? null
                       : (value) => setState(
                           () => _value = _value.replace(
@@ -3756,7 +3819,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                           child: Icon(Icons.drag_indicator_rounded, size: 19),
                         ),
                       ),
-                    _refinedMenu(entry, index),
+                    _refinedMenu(entry),
                   ],
                 ),
               ],
@@ -3767,7 +3830,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
     );
   }
 
-  Widget _refinedMenu(SourceEntry entry, int index) => MenuAnchor(
+  Widget _refinedMenu(SourceEntry entry) => MenuAnchor(
     style: MenuStyle(
       elevation: const WidgetStatePropertyAll(8),
       padding: const WidgetStatePropertyAll(EdgeInsets.all(5)),
@@ -3781,16 +3844,18 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
         _SourceAction.prefer,
         ExpandedStrings.prefer,
         Icons.star_outline_rounded,
-        enabled: entry.config.enabled,
+        enabled: entry.config.enabled && _canUse(entry),
       ),
       _sourceMenuAction(
         entry,
         _SourceAction.inspect,
         ExpandedStrings.inspect,
         Icons.fact_check_outlined,
+        enabled: _canUse(entry),
       ),
-      if (widget.onUpdateEntry != null ||
-          widget.onBackgroundUpdateEntry != null)
+      if (_canUpdate(entry) &&
+          (widget.onUpdateEntry != null ||
+              widget.onBackgroundUpdateEntry != null))
         _sourceMenuAction(
           entry,
           _SourceAction.update,
@@ -3802,6 +3867,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
         _SourceAction.downloads,
         ExpandedStrings.allowDownloads,
         Icons.download_outlined,
+        enabled: _canUse(entry),
         selected: entry.config.allowForDownloads,
       ),
       const Divider(height: 10),
@@ -3810,14 +3876,14 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
         _SourceAction.up,
         ExpandedStrings.moveUp,
         Icons.arrow_upward_rounded,
-        enabled: !_filtered && index > 0,
+        enabled: !_filtered && _canMove(entry, -1),
       ),
       _sourceMenuAction(
         entry,
         _SourceAction.down,
         ExpandedStrings.moveDown,
         Icons.arrow_downward_rounded,
-        enabled: !_filtered && index < _value.entries.length - 1,
+        enabled: !_filtered && _canMove(entry, 1),
       ),
       const Divider(height: 10),
       _sourceMenuAction(
@@ -3870,7 +3936,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  entry.config.name,
+                  _displayName(entry),
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
                 Text(
@@ -3904,7 +3970,7 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
               Switch(
                 key: ValueKey('manager-enabled-${entry.id}'),
                 value: entry.config.enabled,
-                onChanged: _busy
+                onChanged: _busy || !_canUse(entry)
                     ? null
                     : (value) => setState(
                         () => _value = _value.replace(
@@ -3931,31 +3997,33 @@ class _SourceManagerPageState extends State<SourceManagerPage> {
                     itemBuilder: (_) => [
                       PopupMenuItem(
                         value: _SourceAction.prefer,
-                        enabled: entry.config.enabled,
+                        enabled: entry.config.enabled && _canUse(entry),
                         child: const Text(ExpandedStrings.prefer),
                       ),
-                      const PopupMenuItem(
+                      PopupMenuItem(
                         value: _SourceAction.inspect,
-                        child: Text(ExpandedStrings.inspect),
+                        enabled: _canUse(entry),
+                        child: const Text(ExpandedStrings.inspect),
                       ),
-                      const PopupMenuItem(
-                        value: _SourceAction.update,
-                        child: Text(ExpandedStrings.update),
-                      ),
+                      if (_canUpdate(entry))
+                        const PopupMenuItem(
+                          value: _SourceAction.update,
+                          child: Text(ExpandedStrings.update),
+                        ),
                       CheckedPopupMenuItem(
                         value: _SourceAction.downloads,
                         checked: entry.config.allowForDownloads,
+                        enabled: _canUse(entry),
                         child: const Text(ExpandedStrings.allowDownloads),
                       ),
                       PopupMenuItem(
                         value: _SourceAction.up,
-                        enabled: !_filtered && index > 0,
+                        enabled: !_filtered && _canMove(entry, -1),
                         child: const Text(ExpandedStrings.moveUp),
                       ),
                       PopupMenuItem(
                         value: _SourceAction.down,
-                        enabled:
-                            !_filtered && index < _value.entries.length - 1,
+                        enabled: !_filtered && _canMove(entry, 1),
                         child: const Text(ExpandedStrings.moveDown),
                       ),
                       const PopupMenuItem(

@@ -3323,6 +3323,20 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
     }
   }
 
+  bool _isRetainedUnavailable(SourceEntry entry) {
+    final settings = widget.sourceSettings;
+    if (settings is! IkManagedSourceSettings ||
+        !entry.id.startsWith('bundled:') ||
+        entry.config.sources.isNotEmpty) {
+      return false;
+    }
+    final record = settings.managed.records[entry.id];
+    return record != null &&
+        record.entryId == entry.id &&
+        record.scriptSha256 == entry.config.sha256 &&
+        record.failureCode != null;
+  }
+
   Future<void> _sourceCollection() async {
     final settings = widget.sourceSettings!;
     final engine = widget.sourceEngine!;
@@ -3385,6 +3399,8 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
                         onUpdateAll: updater?.updateAll,
                         onUpdateEntry: updater?.updateEntry,
                         updateStatus: updater?.statusFor,
+                        canUpdateSource: updater?.canUpdateEntry,
+                        isRetainedUnavailable: _isRetainedUnavailable,
                         initial: settings.value,
                         warning: settings.loadError,
                         localImportPanel: localBridge == null
@@ -3558,6 +3574,8 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
       onUpdateAll: updater?.updateAll,
       onUpdateEntry: updater?.updateEntry,
       updateStatus: updater?.statusFor,
+      canUpdateSource: updater?.canUpdateEntry,
+      isRetainedUnavailable: _isRetainedUnavailable,
       onImport: (link, token) async {
         final dio = createLxDio();
         try {

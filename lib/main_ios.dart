@@ -209,6 +209,7 @@ Future<void> _startIos() async {
     directory: Directory('${support.path}/bundled-lx-sources'),
     runtimeId: 'ios-lx3',
     catalog: sourceCatalog,
+    retainUnavailableSources: true,
     isSourceWorkBusy: () {
       final playback = container.read(playerProvider);
       return catalogCoordinator.busy ||

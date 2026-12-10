@@ -56,7 +56,7 @@ static FlutterError *LukMusicError(NSError *error) {
         _adapters = [NSMapTable strongToWeakObjectsMapTable];
         _channel = [FlutterMethodChannel methodChannelWithName:@"ik.music/ios.effects"
                                                binaryMessenger:messenger];
-        __weak typeof(self) weakSelf = self;
+        LukMusicJustAudioRegistry *__weak weakSelf = self;
         [_channel setMethodCallHandler:^(FlutterMethodCall *call, FlutterResult result) {
             [weakSelf handle:call result:result];
         }];
@@ -108,7 +108,7 @@ static FlutterError *LukMusicError(NSError *error) {
     } else if ([call.method isEqualToString:@"impulse.read"]) {
         result([[_adapters objectForKey:playerId] report:[owner.session readImpulse]] ?: [owner.session readImpulse]);
     } else {
-        __weak typeof(self) weakSelf = self;
+        LukMusicJustAudioRegistry *__weak weakSelf = self;
         void (^done)(NSError *) = ^(NSError *error) {
             // 旧 owner 的异步导入/图构建绝不能把成功交给新 owner。
             if (weakSelf.owners[playerId] != owner) {

@@ -11,6 +11,10 @@ on:
         description: 仅验当前产品调用的沙箱与 Dart 门，保留 PCM 失败状态，可生成安装包
         type: boolean
         default: false
+      offline-sources:
+        description: 配合产品定向模式生成空清单基包，跳过启动时的音源准备及联网验收
+        type: boolean
+        default: false
       pcm-only:
         description: 仅验证真实 PCM 通路，不生成安装包
         type: boolean
@@ -56,7 +60,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: lukmusic-ios-${{ github.ref }}-${{ inputs.effects-only && 'effects' || (inputs.product-only && 'product' || ((inputs.pcm-only || inputs.pcm-content-only || inputs.pcm-recovery-only || inputs.pcm-codec-only || inputs.pcm-silence-only) && 'pcm' || 'full')) }}
+  group: lukmusic-ios-${{ github.ref }}-${{ inputs.effects-only && 'effects' || inputs.offline-sources && 'product-offline' || (inputs.product-only && 'product' || ((inputs.pcm-only || inputs.pcm-content-only || inputs.pcm-recovery-only || inputs.pcm-codec-only || inputs.pcm-silence-only) && 'pcm' || 'full')) }}
   cancel-in-progress: true
 
 env:
@@ -72,13 +76,23 @@ jobs:
       - uses: actions/checkout@v4
       - name: 核对本次验收范围
         run: |
+          if [ "${{ inputs.offline-sources }}" = "true" ] && [ "${{ inputs.product-only }}" != "true" ]; then
+            echo "离线音源基包须显式选择产品定向模式。" >&2
+            exit 1
+          fi
           if [ "${{ inputs.product-only }}" = "true" ]; then
             if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.pcm-only }}" = "true" ] || [ "${{ inputs.pcm-content-only }}" = "true" ] || [ "${{ inputs.pcm-recovery-only }}" = "true" ] || [ "${{ inputs.pcm-codec-only }}" = "true" ] || [ "${{ inputs.pcm-silence-only }}" = "true" ]; then
               echo "产品定向模式必须显式调度，且不能与任何 PCM 定向模式同时启用。" >&2
               exit 1
             fi
-            echo "IOS_ACCEPTANCE_PROFILE=product-only" >> "$GITHUB_ENV"
-            echo "本次运行完整产品 Dart、沙箱、运行时、启动与联网门；不运行 PCM 研究门，已知内容失败与音效未实现状态保留。"
+            if [ "${{ inputs.offline-sources }}" = "true" ]; then
+              python3 scripts/verify_public_source_inputs.py
+              echo "IOS_ACCEPTANCE_PROFILE=product-offline" >> "$GITHUB_ENV"
+              echo "本次核对公共空清单、产品 Dart、九项原生沙箱与内存样本运行时。正式入口启动会自动准备音源，故与实际音源联网验收一同跳过。"
+            else
+              echo "IOS_ACCEPTANCE_PROFILE=product-only" >> "$GITHUB_ENV"
+              echo "本次运行完整产品 Dart、沙箱、运行时、启动与联网门；不运行 PCM 研究门，已知内容失败与音效未实现状态保留。"
+            fi
           else
             echo "IOS_ACCEPTANCE_PROFILE=full" >> "$GITHUB_ENV"
           fi
@@ -182,7 +196,7 @@ jobs:
         run: |
           flutter build ios --config-only --simulator --debug --no-codesign --no-pub --target ios/acceptance/native_host.dart --dart-define-from-file=ios/lukmusic-defines.json --build-name "$LUKMUSIC_VERSION" --build-number "$LUKMUSIC_BUILD"
           selected_tests=()
-          if [ "$IOS_ACCEPTANCE_PROFILE" = "product-only" ]; then
+          if [ "${{ inputs.product-only }}" = "true" ]; then
             python3 - <<'PY'
           import re
           from pathlib import Path
@@ -224,7 +238,7 @@ jobs:
           fi
           set -o pipefail
           xcodebuild -quiet test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/LukMusic-Sandbox.xcresult" -clonedSourcePackagesDirPath "$GITHUB_WORKSPACE/build/ios/SourcePackages" "${selected_tests[@]}" BUILD_DIR="$GITHUB_WORKSPACE/build/ios" COMPILER_INDEX_STORE_ENABLE=NO CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES 2>&1 | tee "$RUNNER_TEMP/LukMusic-XCTest.log"
-          if [ "$IOS_ACCEPTANCE_PROFILE" != "product-only" ] && [ "${{ inputs.pcm-content-only }}" != "true" ] && [ "${{ inputs.pcm-recovery-only }}" != "true" ] && [ "${{ inputs.pcm-codec-only }}" != "true" ] && [ "${{ inputs.pcm-silence-only }}" != "true" ]; then
+          if [ "${{ inputs.product-only }}" != "true" ] && [ "${{ inputs.pcm-content-only }}" != "true" ] && [ "${{ inputs.pcm-recovery-only }}" != "true" ] && [ "${{ inputs.pcm-codec-only }}" != "true" ] && [ "${{ inputs.pcm-silence-only }}" != "true" ]; then
             echo "IOS_NATIVE_GATE_PASSED=1" >> "$GITHUB_ENV"
           fi
 
@@ -236,7 +250,7 @@ jobs:
             xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/LukMusic-Sandbox.xcresult" --format json > "$RUNNER_TEMP/LukMusic-XCTest-tests.json"
             cat "$RUNNER_TEMP/LukMusic-XCTest-summary.json"
           fi
-          if [ "$IOS_ACCEPTANCE_PROFILE" = "product-only" ]; then
+          if [ "${{ inputs.product-only }}" = "true" ]; then
             if [ "${{ steps.native.outcome }}" != "success" ]; then
               echo "本次产品沙箱执行失败，不设置通过标记。" >&2
               exit 1
@@ -297,13 +311,13 @@ jobs:
           echo "IOS_RUNTIME_GATE_PASSED=1" >> "$GITHUB_ENV"
 
       - name: 执行正式入口启动与首页门
-        if: ${{ !cancelled() && !inputs.pcm-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only && !inputs.pcm-silence-only && steps.preflight.outcome == 'success' && steps.simulator.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.offline-sources && !inputs.pcm-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only && !inputs.pcm-silence-only && steps.preflight.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: |
           python3 scripts/verify_ios_runtime.py --gate app --device "$IOS_DEVICE" --log "$RUNNER_TEMP/LukMusic-App.log" --dart-define-from-file=ios/lukmusic-defines.json --build-timeout 1800
           echo "IOS_APP_GATE_PASSED=1" >> "$GITHUB_ENV"
 
       - name: 完整报告全部音源实际联网结果
-        if: ${{ !cancelled() && !inputs.pcm-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only && !inputs.pcm-silence-only && steps.preflight.outcome == 'success' && steps.simulator.outcome == 'success' }}
+        if: ${{ !cancelled() && !inputs.offline-sources && !inputs.pcm-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only && !inputs.pcm-silence-only && steps.preflight.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: |
           python3 scripts/verify_ios_runtime.py --gate network --device "$IOS_DEVICE" --log "$RUNNER_TEMP/LukMusic-Network.log" --network-report "$RUNNER_TEMP/LukMusic-Network.json" --dart-define-from-file=ios/lukmusic-defines.json --build-timeout 1800
           echo "IOS_NETWORK_REPORT=$RUNNER_TEMP/LukMusic-Network.json" >> "$GITHUB_ENV"
@@ -348,7 +362,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: 核对独立音效验收范围
         run: |
-          if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.product-only }}" = "true" ] || [ "${{ inputs.pcm-only }}" = "true" ] || [ "${{ inputs.pcm-content-only }}" = "true" ] || [ "${{ inputs.pcm-recovery-only }}" = "true" ] || [ "${{ inputs.pcm-codec-only }}" = "true" ] || [ "${{ inputs.pcm-silence-only }}" = "true" ] || [ "${{ inputs.skip-package }}" = "true" ]; then
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] || [ "${{ inputs.product-only }}" = "true" ] || [ "${{ inputs.offline-sources }}" = "true" ] || [ "${{ inputs.pcm-only }}" = "true" ] || [ "${{ inputs.pcm-content-only }}" = "true" ] || [ "${{ inputs.pcm-recovery-only }}" = "true" ] || [ "${{ inputs.pcm-codec-only }}" = "true" ] || [ "${{ inputs.pcm-silence-only }}" = "true" ] || [ "${{ inputs.skip-package }}" = "true" ]; then
             echo "音效门必须单独显式调度，不能与其他模式混用。" >&2
             exit 1
           fi
