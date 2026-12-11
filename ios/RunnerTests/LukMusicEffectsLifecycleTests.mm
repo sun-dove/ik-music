@@ -45,14 +45,18 @@
   [super tearDown];
 }
 
-- (BOOL)waitFor:(BOOL (^)(void))predicate seconds:(double)seconds label:(NSString *)label {
+- (BOOL)waitFor:(BOOL (^)(void))predicate seconds:(double)seconds failure:(NSString *(^)(void))failure {
   NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:seconds];
   do {
     if (predicate()) return YES;
     [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.025]];
   } while ([deadline timeIntervalSinceNow] > 0);
-  XCTFail(@"%@ 超时", label);
+  XCTFail(@"%@", failure());
   return NO;
+}
+
+- (BOOL)waitFor:(BOOL (^)(void))predicate seconds:(double)seconds label:(NSString *)label {
+  return [self waitFor:predicate seconds:seconds failure:^NSString *{ return [label stringByAppendingString:@" 超时"]; }];
 }
 
 - (void)observeFor:(double)seconds {
@@ -142,6 +146,7 @@
 
 - (BOOL)seek:(AVPlayer *)player session:(LukMusicIosEffectsSession *)session seconds:(double)seconds {
   AVPlayerItem *item = player.currentItem;
+  const double previous = CMTimeGetSeconds(player.currentTime);
   const CMTime target = CMTimeMakeWithSeconds(seconds, 48000);
   const uint64_t epoch = [session willSeekItem:item toTime:target];
   XCTAssertGreaterThan(epoch, 0ULL);
@@ -157,14 +162,25 @@
   XCTAssertTrue(succeeded);
   if (!succeeded) return NO;
   [player play];
-  return [self waitFor:^BOOL {
+  const BOOL ready = [self waitFor:^BOOL {
     NSDictionary *report = [session readEqualizer];
     return [report[@"seekEpoch"] unsignedLongLongValue] == epoch &&
         [report[@"appliedSeekEpoch"] unsignedLongLongValue] == epoch &&
         [report[@"processedFrames"] unsignedLongLongValue] >= 2048 &&
         [report[@"resetEpoch"] unsignedLongLongValue] > 0 &&
         !report[@"processingError"] && CMTimeGetSeconds(player.currentTime) >= seconds + 0.1;
-  } seconds:18 label:@"seek 后同代真实PCM与历史重置"];
+  } seconds:18 failure:^NSString *{
+    return [NSString stringWithFormat:@"seek 后同代真实PCM与历史重置 超时，epoch=%llu 上次位置=%.6f 目标=%.6f 当前=%.6f 速度=%g 播放器状态=%ld 播放项状态=%ld 错误=%@ 报告=%@",
+        epoch, previous, seconds, CMTimeGetSeconds(player.currentTime), player.rate,
+        (long)player.timeControlStatus, (long)item.status, player.error ?: item.error, [session readEqualizer]];
+  }];
+  if (ready) {
+    NSDictionary *report = [session readEqualizer];
+    XCTAssertNotNil(report[@"firstProcessedSeekTime"]);
+    XCTAssertEqualWithAccuracy([report[@"firstProcessedSeekTime"] doubleValue], seconds,
+        1.5 / [report[@"sampleRate"] doubleValue], @"首个实际写回的目标 PCM 帧必须与定位一致");
+  }
+  return ready;
 }
 
 - (void)testBypassIdentityAtBothRates {

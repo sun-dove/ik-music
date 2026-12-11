@@ -26,7 +26,7 @@ static_assert(std::atomic<uint64_t>::is_always_lock_free &&
               std::atomic<void *>::is_always_lock_free,
               "音频回调需要无锁的原子类型");
 enum Failure { NoFailure, UnsupportedFormat, InvalidBuffer, InvalidSample,
-               InvalidSourceTime, SourceFailure, ProcessingFailure, SeekFailure };
+               InvalidSourceTime, SourceFailure, ProcessingFailure, SeekFailure, TapReplacementFailure };
 
 struct Configuration {
   bool equalizer = false;
@@ -178,6 +178,7 @@ struct Report {
   }
 };
 
+struct TapBinding;
 struct ItemState {
   std::atomic<bool> retired{false};
   std::atomic<GraphSet *> published{nullptr};
@@ -185,15 +186,12 @@ struct ItemState {
   std::atomic<GraphSet *> hazards[3]{};
   // 所有权容器仅在主线程读写；RT 只使用已发布且有 hazard 保护的裸指针。
   std::vector<std::unique_ptr<GraphSet>> graphs;
-  std::atomic<uint64_t> prepareGeneration{0};
-  std::atomic<int> rate{0};
-  std::atomic<bool> planar{false}, supported{false};
   std::atomic<uint64_t> seekStamp{0}, acknowledgedSeek{0}, rejectedSeek{0};
   std::atomic<int> controlError{NoFailure};
   std::atomic<double> targetSeconds{-1}, completedTargetSeconds{-1};
   Report report;
-  // 下列状态只由同一个 tap 的 process 回调访问。
-  std::atomic_flag processing = ATOMIC_FLAG_INIT;
+  // 新旧 tap 可短暂重叠，只有取得处理权的回调可访问下面的 DSP 状态。
+  std::atomic<TapBinding *> processing{nullptr};
   GraphSet *current = nullptr, *old = nullptr;
   int currentSlot = -1, oldSlot = -1, acquiringSlot = -1;
   uint64_t rtPrepare = 0, rtSeek = 0, resetCount = 0;
@@ -272,18 +270,31 @@ struct ItemState {
 };
 using StateOwner = std::shared_ptr<ItemState>;
 
-ItemState *stateOf(MTAudioProcessingTapRef tap) {
-  return static_cast<StateOwner *>(MTAudioProcessingTapGetStorage(tap))->get();
+struct TapBinding {
+  const StateOwner item;
+  std::atomic<bool> active{true}, planar{false}, supported{false};
+  std::atomic<uint64_t> prepareGeneration{0};
+  std::atomic<int> rate{0};
+#if defined(LUKMUSIC_EFFECTS_ACCEPTANCE) && LUKMUSIC_EFFECTS_ACCEPTANCE
+  std::atomic<uint64_t> timedCallbacks{0};
+  std::atomic<double> firstMediaStart{-1}, lastMediaEnd{-1}, firstProcessedSeekTime{-1};
+#endif
+  explicit TapBinding(const StateOwner& state) : item(state) {}
+};
+using TapOwner = std::shared_ptr<TapBinding>;
+
+TapBinding *bindingOf(MTAudioProcessingTapRef tap) {
+  return static_cast<TapOwner *>(MTAudioProcessingTapGetStorage(tap))->get();
 }
 void initializeTap(MTAudioProcessingTapRef, void *info, void **storage) { *storage = info; }
-void destroyTapOwner(void *context) { delete static_cast<StateOwner *>(context); }
+void destroyTapOwner(void *context) { delete static_cast<TapOwner *>(context); }
 void finalizeTap(MTAudioProcessingTapRef tap) {
   // 最后的 FFT 及图所有权不能在音频回调线程销毁。
   dispatch_async_f(dispatch_get_main_queue(), MTAudioProcessingTapGetStorage(tap), destroyTapOwner);
 }
 void prepareTap(MTAudioProcessingTapRef tap, CMItemCount maximumFrames,
                 const AudioStreamBasicDescription *format) {
-  ItemState *state = stateOf(tap);
+  TapBinding *binding = bindingOf(tap);
   const bool planar = (format->mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0;
   const bool valid = maximumFrames > 0 && maximumFrames <= kMaximumFrames &&
       format->mFormatID == kAudioFormatLinearPCM &&
@@ -293,18 +304,18 @@ void prepareTap(MTAudioProcessingTapRef tap, CMItemCount maximumFrames,
       format->mBitsPerChannel == 32 && format->mChannelsPerFrame == 2 &&
       format->mBytesPerFrame == (planar ? 4 : 8) &&
       (format->mSampleRate == 44100 || format->mSampleRate == 48000);
-  state->prepareGeneration.fetch_add(1);
-  state->supported.store(false);
-  state->rate.store(valid ? static_cast<int>(format->mSampleRate) : 0);
-  state->planar.store(planar);
-  state->supported.store(valid);
-  state->prepareGeneration.fetch_add(1);
+  binding->prepareGeneration.fetch_add(1);
+  binding->supported.store(false);
+  binding->rate.store(valid ? static_cast<int>(format->mSampleRate) : 0);
+  binding->planar.store(planar);
+  binding->supported.store(valid);
+  binding->prepareGeneration.fetch_add(1);
 }
 void unprepareTap(MTAudioProcessingTapRef tap) {
-  ItemState *state = stateOf(tap);
-  state->prepareGeneration.fetch_add(1);
-  state->supported.store(false);
-  state->prepareGeneration.fetch_add(1);
+  TapBinding *binding = bindingOf(tap);
+  binding->prepareGeneration.fetch_add(1);
+  binding->supported.store(false);
+  binding->prepareGeneration.fetch_add(1);
 }
 
 bool validBuffers(const AudioBufferList *buffers, bool planar, size_t frames) {
@@ -320,14 +331,16 @@ float sampleAt(const AudioBufferList *buffers, bool planar, size_t frame, size_t
   return planar ? static_cast<const float *>(buffers->mBuffers[channel].mData)[frame]
                 : static_cast<const float *>(buffers->mBuffers[0].mData)[frame * 2 + channel];
 }
-void reportFailure(ItemState *state, Failure error, uint64_t sourceSeekStamp) {
+void reportFailure(TapBinding *binding, Failure error, uint64_t sourceSeekStamp) {
+  ItemState *state = binding->item.get();
+  if (!binding->active.load() || sourceSeekStamp != state->seekStamp.load()) return;
   const auto ignored = state->values.ignoredSinkFrames;
   state->values = {};
   state->values.ignoredSinkFrames = ignored;
   state->values.revision = error == ProcessingFailure && state->current
       ? state->current->config.revision : state->publishedRevision.load();
   state->values.seekEpoch = sourceSeekStamp / 2;
-  state->values.prepareGeneration = state->prepareGeneration.load() / 2;
+  state->values.prepareGeneration = binding->prepareGeneration.load() / 2;
   state->values.error = error;
   state->values.frames = 0;
   state->report.write(state->values);
@@ -359,32 +372,41 @@ bool processChunk(ItemState *state, float *destination, size_t count, int rate,
 void processTap(MTAudioProcessingTapRef tap, CMItemCount requested,
                 MTAudioProcessingTapFlags, AudioBufferList *buffers,
                 CMItemCount *received, MTAudioProcessingTapFlags *flags) {
-  ItemState *state = stateOf(tap);
+  TapBinding *binding = bindingOf(tap);
+  ItemState *state = binding->item.get();
   const uint64_t sourceSeekStamp = state->seekStamp.load();
   CMTimeRange range = kCMTimeRangeInvalid;
+  *received = 0;
+  *flags = 0;
   const OSStatus sourceStatus = MTAudioProcessingTapGetSourceAudio(
       tap, requested, buffers, flags, &range, received);
-  if (state->retired.load()) return;
-  if (state->processing.test_and_set()) { state->controlError.store(ProcessingFailure); return; }
-  struct Exit { ItemState *state; ~Exit() { state->processing.clear(); } } exit{state};
-  if (sourceStatus != noErr) { reportFailure(state, SourceFailure, sourceSeekStamp); return; }
+  if (state->retired.load() || !binding->active.load() || (sourceSeekStamp & 1) ||
+      sourceSeekStamp != state->seekStamp.load()) return;
+  TapBinding *running = nullptr;
+  if (!state->processing.compare_exchange_strong(running, binding)) {
+    if (running == binding) state->controlError.store(ProcessingFailure);
+    return;
+  }
+  struct Exit { ItemState *state; ~Exit() { state->processing.store(nullptr); } } exit{state};
+  if (!binding->active.load() || sourceSeekStamp != state->seekStamp.load()) return;
+  if (sourceStatus != noErr) { reportFailure(binding, SourceFailure, sourceSeekStamp); return; }
   if (*received <= 0) return;
-  const uint64_t formatStamp = state->prepareGeneration.load();
+  const uint64_t formatStamp = binding->prepareGeneration.load();
   if (formatStamp & 1) return;
-  if (!state->supported.load()) { reportFailure(state, UnsupportedFormat, sourceSeekStamp); return; }
+  if (!binding->supported.load()) { reportFailure(binding, UnsupportedFormat, sourceSeekStamp); return; }
   const size_t frames = static_cast<size_t>(*received);
-  const int rate = state->rate.load();
-  const bool planar = state->planar.load();
+  const int rate = binding->rate.load();
+  const bool planar = binding->planar.load();
   const uint64_t prepare = formatStamp / 2;
-  if (formatStamp != state->prepareGeneration.load()) return;
+  if (formatStamp != binding->prepareGeneration.load()) return;
   if (frames > kMaximumFrames || !validBuffers(buffers, planar, frames)) {
-    reportFailure(state, InvalidBuffer, sourceSeekStamp); return;
+    reportFailure(binding, InvalidBuffer, sourceSeekStamp); return;
   }
   bool allZero = true;
   for (size_t frame = 0; frame < frames; ++frame) {
     for (size_t channel = 0; channel < 2; ++channel) {
       const float value = sampleAt(buffers, planar, frame, channel);
-      if (!std::isfinite(value)) { reportFailure(state, InvalidSample, sourceSeekStamp); return; }
+      if (!std::isfinite(value)) { reportFailure(binding, InvalidSample, sourceSeekStamp); return; }
       allZero = allZero && value == 0;
     }
   }
@@ -395,18 +417,23 @@ void processTap(MTAudioProcessingTapRef tap, CMItemCount requested,
     if (allZero) {
       state->values.ignoredSinkFrames += frames;
       state->report.write(state->values);
-    } else reportFailure(state, InvalidSourceTime, sourceSeekStamp);
+    } else reportFailure(binding, InvalidSourceTime, sourceSeekStamp);
     return;
   }
   const uint64_t seekStamp = state->seekStamp.load();
-  if ((seekStamp & 1) || seekStamp != sourceSeekStamp) return;
+  if (!binding->active.load() || seekStamp != sourceSeekStamp) return;
+#if defined(LUKMUSIC_EFFECTS_ACCEPTANCE) && LUKMUSIC_EFFECTS_ACCEPTANCE
+  if (binding->timedCallbacks.fetch_add(1) == 0) binding->firstMediaStart.store(start);
+  binding->lastMediaEnd.store(start + duration);
+#endif
   const uint64_t seek = seekStamp / 2;
   if (seek && state->rejectedSeek.load() == seek) {
-    reportFailure(state, SeekFailure, sourceSeekStamp); return;
+    reportFailure(binding, SeekFailure, sourceSeekStamp); return;
   }
   size_t prefix = 0;
   bool historyReset = state->restart || prepare != state->rtPrepare;
-  if (seek != state->rtSeek) {
+  const bool startsSeek = seek != state->rtSeek;
+  if (startsSeek) {
     double target = state->targetSeconds.load();
     if (target < 0 && state->acknowledgedSeek.load() == seek)
       target = state->completedTargetSeconds.load();
@@ -414,7 +441,6 @@ void processTap(MTAudioProcessingTapRef tap, CMItemCount requested,
     const double beforeTarget = std::max(0.0, (target - start) * rate);
     prefix = std::min(frames, static_cast<size_t>(std::max(0.0, std::ceil(beforeTarget - 0.000001))));
     if (prefix == frames) return;
-    state->rtSeek = seek;
     historyReset = true;
   }
   const double processedStart = start + static_cast<double>(prefix) / rate;
@@ -442,7 +468,7 @@ void processTap(MTAudioProcessingTapRef tap, CMItemCount requested,
       for (size_t channel = 0; channel < 2; ++channel)
         state->input[frame * 2 + channel] = sampleAt(buffers, planar, offset + frame, channel);
     if (!processChunk(state, state->output + offset * 2, count, rate, effectiveFrames)) {
-      reportFailure(state, ProcessingFailure, sourceSeekStamp); return;
+      reportFailure(binding, ProcessingFailure, sourceSeekStamp); return;
     }
     for (size_t frame = 0; frame < count; ++frame) {
       if (state->input[frame * 2] == 0 && state->input[frame * 2 + 1] == 0) ++zeroMediaFrames;
@@ -457,8 +483,8 @@ void processTap(MTAudioProcessingTapRef tap, CMItemCount requested,
       }
     }
   }
-  if (seekStamp != state->seekStamp.load() || state->retired.load() ||
-      formatStamp != state->prepareGeneration.load()) { state->restart = true; return; }
+  if (seekStamp != state->seekStamp.load() || !binding->active.load() || state->retired.load() ||
+      formatStamp != binding->prepareGeneration.load()) { state->restart = true; return; }
   // 整个缓冲验证、处理成功后才覆盖原声，失败时保留播放器原始 PCM。
   if (planar) {
     for (size_t channel = 0; channel < 2; ++channel) {
@@ -467,6 +493,11 @@ void processTap(MTAudioProcessingTapRef tap, CMItemCount requested,
         destination[frame] = state->output[frame * 2 + channel];
     }
   } else std::memcpy(buffers->mBuffers[0].mData, state->output, frames * 2 * sizeof(float));
+  state->rtSeek = seek;
+  state->values.seekEpoch = seek;
+#if defined(LUKMUSIC_EFFECTS_ACCEPTANCE) && LUKMUSIC_EFFECTS_ACCEPTANCE
+  if (startsSeek) binding->firstProcessedSeekTime.store(processedStart);
+#endif
   state->lastEnd = start + duration;
   state->values.frames += effectiveFrames;
   state->values.mediaFrames += frames - prefix;
@@ -497,6 +528,7 @@ NSString *failureName(int error) {
     case SourceFailure: return @"source_audio_failed";
     case ProcessingFailure: return @"effect_processing_failed";
     case SeekFailure: return @"seek_failed";
+    case TapReplacementFailure: return @"audio_tap_replacement_failed";
     default: return nil;
   }
 }
@@ -531,6 +563,7 @@ std::atomic<uint64_t> nextOwner{1};
 @interface LukMusicEffectsItem : NSObject {
 @public
   StateOwner state;
+  TapOwner binding;
 }
 @property(nonatomic, strong) AVPlayerItem *item;
 @property(nonatomic, strong, nullable) AVAssetTrack *track;
@@ -543,6 +576,38 @@ std::atomic<uint64_t> nextOwner{1};
   return self;
 }
 @end
+
+static NSError *attachFreshTap(LukMusicEffectsItem *record) {
+  if (record.item.audioMix != record.mix) return makeError(13, @"item_audio_mix_already_owned");
+  TapOwner next;
+  try { next = std::make_shared<TapBinding>(record->state); }
+  catch (...) { return makeError(14, @"effect_state_creation_failed"); }
+  auto *owner = new (std::nothrow) TapOwner(next);
+  if (!owner) return makeError(14, @"effect_state_creation_failed");
+  MTAudioProcessingTapCallbacks callbacks{};
+  callbacks.version = kMTAudioProcessingTapCallbacksVersion_0;
+  callbacks.clientInfo = owner;
+  callbacks.init = initializeTap; callbacks.finalize = finalizeTap;
+  callbacks.prepare = prepareTap; callbacks.unprepare = unprepareTap; callbacks.process = processTap;
+  MTAudioProcessingTapRef tap = nullptr;
+  const OSStatus status = MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks,
+      kMTAudioProcessingTapCreationFlag_PreEffects, &tap);
+  if (status != noErr || !tap) { delete owner; return makeError(status, @"audio_tap_creation_failed"); }
+  AVMutableAudioMixInputParameters *parameters =
+      [AVMutableAudioMixInputParameters audioMixInputParametersWithTrack:record.track];
+  parameters.audioTapProcessor = tap;
+  AVMutableAudioMix *mix = [AVMutableAudioMix audioMix];
+  mix.inputParameters = @[parameters];
+  if (record->binding) {
+    record->binding->active.store(false);
+    record.item.audioMix = nil;
+  }
+  record->binding = std::move(next);
+  record.item.audioMix = mix;
+  record.mix = record.item.audioMix;
+  CFRelease(tap);
+  return nil;
+}
 
 @interface LukMusicEffectsOperation : NSObject
 @property(nonatomic) NSUInteger effect;
@@ -627,33 +692,7 @@ std::atomic<uint64_t> nextOwner{1};
 - (void)attachIfReady:(LukMusicEffectsItem *)record {
   if (_disposed || record->state->retired.load() || record.mix || !record.track ||
       !record->state->published.load() || _building || _rebuildNeeded) return;
-  NSError *error = nil;
-  if (record.item.audioMix) error = makeError(13, @"item_audio_mix_already_owned");
-  MTAudioProcessingTapRef tap = nullptr;
-  if (!error) {
-    auto *owner = new (std::nothrow) StateOwner(record->state);
-    if (!owner) error = makeError(14, @"effect_state_creation_failed");
-    else {
-      MTAudioProcessingTapCallbacks callbacks{};
-      callbacks.version = kMTAudioProcessingTapCallbacksVersion_0;
-      callbacks.clientInfo = owner;
-      callbacks.init = initializeTap; callbacks.finalize = finalizeTap;
-      callbacks.prepare = prepareTap; callbacks.unprepare = unprepareTap; callbacks.process = processTap;
-      const OSStatus status = MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks,
-          kMTAudioProcessingTapCreationFlag_PreEffects, &tap);
-      if (status != noErr || !tap) { delete owner; error = makeError(status, @"audio_tap_creation_failed"); }
-    }
-  }
-  if (!error) {
-    AVMutableAudioMixInputParameters *parameters =
-        [AVMutableAudioMixInputParameters audioMixInputParametersWithTrack:record.track];
-    parameters.audioTapProcessor = tap;
-    AVMutableAudioMix *mix = [AVMutableAudioMix audioMix];
-    mix.inputParameters = @[parameters];
-    record.item.audioMix = mix;
-    record.mix = record.item.audioMix;
-    CFRelease(tap);
-  }
+  NSError *error = attachFreshTap(record);
   void (^callback)(NSError *) = record.completion;
   record.completion = nil;
   if (error) [self retireItem:record.item];
@@ -780,17 +819,18 @@ std::atomic<uint64_t> nextOwner{1};
 
 - (void)applyImpulse:(NSDictionary<NSString *, id> *)settings requestId:(uint64_t)requestId
           completion:(void (^)(NSError * _Nullable))completion {
+  NSNumber *presetId = settings[@"presetId"] ?: @0;
   if (!requestId || ![settings[@"enabled"] isKindOfClass:NSNumber.class] ||
-      ![settings[@"presetId"] isKindOfClass:NSNumber.class]) {
+      ![presetId isKindOfClass:NSNumber.class]) {
     completion(makeError(16, @"invalid_impulse_settings")); return;
   }
   Configuration configuration = _desired;
   configuration.impulse = [settings[@"enabled"] boolValue];
-  const double preset = [settings[@"presetId"] doubleValue];
+  const double preset = presetId.doubleValue;
   if (!std::isfinite(preset) || preset <= INT_MIN || preset > INT_MAX || preset != std::floor(preset)) {
     completion(makeError(16, @"invalid_impulse_settings")); return;
   }
-  configuration.preset = [settings[@"presetId"] intValue];
+  configuration.preset = presetId.intValue;
   configuration.request[2] = requestId;
   [self applyConfiguration:configuration effect:2 completion:completion];
 }
@@ -811,6 +851,17 @@ std::atomic<uint64_t> nextOwner{1};
   state->targetSeconds.store(CMTIME_IS_NUMERIC(time) && std::isfinite(target) && target >= 0 ? target : -1);
   state->completedTargetSeconds.store(-1);
   state->acknowledgedSeek.store(0); state->rejectedSeek.store(0);
+  // 同一已启动的 PreEffects tap 在 seek 后可能丢失目标首段；为这次定位建立独立的源回调。
+  // 还未 prepare 的入队 / clip 初始定位直接使用原来的新 tap。
+  if (record->binding && record->binding->prepareGeneration.load() != 0) {
+    if (attachFreshTap(record)) {
+      record->binding->active.store(false);
+      state->controlError.store(TapReplacementFailure);
+    } else {
+      int previous = TapReplacementFailure;
+      state->controlError.compare_exchange_strong(previous, NoFailure);
+    }
+  }
   state->seekStamp.store(epoch * 2);
   return epoch;
 }
@@ -842,13 +893,15 @@ std::atomic<uint64_t> nextOwner{1};
     const uint64_t stamp = record->state->seekStamp.load();
     seek = stamp / 2;
     report = record->state->report.read();
+    TapBinding *binding = record->binding.get();
+    const uint64_t prepare = binding ? binding->prepareGeneration.load() : 0;
     accepted = !(stamp & 1) && stamp == record->state->seekStamp.load() &&
-        (!seek || record->state->acknowledgedSeek.load() == seek) &&
+        (!seek || (record->state->acknowledgedSeek.load() == seek &&
+                   record->state->rejectedSeek.load() != seek)) &&
         report.seekEpoch == seek && report.revision == configuration.revision &&
-        record->state->supported.load() &&
-        report.prepareGeneration * 2 == record->state->prepareGeneration.load();
+        binding && binding->active.load() && binding->supported.load() && report.prepareGeneration * 2 == prepare;
     if (report.revision == configuration.revision && report.seekEpoch == seek &&
-        report.prepareGeneration * 2 == record->state->prepareGeneration.load()) errorCode = report.error;
+        report.prepareGeneration * 2 == prepare) errorCode = report.error;
     if (seek && record->state->rejectedSeek.load() == seek) errorCode = SeekFailure;
     const int controlError = record->state->controlError.load();
     if (controlError != NoFailure) { errorCode = controlError; accepted = false; }
@@ -871,6 +924,17 @@ std::atomic<uint64_t> nextOwner{1};
     @"transitioning": @(needsPCM && (!accepted || report.transitioning)),
     @"presetId": @(configuration.preset)
   } mutableCopy];
+#if defined(LUKMUSIC_EFFECTS_ACCEPTANCE) && LUKMUSIC_EFFECTS_ACCEPTANCE
+  if (record && record->binding) {
+    TapBinding *binding = record->binding.get();
+    result[@"tapTimedCallbacks"] = @(binding->timedCallbacks.load());
+    result[@"tapFirstMediaStart"] = @(binding->firstMediaStart.load());
+    result[@"tapLastMediaEnd"] = @(binding->lastMediaEnd.load());
+    result[@"firstProcessedSeekTime"] = @(binding->firstProcessedSeekTime.load());
+    result[@"acknowledgedSeekEpoch"] = @(record->state->acknowledgedSeek.load());
+    result[@"reportedSeekEpoch"] = @(report.seekEpoch);
+  }
+#endif
   NSString *error = needsPCM ? failureName(errorCode) : nil;
   NSString *processingError = failureName(errorCode);
   if (processingError) result[@"processingError"] = processingError;

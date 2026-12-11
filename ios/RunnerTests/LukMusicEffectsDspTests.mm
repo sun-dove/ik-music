@@ -450,9 +450,11 @@ NSData *waveBytes(int encoding, int bits, int frames, bool nonfinite = false) {
   NSError *active = [self control:^(void (^done)(NSError *)) { [second removeImportedImpulse:preset completion:done]; }];
   XCTAssertEqual(active.code, 17);
   failure = [self control:^(void (^done)(NSError *)) {
-    [second applyImpulse:@{@"enabled": @NO, @"presetId": @0} requestId:3 completion:done];
+    [second applyImpulse:@{@"enabled": @NO} requestId:3 completion:done];
   }];
   XCTAssertNil(failure);
+  XCTAssertEqualObjects([second readImpulse][@"presetId"], @0);
+  XCTAssertEqualObjects([second readImpulse][@"enabled"], @NO);
   failure = [self control:^(void (^done)(NSError *)) { [second removeImportedImpulse:preset completion:done]; }];
   XCTAssertNil(failure);
   NSDictionary *removed = [LukMusicIosEffectsAcceptance processStereo:pcmData(noise(512))
@@ -473,6 +475,20 @@ NSData *waveBytes(int encoding, int bits, int frames, bool nonfinite = false) {
     [barrier applyImpulse:@{@"enabled": @NO, @"presetId": @0} requestId:5 completion:done];
   }];
   XCTAssertNil(failure);
+  failure = [self control:^(void (^done)(NSError *)) {
+    [barrier applyImpulse:@{@"enabled": @YES} requestId:6 completion:done];
+  }];
+  XCTAssertNil(failure);
+  XCTAssertEqualObjects([barrier readImpulse][@"presetId"], @0);
+  XCTAssertEqualObjects([barrier readImpulse][@"requestId"], @6);
+  XCTAssertEqualObjects([barrier readImpulse][@"processedFrames"], @0);
+  for (id invalidPreset in @[NSNull.null, @"35", @1.5]) {
+    failure = [self control:^(void (^done)(NSError *)) {
+      [barrier applyImpulse:@{@"enabled": @YES, @"presetId": invalidPreset} requestId:7 completion:done];
+    }];
+    XCTAssertEqual(failure.code, 16);
+    XCTAssertEqualObjects([barrier readImpulse][@"requestId"], @6);
+  }
   removed = [LukMusicIosEffectsAcceptance processStereo:pcmData(noise(512))
       sampleRate:48000 settings:impulseSettings(preset) options:@{}];
   XCTAssertNotNil(removed[@"error"], @"所有owner释放后不能遗留注册内核");

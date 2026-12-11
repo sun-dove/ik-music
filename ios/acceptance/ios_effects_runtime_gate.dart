@@ -11,6 +11,8 @@ import 'package:mconnect/features/player/data/impulse_audio_capability.dart';
 import 'package:mconnect/features/player/data/spatial_audio_capability.dart';
 import 'package:mconnect/video_app/ios/ios_effects_bridge.dart';
 
+final _playbackErrors = <Map<String, Object?>>[];
+
 /// 独立正式门：由真正 just_audio 方法通道驱动原 AVQueuePlayer。
 /// PCM 内容、频响与 seek 首块由原生门核对；这里覆盖产品真实队列接缝。
 void main() {
@@ -22,6 +24,7 @@ void main() {
 Future<void> _run() async {
   Directory? fixtureRoot;
   final entries = <Map<String, Object?>>[];
+  Map<String, Object?>? summary;
   var outcome = 'PASS';
   try {
     if (!Platform.isIOS || !ikIosEffectsEnabled) {
@@ -270,11 +273,12 @@ Future<void> _run() async {
       }
       _emit('ENTRY', entries.last);
     }
-    _emit('SUMMARY', {
+    summary = {
       'expected': scenarios.length,
       'completed': entries.length,
       'passed': entries.where((entry) => entry['status'] == 'passed').length,
-    });
+    };
+    _emit('SUMMARY', summary);
     if (entries.any((entry) => entry['status'] != 'passed')) {
       throw StateError('真实 just_audio 接线存在失败场景');
     }
@@ -296,6 +300,28 @@ Future<void> _run() async {
       }
     } catch (error) {
       outcome = 'FAIL:验收临时文件清理失败:$error';
+    }
+  }
+  if (_playbackErrors.isNotEmpty && outcome == 'PASS') {
+    outcome = 'FAIL:播放器报告了异步播放错误';
+  }
+  const runId = String.fromEnvironment('IK_IOS_EFFECTS_REPORT_ID');
+  if (runId.isNotEmpty) {
+    try {
+      // iOS 会截断控制台长行。先写全量结果，再通知宿主可以读取。
+      File('${Directory.systemTemp.path}/lukmusic-effects-report.json')
+          .writeAsStringSync(
+            jsonEncode({
+              'runId': runId,
+              'entries': entries,
+              'summary': summary,
+              'playbackErrors': _playbackErrors,
+              'outcome': outcome,
+            }),
+            flush: true,
+          );
+    } catch (error) {
+      outcome = 'FAIL:无法保存音效验收结果:$error';
     }
   }
   _marker(outcome);
@@ -321,7 +347,9 @@ Future<Map<String, Object?>> _withPlayer(
 void _start(AudioPlayer player) {
   unawaited(
     player.play().catchError((Object error) {
-      _emit('PLAYBACK_ERROR', {'error': error.toString()});
+      final detail = {'error': error.toString()};
+      _playbackErrors.add(detail);
+      _emit('PLAYBACK_ERROR', detail);
     }),
   );
 }
