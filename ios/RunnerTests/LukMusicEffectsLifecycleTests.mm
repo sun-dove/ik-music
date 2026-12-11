@@ -144,24 +144,57 @@
   return ready;
 }
 
-- (BOOL)seek:(AVPlayer *)player session:(LukMusicIosEffectsSession *)session seconds:(double)seconds {
+- (BOOL)seek:(AVPlayer *)player session:(LukMusicIosEffectsSession *)session seconds:(double)seconds
+    pauseBeforeSeek:(BOOL)pauseBeforeSeek recordMP3:(BOOL)recordMP3 {
   AVPlayerItem *item = player.currentItem;
   const double previous = CMTimeGetSeconds(player.currentTime);
+  const float intendedRate = player.rate;
+  if (pauseBeforeSeek) {
+    XCTAssertGreaterThan(intendedRate, 0.0f, @"对照开始前须已有播放意图");
+    [player pause];
+    XCTAssertEqual(player.rate, 0.0f);
+  }
+  const float rateAtSeek = player.rate;
   const CMTime target = CMTimeMakeWithSeconds(seconds, 48000);
   const uint64_t epoch = [session willSeekItem:item toTime:target];
   XCTAssertGreaterThan(epoch, 0ULL);
   __block BOOL complete = NO, succeeded = NO;
+  void (^record)(NSString *, NSDictionary *) = ^(NSString *stage, NSDictionary *snapshot) {
+    if (!recordMP3) return;
+    NSMutableDictionary *entry = [@{
+      @"mode": pauseBeforeSeek ? @"pause_seek_resume" : @"continuous",
+      @"fixture": @"probe-48000.mp3", @"target": @(seconds), @"requestedEpoch": @(epoch),
+      @"intendedRate": @(intendedRate), @"rateAtSeek": @(rateAtSeek),
+      @"seekCompleted": @(complete), @"seekSucceeded": @(succeeded), @"stage": stage
+    } mutableCopy];
+    for (NSString *key in @[@"seekEpoch", @"acknowledgedSeekEpoch", @"appliedSeekEpoch", @"resetEpoch",
+                            @"firstProcessedSeekTime", @"tapFirstMediaStart", @"tapTimedCallbacks",
+                            @"processedFrames", @"sampleRate", @"processingError"])
+      entry[key] = snapshot[key] ?: NSNull.null;
+    NSError *error = nil;
+    NSData *json = [NSJSONSerialization dataWithJSONObject:entry options:NSJSONWritingSortedKeys error:&error];
+    XCTAssertNotNil(json, @"MP3 定位记录序列化失败 %@", error);
+    if (json) NSLog(@"LUKMUSIC_IOS_EFFECTS_MP3_SEEK=%@", [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding]);
+  };
   [item seekToTime:target toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero completionHandler:^(BOOL finished) {
     dispatch_async(dispatch_get_main_queue(), ^{
       [session didSeekItem:item atTime:target epoch:epoch finished:finished];
+      // 对照沿用 just_audio 同一播放项定位的顺序，在完成回调内恢复已有播放意图的速度。
+      if (pauseBeforeSeek && finished) player.rate = intendedRate;
       succeeded = finished;
       complete = YES;
     });
   }];
-  if (![self waitFor:^BOOL { return complete; } seconds:15 label:@"真实AVPlayer seek"]) return NO;
+  if (![self waitFor:^BOOL { return complete; } seconds:15 label:@"真实AVPlayer seek"]) {
+    record(@"seek_callback_timeout", [session readEqualizer]);
+    return NO;
+  }
   XCTAssertTrue(succeeded);
-  if (!succeeded) return NO;
-  [player play];
+  if (!succeeded) {
+    record(@"seek_failed", [session readEqualizer]);
+    return NO;
+  }
+  if (!pauseBeforeSeek) [player play];
   __block NSDictionary *report;
   const BOOL ready = [self waitFor:^BOOL {
     report = [session readEqualizer];
@@ -181,7 +214,12 @@
     XCTAssertEqualWithAccuracy([report[@"firstProcessedSeekTime"] doubleValue], seconds,
         1.5 / [report[@"sampleRate"] doubleValue], @"首个实际写回的目标 PCM 帧必须与定位一致");
   }
+  record(ready ? @"pcm_observed" : @"pcm_timeout", report);
   return ready;
+}
+
+- (BOOL)seek:(AVPlayer *)player session:(LukMusicIosEffectsSession *)session seconds:(double)seconds {
+  return [self seek:player session:session seconds:seconds pauseBeforeSeek:NO recordMP3:NO];
 }
 
 - (void)testBypassIdentityAtBothRates {
@@ -261,32 +299,39 @@
   XCTAssertGreaterThan([[session readEqualizer][@"zeroMediaFrames"] unsignedLongLongValue], 0ULL);
 }
 
-- (void)testForwardBackwardSeekAcrossCodecs {
+- (void)verifyForwardBackwardSeekInFixture:(NSString *)name pauseBeforeSeek:(BOOL)pauseBeforeSeek {
   NSURL *fixtures = [[NSBundle bundleForClass:self.class] URLForResource:@"lukmusic-pcm-fixtures" withExtension:nil];
   XCTAssertNotNil(fixtures);
-  for (NSString *name in @[@"probe-48000.m4a", @"probe-44100.flac", @"probe-48000.mp3"]) {
-    LukMusicIosEffectsSession *session = [self session];
-    if (![self equalizer:session request:40 enabled:YES]) continue;
-    AVPlayerItem *item = [AVPlayerItem playerItemWithURL:[fixtures URLByAppendingPathComponent:name]];
-    if (![self prepare:session item:item]) continue;
-    AVPlayer *player = [self player:item session:session];
-    [player play];
-    if ([self processed:session player:player request:40 position:0.3]) {
-      if ([self seek:player session:session seconds:6.0]) {
-        NSDictionary *forward = [session readEqualizer];
-        if ([self seek:player session:session seconds:0.25]) {
-          NSDictionary *backward = [session readEqualizer];
-          XCTAssertGreaterThan([backward[@"seekEpoch"] unsignedLongLongValue],
-                               [forward[@"seekEpoch"] unsignedLongLongValue]);
-          XCTAssertGreaterThan([backward[@"inputOutputDifferenceEnergy"] doubleValue], 0);
-        }
-      }
+  LukMusicIosEffectsSession *session = [self session];
+  if (![self equalizer:session request:40 enabled:YES]) return;
+  AVPlayerItem *item = [AVPlayerItem playerItemWithURL:[fixtures URLByAppendingPathComponent:name]];
+  if (![self prepare:session item:item]) return;
+  AVPlayer *player = [self player:item session:session];
+  const BOOL recordMP3 = [name isEqualToString:@"probe-48000.mp3"];
+  [player play];
+  if ([self processed:session player:player request:40 position:0.3] &&
+      [self seek:player session:session seconds:6.0 pauseBeforeSeek:pauseBeforeSeek recordMP3:recordMP3]) {
+    NSDictionary *forward = [session readEqualizer];
+    if ([self seek:player session:session seconds:0.25 pauseBeforeSeek:pauseBeforeSeek recordMP3:recordMP3]) {
+      NSDictionary *backward = [session readEqualizer];
+      XCTAssertGreaterThan([backward[@"seekEpoch"] unsignedLongLongValue],
+                           [forward[@"seekEpoch"] unsignedLongLongValue]);
+      XCTAssertGreaterThan([backward[@"inputOutputDifferenceEnergy"] doubleValue], 0);
     }
-    NSLog(@"LUKMUSIC_IOS_EFFECTS_CODEC=%@ %@", name, [session readEqualizer]);
-    [player pause];
-    [player replaceCurrentItemWithPlayerItem:nil];
-    [session dispose];
   }
+  if (!pauseBeforeSeek) NSLog(@"LUKMUSIC_IOS_EFFECTS_CODEC=%@ %@", name, [session readEqualizer]);
+  [player pause];
+  [player replaceCurrentItemWithPlayerItem:nil];
+  [session dispose];
+}
+
+- (void)testForwardBackwardSeekAcrossCodecs {
+  for (NSString *name in @[@"probe-48000.m4a", @"probe-44100.flac", @"probe-48000.mp3"])
+    [self verifyForwardBackwardSeekInFixture:name pauseBeforeSeek:NO];
+}
+
+- (void)testMP3ForwardBackwardSeekWithPlaybackIntentRestored {
+  [self verifyForwardBackwardSeekInFixture:@"probe-48000.mp3" pauseBeforeSeek:YES];
 }
 
 - (void)testPausedApplyNeedsNewFramesAndResume {

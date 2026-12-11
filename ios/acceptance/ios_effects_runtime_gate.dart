@@ -325,6 +325,126 @@ Future<void> _run() async {
     }
   }
   _marker(outcome);
+  if (const bool.fromEnvironment('IK_IOS_EFFECTS_MP3_SEEK')) {
+    await _runMp3Seek(runId);
+  }
+}
+
+Future<void> _runMp3Seek(String runId) async {
+  const fixture = 'assets/audio-effects/android-presets/probe-48000.mp3';
+  final seeks = <Map<String, Object?>>[];
+  final playingChanges = <bool>[];
+  final playbackErrors = <String>[];
+  final evidence = <String, Object?>{
+    'runId': runId,
+    'scenario': 'mp3-48000-playing-forward-backward-seek',
+    'fixture': fixture,
+    'toleranceFrames': 1.5,
+    'seeks': seeks,
+    'playingChanges': playingChanges,
+    'playbackErrors': playbackErrors,
+  };
+  try {
+    await _withPlayer((player, bridge) async {
+      await player.setAsset(fixture);
+      unawaited(
+        player.play().catchError((Object e) => playbackErrors.add('$e')),
+      );
+      var pcm = await _verified(bridge);
+      await _until(() => player.position.inMilliseconds >= 300, 'MP3 起播未推进');
+      Map<String, Object?> snapshot() => {
+        ...pcm,
+        'playing': player.playing,
+        'processingState': player.processingState.name,
+        'positionUs': player.position.inMicroseconds,
+        'speed': player.speed,
+      };
+      final subscription = player.playingStream.distinct().listen(
+        playingChanges.add,
+      );
+      try {
+        for (final target in const [
+          Duration(seconds: 6),
+          Duration(milliseconds: 250),
+        ]) {
+          pcm = await bridge.readEqualizerProcessing();
+          final previousEpoch = pcm['seekEpoch'] as int;
+          final step = <String, Object?>{
+            'targetUs': target.inMicroseconds,
+            'before': snapshot(),
+          };
+          seeks.add(step);
+          _expect(player.playing, 'seek 前播放意图已丢失');
+          try {
+            await player.seek(target).timeout(const Duration(seconds: 15));
+          } finally {
+            pcm = await bridge.readEqualizerProcessing();
+            step['afterSeek'] = snapshot();
+          }
+          final timer = Stopwatch()..start();
+          while (true) {
+            pcm = await bridge.readEqualizerProcessing();
+            final observed = snapshot();
+            step['observed'] = observed;
+            final epoch = _number(pcm, 'seekEpoch');
+            final first = pcm['firstProcessedSeekTime'] as num?;
+            final rate = _number(pcm, 'sampleRate');
+            if (first != null && first.isFinite && first >= 0 && rate > 0) {
+              step['frameError'] =
+                  (first - target.inMicroseconds / 1000000) * rate;
+            } else {
+              step['frameError'] = null;
+            }
+            _expect(
+              pcm['error'] == null && pcm['processingError'] == null,
+              'MP3 原生处理错误',
+            );
+            if (epoch > previousEpoch &&
+                epoch == pcm['acknowledgedSeekEpoch'] &&
+                epoch == pcm['appliedSeekEpoch'] &&
+                _number(pcm, 'processedFrames') >= 2048 &&
+                observed['playing'] == true &&
+                observed['processingState'] == ProcessingState.ready.name &&
+                _number(observed, 'positionUs') >=
+                    target.inMicroseconds + 100000 &&
+                step['frameError'] != null) {
+              break;
+            }
+            if (timer.elapsed >= const Duration(seconds: 18)) {
+              throw TimeoutException('等待 $target 同代 PCM 和实际播放推进超时');
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 40));
+          }
+        }
+      } finally {
+        await subscription.cancel();
+      }
+      return const {};
+    });
+    _expect(
+      playingChanges.contains(true) &&
+          !playingChanges.contains(false) &&
+          playbackErrors.isEmpty,
+      'MP3 定位期间播放意图中断或发生播放错误',
+    );
+    for (final step in seeks) {
+      final observed = step['observed'] as Map<String, Object?>;
+      _expect(
+        observed['sampleRate'] == 48000 &&
+            (step['frameError'] as num).abs() <= 1.5,
+        '目标 ${step['targetUs']} µs，实测 ${observed['sampleRate']} Hz，首帧偏差 ${step['frameError']} 帧',
+      );
+    }
+    evidence['status'] = 'passed';
+  } catch (error, stack) {
+    evidence.addAll({'status': 'failed', 'error': '$error', 'stack': '$stack'});
+  }
+  try {
+    File('${Directory.systemTemp.path}/lukmusic-effects-mp3-seek.json')
+        .writeAsStringSync(jsonEncode(evidence), flush: true);
+  } finally {
+    _emit('MP3_SEEK', {'runId': runId, 'status': evidence['status']});
+  }
 }
 
 Future<Map<String, Object?>> _withPlayer(

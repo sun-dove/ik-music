@@ -451,7 +451,13 @@ jobs:
       - name: 执行真正 just_audio 七项音效接缝
         if: ${{ !cancelled() && steps.configured.outcome == 'success' }}
         run: |
-          python3 scripts/verify_ios_effects_runtime.py --device "$IOS_DEVICE" --log "$RUNNER_TEMP/LukMusic-Effects-Runtime.log" --report "$RUNNER_TEMP/LukMusic-Effects-Runtime.json"
+          probe=build/ios/lukmusic-pcm-fixtures/probe-48000.mp3
+          asset=assets/audio-effects/android-presets/probe-48000.mp3
+          test ! -e "$asset"
+          trap 'rm -f "$asset"' EXIT
+          cp "$probe" "$asset"
+          cmp "$probe" "$asset"
+          python3 scripts/verify_ios_effects_runtime.py --device "$IOS_DEVICE" --log "$RUNNER_TEMP/LukMusic-Effects-Runtime.log" --report "$RUNNER_TEMP/LukMusic-Effects-Runtime.json" --mp3-report "$RUNNER_TEMP/LukMusic-Effects-MP3-Seek.json"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -464,4 +470,5 @@ jobs:
             ${{ runner.temp }}/LukMusic-Effects-tests.json
             ${{ runner.temp }}/LukMusic-Effects-Runtime.log
             ${{ runner.temp }}/LukMusic-Effects-Runtime.json
+            ${{ runner.temp }}/LukMusic-Effects-MP3-Seek.json
             ${{ runner.temp }}/LukMusic-Effects.xcresult
