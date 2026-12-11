@@ -1,8 +1,18 @@
 #import <Foundation/Foundation.h>
+#if defined(LUKMUSIC_EFFECTS_ACCEPTANCE) && LUKMUSIC_EFFECTS_ACCEPTANCE
+#import "LukMusicIosEffectsSession.h"
+#endif
 
 NS_ASSUME_NONNULL_BEGIN
 
 #if defined(LUKMUSIC_EFFECTS_ACCEPTANCE) && LUKMUSIC_EFFECTS_ACCEPTANCE
+@interface LukMusicIosEffectsSession (SeekTraceAcceptance)
+- (void)enableAcceptanceSeekTrace;
+- (void)recordAcceptanceSeek:(AVPlayerItem *)item epoch:(uint64_t)epoch target:(CMTime)target
+                    finished:(nullable NSNumber *)finished hostTime:(uint64_t)ticks;
+- (NSDictionary *)acceptanceSeekTraceForItem:(AVPlayerItem *)item;
+@end
+
 /// 仅独立 Apple 验收构建编译，不对生产插件暴露。
 @interface LukMusicIosEffectsAcceptance : NSObject
 /// PCM 是完整的本机 Float32 双声道交错数据，不截断、不抽样。

@@ -1,5 +1,15 @@
 #import "LukMusicIosEffectsSession.h"
 #import <MediaToolbox/MediaToolbox.h>
+#if defined(LUKMUSIC_EFFECTS_ACCEPTANCE) && LUKMUSIC_EFFECTS_ACCEPTANCE
+#import <mach/mach_time.h>
+#define SEEK_TRACE_ONLY(...) __VA_ARGS__
+#define SEEK_TRACE_EXIT(reason) return trace.finish(reason)
+#define SEEK_TRACE_CHECK(value, reason) trace.reject((value), reason)
+#else
+#define SEEK_TRACE_ONLY(...)
+#define SEEK_TRACE_EXIT(reason) return
+#define SEEK_TRACE_CHECK(value, reason) value
+#endif
 
 #include "ik_spatial/ik_spatial.h"
 #include "ik_impulse/ik_impulse.h"
@@ -178,8 +188,49 @@ struct Report {
   }
 };
 
+#if defined(LUKMUSIC_EFFECTS_ACCEPTANCE) && LUKMUSIC_EFFECTS_ACCEPTANCE
+struct SeekTraceRow {
+  std::atomic<bool> published{false};
+  const char *event = nullptr, *reason = nullptr;
+  uint64_t binding = 0, entryStamp = 0, sourceStamp = 0, formatStamp = 0;
+  uint64_t began = 0, sourceReturned = 0, ended = 0, prefix = 0;
+  uint64_t requestEpoch = 0, commandTicks = 0;
+  bool activeAfterSource = false;
+  CMTimeRange range = kCMTimeRangeInvalid;
+  CMItemCount requested = 0, received = 0;
+  MTAudioProcessingTapFlags flagsIn = 0, flagsOut = 0;
+  OSStatus status = 0;
+  AudioStreamBasicDescription format{};
+};
+struct SeekTrace {
+  static constexpr size_t capacity = 1024;
+  SeekTraceRow rows[capacity];
+  std::atomic<uint64_t> attempted{0};
+  uint64_t nextBinding = 0, cutoff = UINT64_MAX;  // 仅主线程访问。
+};
+struct SeekTraceWrite {
+  SeekTraceRow *row = nullptr;
+  SeekTraceWrite(SeekTrace *trace, const char *event, uint64_t binding, uint64_t stamp) {
+    if (!trace) return;
+    const auto i = trace->attempted.fetch_add(1, std::memory_order_relaxed);
+    if (i >= SeekTrace::capacity) return;
+    row = &trace->rows[i];
+    row->event = event; row->binding = binding; row->entryStamp = stamp;
+    row->began = mach_absolute_time();
+  }
+  void finish(const char *reason) { if (row) row->reason = reason; }
+  bool reject(bool value, const char *reason) { if (value) finish(reason); return value; }
+  ~SeekTraceWrite() {
+    if (!row) return;
+    row->ended = mach_absolute_time();
+    row->published.store(true, std::memory_order_release);
+  }
+};
+#endif
+
 struct TapBinding;
 struct ItemState {
+  SEEK_TRACE_ONLY(std::unique_ptr<SeekTrace> seekTrace;)
   std::atomic<bool> retired{false};
   std::atomic<GraphSet *> published{nullptr};
   std::atomic<uint64_t> publishedRevision{0};
@@ -271,6 +322,7 @@ using StateOwner = std::shared_ptr<ItemState>;
 
 struct TapBinding {
   const StateOwner item;
+  SEEK_TRACE_ONLY(const uint64_t traceId = item->seekTrace ? ++item->seekTrace->nextBinding : 0;)
   std::atomic<bool> active{true}, planar{false}, supported{false};
   std::atomic<uint64_t> prepareGeneration{0};
   std::atomic<int> rate{0}, controlError{NoFailure};
@@ -294,6 +346,9 @@ void finalizeTap(MTAudioProcessingTapRef tap) {
 void prepareTap(MTAudioProcessingTapRef tap, CMItemCount maximumFrames,
                 const AudioStreamBasicDescription *format) {
   TapBinding *binding = bindingOf(tap);
+  SEEK_TRACE_ONLY(SeekTraceWrite trace(binding->item->seekTrace.get(), "prepare", binding->traceId,
+                                       binding->item->seekStamp.load());
+                  if (trace.row) { trace.row->format = *format; trace.row->requested = maximumFrames; })
   const bool planar = (format->mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0;
   const bool valid = maximumFrames > 0 && maximumFrames <= kMaximumFrames &&
       format->mFormatID == kAudioFormatLinearPCM &&
@@ -309,9 +364,13 @@ void prepareTap(MTAudioProcessingTapRef tap, CMItemCount maximumFrames,
   binding->planar.store(planar);
   binding->supported.store(valid);
   binding->prepareGeneration.fetch_add(1);
+  SEEK_TRACE_ONLY(if (trace.row) trace.row->formatStamp = binding->prepareGeneration.load();
+                  trace.finish(valid ? "supported" : "unsupported");)
 }
 void unprepareTap(MTAudioProcessingTapRef tap) {
   TapBinding *binding = bindingOf(tap);
+  SEEK_TRACE_ONLY(SeekTraceWrite trace(binding->item->seekTrace.get(), "unprepare", binding->traceId,
+                                       binding->item->seekStamp.load()); trace.finish("unprepared");)
   binding->prepareGeneration.fetch_add(1);
   binding->supported.store(false);
   binding->prepareGeneration.fetch_add(1);
@@ -369,43 +428,54 @@ bool processChunk(ItemState *state, float *destination, size_t count, int rate,
 }
 
 void processTap(MTAudioProcessingTapRef tap, CMItemCount requested,
-                MTAudioProcessingTapFlags, AudioBufferList *buffers,
+                MTAudioProcessingTapFlags SEEK_TRACE_ONLY(flagsIn), AudioBufferList *buffers,
                 CMItemCount *received, MTAudioProcessingTapFlags *flags) {
   TapBinding *binding = bindingOf(tap);
   ItemState *state = binding->item.get();
   const uint64_t sourceSeekStamp = state->seekStamp.load();
+  SEEK_TRACE_ONLY(SeekTraceWrite trace(state->seekTrace.get(), "process", binding->traceId, sourceSeekStamp);
+                  if (trace.row) { trace.row->requested = requested; trace.row->flagsIn = flagsIn; })
   CMTimeRange range = kCMTimeRangeInvalid;
   *received = 0;
   *flags = 0;
   const OSStatus sourceStatus = MTAudioProcessingTapGetSourceAudio(
       tap, requested, buffers, flags, &range, received);
-  if (state->retired.load() || !binding->active.load() || (sourceSeekStamp & 1) ||
-      sourceSeekStamp != state->seekStamp.load()) return;
+  SEEK_TRACE_ONLY(if (trace.row) {
+    trace.row->sourceReturned = mach_absolute_time(); trace.row->range = range;
+    trace.row->status = sourceStatus; trace.row->received = *received; trace.row->flagsOut = *flags;
+    trace.row->sourceStamp = state->seekStamp.load(); trace.row->activeAfterSource = binding->active.load();
+    trace.row->formatStamp = binding->prepareGeneration.load();
+  })
+  if (SEEK_TRACE_CHECK(state->retired.load(), "retired_after_source") ||
+      SEEK_TRACE_CHECK(!binding->active.load(), "inactive_after_source") ||
+      SEEK_TRACE_CHECK((sourceSeekStamp & 1), "seek_changing_at_entry") ||
+      SEEK_TRACE_CHECK(sourceSeekStamp != state->seekStamp.load(), "seek_changed_during_source")) return;
   TapBinding *running = nullptr;
   if (!state->processing.compare_exchange_strong(running, binding)) {
     if (running == binding) binding->controlError.store(ProcessingFailure);
-    return;
+    SEEK_TRACE_EXIT(running == binding ? "same_binding_busy" : "other_binding_busy");
   }
   struct Exit { ItemState *state; ~Exit() { state->processing.store(nullptr); } } exit{state};
-  if (!binding->active.load() || sourceSeekStamp != state->seekStamp.load()) return;
-  if (sourceStatus != noErr) { reportFailure(binding, SourceFailure, sourceSeekStamp); return; }
-  if (*received <= 0) return;
+  if (SEEK_TRACE_CHECK(!binding->active.load(), "inactive_after_acquire") ||
+      SEEK_TRACE_CHECK(sourceSeekStamp != state->seekStamp.load(), "seek_changed_after_acquire")) return;
+  if (sourceStatus != noErr) { reportFailure(binding, SourceFailure, sourceSeekStamp); SEEK_TRACE_EXIT("source_error"); }
+  if (*received <= 0) SEEK_TRACE_EXIT("empty");
   const uint64_t formatStamp = binding->prepareGeneration.load();
-  if (formatStamp & 1) return;
-  if (!binding->supported.load()) { reportFailure(binding, UnsupportedFormat, sourceSeekStamp); return; }
+  if (formatStamp & 1) SEEK_TRACE_EXIT("format_changing");
+  if (!binding->supported.load()) { reportFailure(binding, UnsupportedFormat, sourceSeekStamp); SEEK_TRACE_EXIT("unsupported_format"); }
   const size_t frames = static_cast<size_t>(*received);
   const int rate = binding->rate.load();
   const bool planar = binding->planar.load();
   const uint64_t prepare = formatStamp / 2;
-  if (formatStamp != binding->prepareGeneration.load()) return;
+  if (formatStamp != binding->prepareGeneration.load()) SEEK_TRACE_EXIT("format_changed");
   if (frames > kMaximumFrames || !validBuffers(buffers, planar, frames)) {
-    reportFailure(binding, InvalidBuffer, sourceSeekStamp); return;
+    reportFailure(binding, InvalidBuffer, sourceSeekStamp); SEEK_TRACE_EXIT("invalid_buffer");
   }
   bool allZero = true;
   for (size_t frame = 0; frame < frames; ++frame) {
     for (size_t channel = 0; channel < 2; ++channel) {
       const float value = sampleAt(buffers, planar, frame, channel);
-      if (!std::isfinite(value)) { reportFailure(binding, InvalidSample, sourceSeekStamp); return; }
+      if (!std::isfinite(value)) { reportFailure(binding, InvalidSample, sourceSeekStamp); SEEK_TRACE_EXIT("invalid_sample"); }
       allZero = allZero && value == 0;
     }
   }
@@ -417,17 +487,18 @@ void processTap(MTAudioProcessingTapRef tap, CMItemCount requested,
       state->values.ignoredSinkFrames += frames;
       state->report.write(state->values);
     } else reportFailure(binding, InvalidSourceTime, sourceSeekStamp);
-    return;
+    SEEK_TRACE_EXIT(allZero ? "untimed_zero_sink" : "invalid_source_time");
   }
   const uint64_t seekStamp = state->seekStamp.load();
-  if (!binding->active.load() || seekStamp != sourceSeekStamp) return;
+  if (SEEK_TRACE_CHECK(!binding->active.load(), "inactive_after_validation") ||
+      SEEK_TRACE_CHECK(seekStamp != sourceSeekStamp, "seek_changed_after_validation")) return;
 #if defined(LUKMUSIC_EFFECTS_ACCEPTANCE) && LUKMUSIC_EFFECTS_ACCEPTANCE
   if (binding->timedCallbacks.fetch_add(1) == 0) binding->firstMediaStart.store(start);
   binding->lastMediaEnd.store(start + duration);
 #endif
   const uint64_t seek = seekStamp / 2;
   if (seek && state->rejectedSeek.load() == seek) {
-    reportFailure(binding, SeekFailure, sourceSeekStamp); return;
+    reportFailure(binding, SeekFailure, sourceSeekStamp); SEEK_TRACE_EXIT("rejected_seek");
   }
   size_t prefix = 0;
   bool historyReset = state->restart || prepare != state->rtPrepare;
@@ -436,10 +507,12 @@ void processTap(MTAudioProcessingTapRef tap, CMItemCount requested,
     double target = state->targetSeconds.load();
     if (target < 0 && state->acknowledgedSeek.load() == seek)
       target = state->completedTargetSeconds.load();
-    if (target < 0 || start > target + 1.5 / rate || start + duration <= target) return;
+    if (SEEK_TRACE_CHECK(target < 0, "target_unknown") ||
+        SEEK_TRACE_CHECK(start > target + 1.5 / rate, "starts_after_target") ||
+        SEEK_TRACE_CHECK(start + duration <= target, "ends_before_target")) return;
     const double beforeTarget = std::max(0.0, (target - start) * rate);
     prefix = std::min(frames, static_cast<size_t>(std::max(0.0, std::ceil(beforeTarget - 0.000001))));
-    if (prefix == frames) return;
+    if (prefix == frames) SEEK_TRACE_EXIT("entire_prefix");
     historyReset = true;
   }
   const double processedStart = start + static_cast<double>(prefix) / rate;
@@ -449,11 +522,11 @@ void processTap(MTAudioProcessingTapRef tap, CMItemCount requested,
   state->rtPrepare = prepare;
   if (!state->current || historyReset || !state->values.transitioning) {
     GraphSet *next = state->acquire();
-    if (!next) return;
+    if (!next) SEEK_TRACE_EXIT("no_published_graph");
     if (next != state->current || historyReset) state->startGraph(next, rate, historyReset);
     else state->clearSlot(state->acquiringSlot);
   }
-  if (!state->current) return;
+  if (!state->current) SEEK_TRACE_EXIT("no_current_graph");
   state->restart = false;
   for (size_t frame = 0; frame < prefix; ++frame)
     for (size_t channel = 0; channel < 2; ++channel)
@@ -467,7 +540,7 @@ void processTap(MTAudioProcessingTapRef tap, CMItemCount requested,
       for (size_t channel = 0; channel < 2; ++channel)
         state->input[frame * 2 + channel] = sampleAt(buffers, planar, offset + frame, channel);
     if (!processChunk(state, state->output + offset * 2, count, rate, effectiveFrames)) {
-      reportFailure(binding, ProcessingFailure, sourceSeekStamp); return;
+      reportFailure(binding, ProcessingFailure, sourceSeekStamp); SEEK_TRACE_EXIT("dsp_failed");
     }
     for (size_t frame = 0; frame < count; ++frame) {
       if (state->input[frame * 2] == 0 && state->input[frame * 2 + 1] == 0) ++zeroMediaFrames;
@@ -482,8 +555,10 @@ void processTap(MTAudioProcessingTapRef tap, CMItemCount requested,
       }
     }
   }
-  if (seekStamp != state->seekStamp.load() || !binding->active.load() || state->retired.load() ||
-      formatStamp != binding->prepareGeneration.load()) { state->restart = true; return; }
+  if (SEEK_TRACE_CHECK(seekStamp != state->seekStamp.load(), "seek_changed_before_commit") ||
+      SEEK_TRACE_CHECK(!binding->active.load(), "inactive_before_commit") ||
+      SEEK_TRACE_CHECK(state->retired.load(), "retired_before_commit") ||
+      SEEK_TRACE_CHECK(formatStamp != binding->prepareGeneration.load(), "format_changed_before_commit")) { state->restart = true; return; }
   // 整个缓冲验证、处理成功后才覆盖原声，失败时保留播放器原始 PCM。
   if (planar) {
     for (size_t channel = 0; channel < 2; ++channel) {
@@ -512,6 +587,7 @@ void processTap(MTAudioProcessingTapRef tap, CMItemCount requested,
     state->clearSlot(state->oldSlot);
   }
   state->report.write(state->values);
+  SEEK_TRACE_ONLY(if (trace.row) trace.row->prefix = prefix; trace.finish("committed");)
 }
 
 NSError *makeError(NSInteger code, NSString *message) {
@@ -604,6 +680,8 @@ static NSError *attachFreshTap(LukMusicEffectsItem *record) {
   record->binding = std::move(next);
   record.item.audioMix = mix;
   record.mix = record.item.audioMix;
+  SEEK_TRACE_ONLY(SeekTraceWrite trace(record->state->seekTrace.get(), "installed", record->binding->traceId,
+                                       record->state->seekStamp.load()); trace.finish("installed");)
   CFRelease(tap);
   return nil;
 }
@@ -623,6 +701,7 @@ static NSError *attachFreshTap(LukMusicEffectsItem *record) {
   Configuration _desired, _committed;
   uint64_t _revision, _owner, _seekSerial;
   BOOL _disposed, _building, _rebuildNeeded;
+  SEEK_TRACE_ONLY(BOOL _captureAcceptanceSeek;)
   dispatch_source_t _reclaimer;
 }
 - (void)scheduleBuild;
@@ -662,7 +741,9 @@ static NSError *attachFreshTap(LukMusicEffectsItem *record) {
     return;
   }
   LukMusicEffectsItem *record;
-  try { record = [[LukMusicEffectsItem alloc] init]; }
+  try { record = [[LukMusicEffectsItem alloc] init];
+    SEEK_TRACE_ONLY(if (_captureAcceptanceSeek) record->state->seekTrace = std::make_unique<SeekTrace>();)
+  }
   catch (...) { completion(makeError(14, @"effect_state_creation_failed")); return; }
   record.item = item;
   record.completion = completion;
@@ -1024,6 +1105,73 @@ static NSError *attachFreshTap(LukMusicEffectsItem *record) {
 
 #if defined(LUKMUSIC_EFFECTS_ACCEPTANCE) && LUKMUSIC_EFFECTS_ACCEPTANCE
 #import "LukMusicIosEffectsAcceptance.h"
+
+static NSArray *seekTraceTime(CMTime time) {
+  return @[@(time.value), @(time.timescale), @(time.flags), @(time.epoch)];
+}
+
+@implementation LukMusicIosEffectsSession (SeekTraceAcceptance)
+- (void)enableAcceptanceSeekTrace { _captureAcceptanceSeek = YES; }
+
+- (void)recordAcceptanceSeek:(AVPlayerItem *)item epoch:(uint64_t)epoch target:(CMTime)target
+                    finished:(NSNumber *)finished hostTime:(uint64_t)ticks {
+  LukMusicEffectsItem *itemRecord = [_items objectForKey:item];
+  if (!itemRecord || !itemRecord->binding) return;
+  SeekTraceWrite trace(itemRecord->state->seekTrace.get(), finished ? "seek_completion" : "seek_issue",
+                       itemRecord->binding->traceId, itemRecord->state->seekStamp.load());
+  if (trace.row) {
+    trace.row->commandTicks = ticks; trace.row->requestEpoch = epoch; trace.row->range.start = target;
+  }
+  trace.finish(!finished ? "issued" : finished.boolValue ? "finished" : "cancelled");
+}
+
+- (NSDictionary *)acceptanceSeekTraceForItem:(AVPlayerItem *)item {
+  LukMusicEffectsItem *record = [_items objectForKey:item];
+  SeekTrace *log = record ? record->state->seekTrace.get() : nullptr;
+  if (!log) return @{@"complete": @NO, @"error": @"trace_not_enabled"};
+  // 首次读取固定到该时刻已经预留的槽；之后到达的回调不阻塞停止后的快照。
+  if (log->cutoff == UINT64_MAX) log->cutoff = log->attempted.load();
+  const uint64_t count = std::min<uint64_t>(log->cutoff, SeekTrace::capacity);
+  NSMutableArray *rows = [NSMutableArray arrayWithCapacity:count];
+  uint64_t pending = 0, unknown = 0;
+  for (uint64_t i = 0; i < count; ++i) {
+    const auto& r = log->rows[i];
+    if (!r.published.load(std::memory_order_acquire)) { ++pending; continue; }
+    if (!r.reason) ++unknown;
+    NSMutableDictionary *row = [@{
+      @"sequence": @(i + 1), @"event": @(r.event), @"reason": r.reason ? @(r.reason) : @"unclassified",
+      @"binding": @(r.binding), @"entrySeekStamp": @(r.entryStamp),
+      @"beganTicks": @(r.began), @"endedTicks": @(r.ended)
+    } mutableCopy];
+    if (r.sourceReturned) {
+      [row addEntriesFromDictionary:@{
+        @"sourceTicks": @(r.sourceReturned), @"sourceSeekStamp": @(r.sourceStamp),
+        @"activeAfterSource": @(r.activeAfterSource), @"prepareStamp": @(r.formatStamp),
+        @"requested": @(r.requested), @"received": @(r.received), @"status": @(r.status),
+        @"flagsIn": @(r.flagsIn), @"flagsOut": @(r.flagsOut), @"prefix": @(r.prefix),
+        @"start": seekTraceTime(r.range.start), @"duration": seekTraceTime(r.range.duration)
+      }];
+    } else if (r.commandTicks) {
+      row[@"commandTicks"] = @(r.commandTicks); row[@"requestedEpoch"] = @(r.requestEpoch);
+      row[@"target"] = seekTraceTime(r.range.start);
+    } else if (std::strcmp(r.event, "prepare") == 0) {
+      const auto& f = r.format;
+      row[@"asbd"] = @{@"rate": @(f.mSampleRate), @"formatID": @(f.mFormatID), @"flags": @(f.mFormatFlags),
+                       @"channels": @(f.mChannelsPerFrame), @"bits": @(f.mBitsPerChannel),
+                       @"bytesPerFrame": @(f.mBytesPerFrame), @"maximumFrames": @(r.requested),
+                       @"prepareStamp": @(r.formatStamp)};
+    }
+    [rows addObject:row];
+  }
+  mach_timebase_info_data_t tb{};
+  mach_timebase_info(&tb);
+  return @{@"complete": @(count != 0 && !pending && !unknown && count == log->cutoff),
+           @"attemptedThroughCutoff": @(log->cutoff), @"overflow": @(log->cutoff - count),
+           @"pending": @(pending), @"unclassified": @(unknown), @"capacity": @(SeekTrace::capacity),
+           @"machTimebaseNumer": @(tb.numer), @"machTimebaseDenom": @(tb.denom),
+           @"cmTimeFields": @[@"value", @"timescale", @"flags", @"epoch"], @"rows": rows};
+}
+@end
 
 namespace {
 bool acceptanceNumber(NSDictionary *values, NSString *key, double minimum,

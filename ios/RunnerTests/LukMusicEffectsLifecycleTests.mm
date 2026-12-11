@@ -1,12 +1,20 @@
 #import <AVFoundation/AVFoundation.h>
 #import <XCTest/XCTest.h>
 #import "../../native/ik_spatial/ios/LukMusicIosEffectsSession.h"
+#if defined(LUKMUSIC_EFFECTS_ACCEPTANCE) && LUKMUSIC_EFFECTS_ACCEPTANCE
+#import "../../native/ik_spatial/ios/LukMusicIosEffectsAcceptance.h"
+#import <mach/mach_time.h>
+#define MP3_TRACE_ONLY(...) __VA_ARGS__
+#else
+#define MP3_TRACE_ONLY(...)
+#endif
 
 #include <cmath>
 #include <cstdint>
 
 /// 独立原生门使用真实 AVPlayer/PreEffects 回调，不以控制确认或时钟代替 DSP。
 @interface LukMusicEffectsLifecycleTests : XCTestCase
+MP3_TRACE_ONLY(@property(nonatomic) NSUInteger seekTraceAttempt;)
 @property(nonatomic, strong) NSURL *fixtureRoot;
 @property(nonatomic, strong) NSMutableArray<AVPlayer *> *players;
 @property(nonatomic, strong) NSMutableArray<LukMusicIosEffectsSession *> *sessions;
@@ -167,6 +175,7 @@
       @"intendedRate": @(intendedRate), @"rateAtSeek": @(rateAtSeek),
       @"seekCompleted": @(complete), @"seekSucceeded": @(succeeded), @"stage": stage
     } mutableCopy];
+    MP3_TRACE_ONLY(entry[@"attempt"] = @(self.seekTraceAttempt);)
     for (NSString *key in @[@"seekEpoch", @"acknowledgedSeekEpoch", @"appliedSeekEpoch", @"resetEpoch",
                             @"firstProcessedSeekTime", @"tapFirstMediaStart", @"tapTimedCallbacks",
                             @"processedFrames", @"sampleRate", @"processingError"])
@@ -176,8 +185,11 @@
     XCTAssertNotNil(json, @"MP3 定位记录序列化失败 %@", error);
     if (json) NSLog(@"LUKMUSIC_IOS_EFFECTS_MP3_SEEK=%@", [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding]);
   };
+  MP3_TRACE_ONLY(if (recordMP3) [session recordAcceptanceSeek:item epoch:epoch target:target finished:nil hostTime:mach_absolute_time()];)
   [item seekToTime:target toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero completionHandler:^(BOOL finished) {
+    MP3_TRACE_ONLY(const uint64_t returned = recordMP3 ? mach_absolute_time() : 0;)
     dispatch_async(dispatch_get_main_queue(), ^{
+      MP3_TRACE_ONLY(if (recordMP3) [session recordAcceptanceSeek:item epoch:epoch target:target finished:@(finished) hostTime:returned];)
       [session didSeekItem:item atTime:target epoch:epoch finished:finished];
       // 对照沿用 just_audio 同一播放项定位的顺序，在完成回调内恢复已有播放意图的速度。
       if (pauseBeforeSeek && finished) player.rate = intendedRate;
@@ -303,6 +315,7 @@
   NSURL *fixtures = [[NSBundle bundleForClass:self.class] URLForResource:@"lukmusic-pcm-fixtures" withExtension:nil];
   XCTAssertNotNil(fixtures);
   LukMusicIosEffectsSession *session = [self session];
+  MP3_TRACE_ONLY(if ([name isEqualToString:@"probe-48000.mp3"]) [session enableAcceptanceSeekTrace];)
   if (![self equalizer:session request:40 enabled:YES]) return;
   AVPlayerItem *item = [AVPlayerItem playerItemWithURL:[fixtures URLByAppendingPathComponent:name]];
   if (![self prepare:session item:item]) return;
@@ -322,16 +335,54 @@
   if (!pauseBeforeSeek) NSLog(@"LUKMUSIC_IOS_EFFECTS_CODEC=%@ %@", name, [session readEqualizer]);
   [player pause];
   [player replaceCurrentItemWithPlayerItem:nil];
+  MP3_TRACE_ONLY(if (recordMP3) [self attachMP3TraceForSession:session item:item paused:pauseBeforeSeek];)
   [session dispose];
 }
 
+#if defined(LUKMUSIC_EFFECTS_ACCEPTANCE) && LUKMUSIC_EFFECTS_ACCEPTANCE
+- (void)attachMP3TraceForSession:(LukMusicIosEffectsSession *)session item:(AVPlayerItem *)item paused:(BOOL)paused {
+  __block NSDictionary *trace;
+  [self waitFor:^BOOL {
+    trace = [session acceptanceSeekTraceForItem:item];
+    return [trace[@"pending"] unsignedLongLongValue] == 0;
+  } seconds:2 label:@"已开始的 MP3 回调发布完成"];
+  NSString *mode = paused ? @"pause_seek_resume" : @"continuous";
+  NSUInteger issued = 0;
+  for (NSDictionary *row in trace[@"rows"])
+    if ([row[@"event"] isEqualToString:@"seek_issue"]) ++issued;
+  NSDictionary *document = @{@"fixture": @"probe-48000.mp3", @"mode": mode, @"attempt": @(self.seekTraceAttempt),
+                             @"expectedTargets": @[@6.0, @0.25], @"issuedCount": @(issued), @"trace": trace};
+  NSError *error = nil;
+  NSData *json = [NSJSONSerialization dataWithJSONObject:document options:NSJSONWritingSortedKeys error:&error];
+  XCTAssertNotNil(json, @"MP3 原始回调记录序列化失败 %@", error);
+  if (json) {
+    XCTAttachment *attachment = [XCTAttachment attachmentWithData:json uniformTypeIdentifier:@"public.json"];
+    attachment.name = [NSString stringWithFormat:@"LukMusic-MP3-seek-%@-%lu", mode, (unsigned long)self.seekTraceAttempt];
+    attachment.lifetime = XCTAttachmentLifetimeKeepAlways;
+    [self addAttachment:attachment];
+  }
+  XCTAssertTrue([trace[@"complete"] boolValue], @"MP3 回调记录不完整，预留=%@ 溢出=%@ 未发布=%@ 未分类=%@",
+                trace[@"attemptedThroughCutoff"], trace[@"overflow"], trace[@"pending"], trace[@"unclassified"]);
+  XCTAssertEqual(issued, 2UL, @"MP3 往返定位实际发起了 %lu 次", (unsigned long)issued);
+}
+#endif
+
 - (void)testForwardBackwardSeekAcrossCodecs {
-  for (NSString *name in @[@"probe-48000.m4a", @"probe-44100.flac", @"probe-48000.mp3"])
+  for (NSString *name in @[@"probe-48000.m4a", @"probe-44100.flac", @"probe-48000.mp3"]) {
+    MP3_TRACE_ONLY(self.seekTraceAttempt = 1;)
     [self verifyForwardBackwardSeekInFixture:name pauseBeforeSeek:NO];
+    MP3_TRACE_ONLY(if ([name isEqualToString:@"probe-48000.mp3"]) {
+      self.seekTraceAttempt = 2;
+      [self verifyForwardBackwardSeekInFixture:name pauseBeforeSeek:NO];
+    })
+  }
 }
 
 - (void)testMP3ForwardBackwardSeekWithPlaybackIntentRestored {
+  MP3_TRACE_ONLY(self.seekTraceAttempt = 1;)
   [self verifyForwardBackwardSeekInFixture:@"probe-48000.mp3" pauseBeforeSeek:YES];
+  MP3_TRACE_ONLY(self.seekTraceAttempt = 2;
+                 [self verifyForwardBackwardSeekInFixture:@"probe-48000.mp3" pauseBeforeSeek:YES];)
 }
 
 - (void)testPausedApplyNeedsNewFramesAndResume {
