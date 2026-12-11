@@ -25,6 +25,8 @@ import 'package:mconnect/video_app/ik/ik_impulse_preset_picker.dart';
 import 'package:mconnect/video_app/ik/ik_impulse_runtime.dart';
 import 'package:mconnect/video_app/ik/ik_quick_effects_button.dart';
 import 'package:mconnect/video_app/ik/ik_settings_workspace.dart';
+import 'package:mconnect/video_app/ios/ios_playback_mix.dart';
+import 'package:mconnect/video_app/ios/ios_system_lyrics.dart';
 import 'package:mconnect/video_app/ik/ik_spatial_runtime.dart';
 import 'package:mconnect/video_app/ik/ik_strict_settings.dart';
 import 'package:mconnect/video_app/ik/mobile/ik_mobile_scope.dart';
@@ -60,10 +62,14 @@ void main() {
       floatingCalls++;
       return false;
     });
+    messenger.setMockMethodCallHandler(IosSystemLyrics.channel, (_) async {
+      throw MissingPluginException();
+    });
   });
   // 正式验收目录不是 test/；平台覆盖仅用于测试，并在每个场景后还原。
   tearDown(() async {
     messenger.setMockMethodCallHandler(floatingChannel, null);
+    messenger.setMockMethodCallHandler(IosSystemLyrics.channel, null);
     await box.close();
     // ignore: invalid_use_of_visible_for_testing_member
     PlatformUtils.setDebugOverride(null);
@@ -340,6 +346,42 @@ void main() {
     });
   }
 
+  testWidgets('iPhone 同时播放按系统读回显示，保存失败说明可见', (tester) async {
+    var system = false;
+    var stored = false;
+    var refuse = false;
+    final mix = IosPlaybackMix(
+      readPreference: () => stored,
+      save: (value) async {
+        if (refuse) throw StateError('未保存');
+        stored = value;
+      },
+      configure: (value) async => system = value,
+      readSystem: () async => system,
+    );
+    await mix.restore();
+    await _openSettings(tester, box, mix: mix);
+    final toggle = find.byKey(const ValueKey('ios-concurrent-playback'));
+    expect(
+      find.text(IkWorkspaceStrings.allowConcurrentPlayback),
+      findsOneWidget,
+    );
+    await _tap(tester, toggle);
+    expect(
+      (tester.widget<Switch>(toggle).value, stored, system),
+      (true, true, true),
+    );
+    refuse = true;
+    await _tap(tester, toggle);
+    expect(
+      (tester.widget<Switch>(toggle).value, stored, system),
+      (true, true, true),
+    );
+    expect(find.textContaining('未能保存'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final scene in [
     (name: '普通屏', size: const Size(393, 852), scale: 1.0),
     (name: '短屏大字', size: const Size(320, 568), scale: 1.8),
@@ -443,7 +485,7 @@ void main() {
       expect(restoredAudio.sleepTimerDuration, const Duration(minutes: 15));
     });
 
-    testWidgets('iOS ${scene.name} 悬浮歌词说明无空控件，能去正在播放且保留旧偏好', (tester) async {
+    testWidgets('iOS ${scene.name} 系统歌词按能力开放，能去正在播放且保留旧偏好', (tester) async {
       var opened = 0;
       await _openSettings(
         tester,
@@ -453,7 +495,11 @@ void main() {
         textScale: scene.scale,
         onOpenPlayer: () => opened++,
       );
-      expect(find.text('iPhone 悬浮歌词尚未接通'), findsOneWidget);
+      for (final title in ['画中画歌词', '锁屏歌词']) {
+        final tile = find.widgetWithText(ListTile, title);
+        expect(tester.widget<ListTile>(tile).enabled, isFalse);
+      }
+      expect(find.text('此安装包未包含 iPhone 系统歌词组件'), findsOneWidget);
       expect(find.byType(Switch), findsNothing);
       expect(find.byType(Slider), findsNothing);
       expect(find.text(IkWorkspaceStrings.lyricsColor), findsNothing);
@@ -469,7 +515,8 @@ void main() {
 
   testWidgets('iOS 旧构造缺省不显示无回调的播放按钮', (tester) async {
     await _openSettings(tester, box, section: 'lyrics');
-    expect(find.text('iPhone 悬浮歌词尚未接通'), findsOneWidget);
+    expect(find.text('画中画歌词'), findsOneWidget);
+    expect(find.text('锁屏歌词'), findsOneWidget);
     expect(find.text('打开正在播放'), findsNothing);
     expect(box.get('floating_lyrics_settings'), oldLyrics.toJson());
     expect(floatingCalls, 0);
@@ -696,6 +743,7 @@ Future<_SettingsRuntime> _openSettings(
   double textScale = 1,
   VoidCallback? onOpenPlayer,
   bool failQualitySave = false,
+  IosPlaybackMix? mix,
 }) async {
   // ignore: invalid_use_of_visible_for_testing_member
   PlatformUtils.setDebugOverride(platform);
@@ -721,6 +769,7 @@ Future<_SettingsRuntime> _openSettings(
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
+        if (mix != null) iosPlaybackMixProvider.overrideWith((ref) => mix),
         playerProvider.overrideWith((ref) => runtime.player),
         audioEffectsSettingsProvider.overrideWith(
           (ref) => IkStrictAudioSettings(

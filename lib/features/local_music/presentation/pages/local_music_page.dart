@@ -25,6 +25,7 @@ import '../../data/local_track_store.dart';
 import '../../domain/local_library_grouping.dart';
 import '../../domain/local_library_query.dart';
 import '../providers/local_music_provider.dart';
+import '../../../../video_app/ios/ios_local_music_picker.dart';
 
 class LocalMusicPage extends ConsumerWidget {
   const LocalMusicPage({super.key}) : _embedded = false, _desktop = false;
@@ -67,10 +68,16 @@ class LocalMusicPage extends ConsumerWidget {
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: 14),
+              if (notifier is IosFolderLibraryNotifier)
+                FilledButton.icon(
+                  onPressed: notifier.chooseFolder,
+                  icon: const Icon(Icons.create_new_folder_outlined, size: 18),
+                  label: const Text('授权音乐文件夹'),
+                ),
               FilledButton.icon(
                 onPressed: notifier.pickAndScanDirectory,
                 icon: const Icon(Icons.folder_open, size: 18),
-                label: const Text(IkLibraryRevisionStrings.chooseFolder),
+                label: Text(notifier is IosFolderLibraryNotifier ? '导入音乐或歌词文件' : IkLibraryRevisionStrings.chooseFolder),
               ),
             ],
           ),
@@ -102,8 +109,14 @@ class LocalMusicPage extends ConsumerWidget {
             ? null
             : notifier.rescan,
       ),
+      if (notifier is IosFolderLibraryNotifier)
+        IconButton(
+          tooltip: '授权音乐文件夹',
+          icon: const Icon(Icons.create_new_folder_outlined),
+          onPressed: state.isScanning ? null : notifier.chooseFolder,
+        ),
       IconButton(
-        tooltip: '选择文件夹',
+        tooltip: notifier is IosFolderLibraryNotifier ? '导入音乐或歌词文件' : '选择文件夹',
         icon: const Icon(Icons.folder_open),
         onPressed: state.isScanning ? null : notifier.pickAndScanDirectory,
       ),
@@ -228,7 +241,7 @@ class _Header extends StatelessWidget {
                     ? null
                     : notifier.pickAndScanDirectory,
                 icon: const Icon(Icons.folder),
-                label: const Text('选择文件夹'),
+                label: Text(notifier is IosFolderLibraryNotifier ? '导入文件' : '选择文件夹'),
               ),
             ],
           ),

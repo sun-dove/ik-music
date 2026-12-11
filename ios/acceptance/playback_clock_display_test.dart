@@ -1,0 +1,446 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mconnect/core/platform/platform_utils.dart';
+import 'package:mconnect/features/floating_lyrics/data/floating_lyrics_models.dart';
+import 'package:mconnect/features/floating_lyrics/presentation/providers/floating_lyrics_provider.dart';
+import 'package:mconnect/features/library/presentation/providers/likes_provider.dart';
+import 'package:mconnect/features/player/data/ik_playback_clock_backend.dart';
+import 'package:mconnect/features/player/presentation/providers/lyrics_offset_provider.dart';
+import 'package:mconnect/features/player/presentation/providers/lyrics_provider.dart';
+import 'package:mconnect/features/player/presentation/providers/player_provider.dart';
+import 'package:mconnect/lyrics/models/lyrics_line.dart';
+import 'package:mconnect/models/platform_type.dart';
+import 'package:mconnect/models/song.dart';
+import 'package:mconnect/video_app/ik/ik_impulse_runtime.dart';
+import 'package:mconnect/video_app/ik/ik_playback_bar.dart';
+import 'package:mconnect/video_app/ik/ik_playback_clock.dart';
+import 'package:mconnect/video_app/ik/ik_playback_progress.dart';
+import 'package:mconnect/video_app/ik/ik_timed_lyric_text.dart';
+import 'package:mconnect/video_app/ik/mobile/ik_mobile_playback.dart';
+import 'package:mconnect/video_app/ik/mobile/ik_mobile_scope.dart';
+import 'package:mconnect/video_app/multi_source/multi_source_player.dart';
+import 'package:mconnect/video_app/windows/windows_player_page.dart';
+
+const _duration = Duration(seconds: 60);
+final _song = Song(
+  id: 'gate-a',
+  platform: PlatformType.local,
+  name: '合成 A',
+  artists: const [],
+);
+const _key = 'local:gate-a';
+final _lyrics = LyricsDocument.parse(
+  '[10000,100]<0,100,0>A\n[10100,250]<0,250,0>B\n'
+  '[10350,350]<0,350,0>C\n[10700,500]<0,500,0>D',
+  LyricsFormat.krc,
+);
+Duration _ms(int value) => Duration(milliseconds: value);
+
+void main() {
+  for (final platform in [AppPlatform.ios, AppPlatform.android]) {
+    testWidgets('${platform.name} 黑胶、整页逐字歌词、歌曲进度共享同一媒体位置', (tester) async {
+      // ignore: invalid_use_of_visible_for_testing_member
+      PlatformUtils.setDebugOverride(platform);
+      addTearDown(() {
+        // ignore: invalid_use_of_visible_for_testing_member
+        PlatformUtils.setDebugOverride(null);
+      });
+      tester.view.physicalSize = const Size(393, 852);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final clock = _Clock()..publish(10000);
+      final player = _Player();
+      final offset = LyricsOffsetNotifier();
+      final impulse = _Impulse();
+      final container = ProviderContainer(
+        overrides: [
+          playerProvider.overrideWith((ref) => player),
+          likesProvider.overrideWith((ref) => _Likes()),
+          lyricsProvider.overrideWith((ref) async => _lyrics),
+          lyricsOffsetProvider.overrideWith((ref) => offset),
+          ikImpulseRuntimeProvider.overrideWith((ref) => impulse),
+          ikMobileVinylPlayerProvider.overrideWithValue(true),
+          if (platform == AppPlatform.ios)
+            ikMobilePlaybackClockProvider.overrideWithValue(clock)
+          else
+            ikAndroidLyricClockProvider.overrideWithValue(clock),
+          sourcePlaybackViewProvider.overrideWith(
+            (ref) => const SourcePlaybackView(),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: IkMobileScope.configured(
+            onRecent: () {},
+            compactDetails: true,
+            refinedPages: true,
+            child: MaterialApp(home: IkMobilePlayerPage(onAudio: () {})),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(_ms(300));
+      final slider = find.byKey(const ValueKey('ik-mobile-player-seek'));
+      clock.publish(10200);
+      await tester.pump();
+      await tester.pump();
+      expect(tester.widget<Slider>(slider).value, 10200);
+      expect(
+        find.byKey(const ValueKey('ik-mobile-vinyl-line-1')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('ik-mobile-player-show-lyrics')),
+      );
+      await tester.pump();
+      await tester.pump(_ms(300));
+      String active() => tester
+          .widgetList<IkTimedLyricText>(find.byType(IkTimedLyricText))
+          .singleWhere((line) => line.active == true)
+          .line
+          .text;
+      for (var position = 10000; position <= 11000; position += 50) {
+        clock.publish(position);
+        await tester.pump();
+        await tester.pump();
+        final index = _lyrics.lines.lastIndexWhere(
+          (line) => line.timestamp <= _ms(position),
+        );
+        expect(active(), _lyrics.lines[index].text, reason: '$position ms');
+        expect(tester.widget<Slider>(slider).value, position);
+        if (position == 10600) {
+          // 固定媒体位置，让行激活动画完成后读取实际绘制的字色。
+          await tester.pump(_ms(450));
+          final line = find.byWidgetPredicate(
+            (w) => w is IkTimedLyricText && w.active == true,
+          );
+          final text = tester.widget<Text>(
+            find.descendant(of: line, matching: find.byType(Text)),
+          );
+          final span = (text.textSpan! as TextSpan).children!.first as TextSpan;
+          final timed = tester.widget<IkTimedLyricText>(line);
+          final part = 250 / 350;
+          final progress = timed.renderMode != null || timed.wordPreview
+              ? part * part * (3 - 2 * part)
+              : part;
+          expect(span.text, 'C');
+          expect(
+            span.style!.color,
+            Color.lerp(timed.pendingColor, timed.sungColor, progress),
+          );
+        }
+      }
+      await offset.setOffset(_ms(500));
+      if (ikClearImpulsePreviewEnabled) impulse.delay(150);
+      clock.publish(10000);
+      await tester.pump();
+      await tester.pump();
+      expect(active(), 'C');
+      expect(tester.widget<Slider>(slider).value, 10000);
+      if (ikClearImpulsePreviewEnabled) {
+        impulse.delay(350);
+        await tester.pump();
+        await tester.pump();
+        expect(active(), 'B');
+        expect(tester.widget<Slider>(slider).value, 10000);
+      }
+      await tester.pumpWidget(const SizedBox());
+      container.dispose();
+      await clock.close();
+    });
+  }
+
+  testWidgets('无歌词时进度仍响应倍速、缓冲、拖动、确认、暂停续播记忆、换歌和不可见', (tester) async {
+    final clock = _Clock()..publish(10000, speed: 2);
+    final seeks = <Duration>[];
+    Future<void> mount(String songKey, {bool visible = true}) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: TickerMode(
+              enabled: visible,
+              child: IkPlaybackProgress(
+                clock: clock,
+                songKey: songKey,
+                fallback: _ms(9000),
+                duration: _duration,
+                onSeek: seeks.add,
+                builder: (_, slider) => slider,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    Slider slider() => tester.widget<Slider>(find.byType(Slider));
+    await mount(_key);
+    expect(clock.events.hasListener, isTrue);
+    clock.elapsed += _ms(100);
+    await tester.pump(_ms(100));
+    expect(slider().value, 10200);
+    clock.publish(10400, status: IkPlaybackClockStatus.buffering);
+    await tester.pump();
+    clock.elapsed += _ms(300);
+    await tester.pump(_ms(300));
+    expect(slider().value, 10400);
+    slider().onChangeStart!(10400);
+    slider().onChanged!(2500);
+    clock.publish(10400, seek: 1, status: IkPlaybackClockStatus.pendingSeek);
+    await tester.pump();
+    expect(slider().value, 2500);
+    slider().onChangeEnd!(2500);
+    await tester.pump();
+    expect(slider().value, 2500);
+    clock.publish(2510, seek: 1, status: IkPlaybackClockStatus.paused);
+    await tester.pump();
+    expect(slider().value, 2510);
+    expect(seeks, [_ms(2500)]);
+    clock.publish(0, key: null, status: IkPlaybackClockStatus.waitingMedia);
+    await tester.pump();
+    expect(slider().value, 9000);
+    await mount('local:gate-b');
+    clock.publish(5050, media: 2, key: 'local:gate-b');
+    await tester.pump();
+    expect(slider().value, 5050);
+    clock.publish(19500, key: _key);
+    await tester.pump();
+    expect(slider().value, 9000);
+    await mount('local:gate-b', visible: false);
+    expect(clock.events.hasListener, isFalse);
+    await tester.pumpWidget(const SizedBox());
+    await clock.close();
+  });
+
+  testWidgets('Windows 播放页两种布局用媒体子秒位置并保留定位', (tester) async {
+    tester.view.physicalSize = const Size(1280, 850);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final clock = _Clock()..publish(10950);
+    final seeks = <Duration>[];
+    for (final aligned in [false, true]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: WindowsPlayerPage(
+            song: _song,
+            position: _ms(10000),
+            duration: _duration,
+            isPlaying: false,
+            onToggle: () {},
+            onPrevious: () {},
+            onNext: () {},
+            onSeek: seeks.add,
+            onQueue: () {},
+            onMode: () {},
+            alignToDesign: aligned,
+            lyricsClock: clock,
+            lyricsClockSongKey: _key,
+          ),
+        ),
+      );
+      await tester.pump();
+      final slider = tester.widget<Slider>(
+        find.descendant(
+          of: find.byType(IkPlaybackProgress),
+          matching: find.byType(Slider),
+        ),
+      );
+      expect(slider.value, 10950);
+      slider.onChanged!(250);
+    }
+    expect(seeks, [_ms(250), _ms(250)]);
+    await tester.pumpWidget(const SizedBox());
+    await clock.close();
+  });
+
+  testWidgets('Windows 常驻控制栏显示当前媒体子秒位置', (tester) async {
+    final clock = _Clock()..publish(10950);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          playerProvider.overrideWith((ref) => _Player()),
+          likesProvider.overrideWith((ref) => _Likes()),
+          ikPlaybackClockProvider.overrideWithValue(clock),
+          floatingLyricsProvider.overrideWith((ref) => _Floating()),
+          lyricsProvider.overrideWith((ref) async => null),
+          lyricsOffsetProvider.overrideWith((ref) => LyricsOffsetNotifier()),
+          ikImpulseRuntimeProvider.overrideWith((ref) => _Impulse()),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: IkPlaybackBar(onOpen: () {}, onAudio: () {}),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(
+      tester.widget<Slider>(find.byKey(const ValueKey('ik-bar-seek'))).value,
+      10950,
+    );
+    await tester.pumpWidget(const SizedBox());
+    await clock.close();
+  });
+
+  test('定位及换歌后丢弃迟到的媒体读取', () async {
+    final backend = _Backend();
+    final clock = IkPlaybackClockController(sampleInterval: Duration.zero);
+    final binding = clock.attach(backend);
+    final stream = clock.snapshots.listen((_) {});
+    final first = binding.beginMedia(
+      songKey: _key,
+      url: 'a',
+      isCurrent: () => true,
+    );
+    binding.loaded(first);
+    await Future<void>.delayed(Duration.zero);
+    expect(backend.reads, hasLength(1));
+    final previousSeek = binding.beginSeek(_ms(5000))!;
+    final latestSeek = binding.beginSeek(_ms(250))!;
+    binding.finishSeek(previousSeek, succeeded: true);
+    backend.complete(6000);
+    await Future<void>.delayed(Duration.zero);
+    expect(clock.snapshot.pendingSeek, isTrue);
+    binding.finishSeek(latestSeek, succeeded: true);
+    await Future<void>.delayed(Duration.zero);
+    backend.complete(250);
+    await Future<void>.delayed(Duration.zero);
+    expect(clock.snapshot.position, _ms(250));
+    final late = clock.sampleNow();
+    await Future<void>.delayed(Duration.zero);
+    final second = binding.beginMedia(
+      songKey: 'local:gate-b',
+      url: 'b',
+      isCurrent: () => true,
+    );
+    binding.loaded(second);
+    backend.complete(19000);
+    await late;
+    expect(clock.snapshot.songKey, 'local:gate-b');
+    expect(clock.snapshot.position, Duration.zero);
+    final fresh = clock.sampleNow();
+    await Future<void>.delayed(Duration.zero);
+    backend.complete(500);
+    await fresh;
+    expect(clock.snapshot.position, _ms(500));
+    await stream.cancel();
+    await clock.dispose();
+  });
+}
+
+class _Clock implements IkPlaybackClockSource {
+  final events = StreamController<IkPlaybackClockSnapshot>.broadcast(
+    sync: true,
+  );
+  @override
+  Duration elapsed = Duration.zero;
+  @override
+  IkPlaybackClockSnapshot snapshot = const IkPlaybackClockSnapshot();
+  @override
+  Stream<IkPlaybackClockSnapshot> get snapshots => events.stream;
+  void publish(
+    int ms, {
+    String? key = _key,
+    int media = 1,
+    int seek = 0,
+    double speed = 1,
+    IkPlaybackClockStatus status = IkPlaybackClockStatus.sampled,
+  }) {
+    snapshot = IkPlaybackClockSnapshot(
+      songKey: key,
+      mediaGeneration: media,
+      seekGeneration: seek,
+      sequence: snapshot.sequence + 1,
+      position: _ms(ms),
+      duration: _duration,
+      observedAt: elapsed,
+      speed: speed,
+      status: status,
+      paused: status == IkPlaybackClockStatus.paused,
+      buffering: status == IkPlaybackClockStatus.buffering,
+      pendingSeek: status == IkPlaybackClockStatus.pendingSeek,
+    );
+    events.add(snapshot);
+  }
+
+  Future<void> close() => events.close();
+}
+
+class _Backend implements IkPlaybackClockBackend {
+  final reads =
+      <(IkPlaybackClockIdentity, Completer<IkPlaybackClockReading?>)>[];
+  @override
+  Future<IkPlaybackClockIdentity?> readPlaybackClockIdentity(
+    String url,
+  ) async => IkPlaybackClockIdentity(owner: Object(), entryId: url);
+  @override
+  Future<IkPlaybackClockReading?> readPlaybackClock(
+    IkPlaybackClockIdentity id,
+  ) {
+    final next = Completer<IkPlaybackClockReading?>();
+    reads.add((id, next));
+    return next.future;
+  }
+
+  void complete(int ms) {
+    final (id, request) = reads.removeAt(0);
+    request.complete(
+      IkPlaybackClockReading(
+        identity: id,
+        position: _ms(ms),
+        speed: 1,
+        paused: false,
+        buffering: false,
+        seeking: false,
+        completed: false,
+        idle: false,
+        coreIdle: false,
+      ),
+    );
+  }
+}
+
+class _Player extends StateNotifier<PlayerState> implements PlayerNotifier {
+  _Player()
+    : super(
+        PlayerState(
+          currentSong: _song,
+          position: _ms(10000),
+          duration: _duration,
+          isPlaying: true,
+          playlist: [_song],
+        ),
+      );
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Likes extends StateNotifier<LikesState> implements LikesNotifier {
+  _Likes() : super(const LikesState());
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Floating extends StateNotifier<FloatingLyricsSettings>
+    implements FloatingLyricsNotifier {
+  _Floating() : super(const FloatingLyricsSettings());
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Impulse extends StateNotifier<IkImpulseState>
+    implements IkImpulseCoordinator {
+  _Impulse() : super(const IkImpulseState());
+  void delay(int ms) => state = IkImpulseState(effectiveDelay: _ms(ms));
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}

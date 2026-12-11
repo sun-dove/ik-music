@@ -8,6 +8,8 @@ import '../../core/share/share_links.dart';
 import '../../core/transfer/transfer_providers.dart';
 import '../../features/player/presentation/providers/player_provider.dart';
 import '../../l10n/ik_strings.dart';
+import '../ios/ios_share_inbox.dart';
+import '../ios/ios_ui_capabilities.dart';
 
 /// 只控制订阅生命周期；解析仍用已有分享协议，保留旧链接兼容。
 class IkLinkController {
@@ -85,6 +87,10 @@ class _IkLinkRuntimeState extends ConsumerState<IkLinkRuntime> {
 
   Future<void> _handle(Uri uri) async {
     if (!mounted) return;
+    if (uri.scheme == 'lukmusic' && uri.host == 'player' && uri.path.isEmpty) {
+      widget.onNavigate('/player');
+      return;
+    }
     final raw = uri.toString();
     final target = ShareLinks.classify(raw);
     if (target is SongLinkTarget) {
@@ -112,6 +118,22 @@ class _IkLinkRuntimeState extends ConsumerState<IkLinkRuntime> {
     super.dispose();
   }
 
+  Future<void> _useIosShare(String text) async {
+    final document = InboundLinkHandler.transferPayloadOf(text);
+    if (document == null) {
+      await _handle(Uri.parse(ShareLinks.bridgeLink(text)));
+    } else if (mounted) {
+      ref.read(pendingPlaylistTransferProvider.notifier).state = document;
+      widget.onNavigate(ShareLinks.importPlaylistLocation);
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => widget.child;
+  Widget build(BuildContext context) => ikIosUiEnabled
+      ? IosShareInboxRuntime(
+          onOpen: () => widget.onNavigate(iosShareInboxRoute),
+          onKnownText: _useIosShare,
+          child: widget.child,
+        )
+      : widget.child;
 }

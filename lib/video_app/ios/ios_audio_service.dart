@@ -6,14 +6,20 @@ import 'package:just_audio/just_audio.dart' as just_audio;
 
 import '../../core/diagnostics/diagnostics_service.dart';
 import '../../features/player/data/impulse_audio_capability.dart';
+import '../../features/player/data/ik_playback_clock_backend.dart';
 import '../../features/player/data/playback_notification_service.dart';
 import '../../features/player/data/player_audio_controller.dart';
 import '../../features/player/data/spatial_audio_capability.dart';
 import '../../models/song.dart';
 import 'ios_effects_bridge.dart';
+import 'ios_playback_mix.dart';
 
 /// iOS 独立音频入口：锁屏处理器持久存在，播放后端可按原恢复流程重建。
 class IosAudioService implements PlaybackNotificationController {
+  IosAudioService() : _mix = null;
+  IosAudioService.withPlaybackMix(this._mix);
+
+  final IosPlaybackMix? _mix;
   final _handler = IosPlaybackAudioHandler();
   Future<void>? _initializing;
   bool _initialized = false;
@@ -40,8 +46,13 @@ class IosAudioService implements PlaybackNotificationController {
         builder: () => _handler,
         config: const AudioServiceConfig(),
       );
-      final session = await AudioSession.instance;
-      await session.configure(const AudioSessionConfiguration.music());
+      final mix = _mix;
+      if (mix != null) {
+        await mix.restore();
+      } else {
+        final session = await AudioSession.instance;
+        await session.configure(const AudioSessionConfiguration.music());
+      }
     } catch (error, stack) {
       diagnostics?.recordError('ios_audio.initialize', error, stack);
       rethrow;
@@ -330,6 +341,7 @@ class _IosPlayerAudioController
         SkipSilenceCapable,
         VerifiedEqualizerCapable,
         IosEqualizerPlaybackGate,
+        IkPlaybackClockBackend,
         SpatialAudioCapable,
         ImpulseAudioCapable,
         ImpulsePresetCapable,
@@ -356,6 +368,41 @@ class _IosPlayerAudioController
   Stream<AudioPlaybackState> get playerStateStream => _audio.playerStateStream;
   @override
   double get playbackSpeed => _audio.playbackSpeed;
+
+  @override
+  Future<IkPlaybackClockIdentity?> readPlaybackClockIdentity(
+    String expectedUrl,
+  ) async {
+    final source = _audio.player.audioSource;
+    if (source is! just_audio.UriAudioSource ||
+        source.uri != Uri.tryParse(expectedUrl)) {
+      return null;
+    }
+    return IkPlaybackClockIdentity(owner: source, entryId: expectedUrl);
+  }
+
+  @override
+  Future<IkPlaybackClockReading?> readPlaybackClock(
+    IkPlaybackClockIdentity identity,
+  ) async {
+    final player = _audio.player;
+    if (!identical(player.audioSource, identity.owner)) return null;
+    final state = player.processingState;
+    return IkPlaybackClockReading(
+      identity: identity,
+      position: player.position,
+      duration: player.duration,
+      speed: player.speed,
+      paused: !player.playing,
+      buffering:
+          state == just_audio.ProcessingState.loading ||
+          state == just_audio.ProcessingState.buffering,
+      seeking: false,
+      completed: state == just_audio.ProcessingState.completed,
+      idle: state == just_audio.ProcessingState.idle,
+      coreIdle: state != just_audio.ProcessingState.ready,
+    );
+  }
 
   @override
   Future<void> setUrl(String url) async {

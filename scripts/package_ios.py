@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import subprocess
 
@@ -13,6 +14,7 @@ root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--profile', choices=['full', 'product-only', 'product-offline'], default='full')
 parser.add_argument('--effects-dir', type=Path, help='本次离线产品作业已经核实的音效证据目录')
+parser.add_argument('--verify-extensions', action='store_true', help='核对本次发布所需的歌词、桌面组件和分享扩展')
 args = parser.parse_args()
 profile = args.profile
 product_only = profile in ('product-only', 'product-offline')
@@ -76,6 +78,24 @@ expected = {
 for key, value in expected.items():
     if info.get(key) != value:
         raise SystemExit(f'iOS 应用身份或版本不一致：{key}')
+extensions = {}
+if args.verify_extensions:
+    expected_extensions = {
+        'app.videomusic.player.widgets': 'com.apple.widgetkit-extension',
+        'app.videomusic.player.share': 'com.apple.share-services',
+    }
+    for extension in (app / 'PlugIns').glob('*.appex'):
+        ext = plistlib.loads((extension / 'Info.plist').read_bytes())
+        identifier = ext['CFBundleIdentifier']
+        point = ext['NSExtension']['NSExtensionPointIdentifier']
+        if (identifier in extensions or ext['CFBundleShortVersionString'] != version['version']
+                or ext['CFBundleVersion'] != str(version['build']) or
+                subprocess.check_output(['lipo', '-archs', str(extension / ext['CFBundleExecutable'])],
+                                        text=True).strip() != 'arm64'):
+            raise SystemExit(f'iOS 扩展重复或版本、架构不匹配：{identifier}')
+        extensions[identifier] = point
+    if extensions != expected_extensions or info.get('NSSupportsLiveActivities') is not True:
+        raise SystemExit('正式包没有完整包含锁屏歌词、主屏组件与分享扩展')
 if 'audio' not in info.get('UIBackgroundModes', []):
     raise SystemExit('iOS 未声明后台音频')
 architecture = subprocess.check_output(['lipo', '-archs', str(app / info['CFBundleExecutable'])], text=True).strip()
@@ -116,6 +136,17 @@ if product_only:
     record['validation']['nativeSandboxScope'] = {
         'suite': 'RunnerTests/LxSandboxTests', 'passed': 9, 'failed': 0, 'skipped': 0,
     }
+if args.verify_extensions:
+    record['extensions'] = extensions
+    if offline_sources:
+        suites = ['LukSystemLyricsTests', 'LukShareFolderTests']
+        expected = sum(len(re.findall(r'\bfunc test\w+\s*\(', (root / 'ios/RunnerTests' /
+                       (suite + '.swift')).read_text(encoding='utf-8'))) for suite in suites)
+        report = json.loads(Path(os.environ['IOS_SYSTEM_REPORT']).read_text(encoding='utf-8'))
+        if expected < len(suites) or (report['totalTestCount'], report['passedTests'],
+                                     report['failedTests'], report['skippedTests']) != (expected, expected, 0, 0):
+            raise SystemExit('本次离线构建的系统集成测试报告不完整')
+        record['validation']['systemFeatures'] = {'suites': suites, 'passed': expected, 'failed': 0, 'skipped': 0}
 if offline_sources:
     record['purpose'] = '供本机注入音源后个人签名的 iPhone 产品基包'
     record['validation'].update({

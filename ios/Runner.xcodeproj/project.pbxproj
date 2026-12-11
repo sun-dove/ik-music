@@ -21,6 +21,22 @@
 		A71600010000000000000004 /* LukMusicPcmTapTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A71600010000000000000005 /* LukMusicPcmTapTests.swift */; };
 		A71600010000000000000006 /* lukmusic-pcm-fixtures in Resources */ = {isa = PBXBuildFile; fileRef = A71600010000000000000007 /* lukmusic-pcm-fixtures */; };
 		A71600010000000000000008 /* MediaToolbox.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A71600010000000000000009 /* MediaToolbox.framework */; };
+		05B32EF30CD255898AC40C14 /* LukLyricsTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 094348E31F835AAB819CF546 /* LukLyricsTimeline.swift */; };
+		31277FE9933857CB97AE744F /* LukLyricsPicture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5244E6370F495412A693AD31 /* LukLyricsPicture.swift */; };
+		21BDB8679B855B74BC13E8FC /* LukSystemLyricsPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 618B0130CBCF5EC8A9C5793C /* LukSystemLyricsPlugin.swift */; };
+		172EACFA5EA25D2595D8746B /* LukFilesBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6AA58B180435A87BCBC63A1 /* LukFilesBridge.swift */; };
+		FFCD6CE873535169853F5789 /* LukFolderMirror.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E5B5DAEF7BE533F939B77D3 /* LukFolderMirror.swift */; };
+		95443AD95E6557A1828926DE /* LukMusicFavoritePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1877CA65791D5287A23C59C0 /* LukMusicFavoritePlugin.swift */; };
+		A68BF4B8A3F958DEAF11CDE3 /* LukLyricsActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD6CB4AC0D0D5265AA85AE51 /* LukLyricsActivity.swift */; };
+		F28D3D39F4C450149D2CD1A3 /* LukSharedInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = E90FF6F7FAA95AC9B39F325C /* LukSharedInbox.swift */; };
+		B8D752F67164537C9EC9EC17 /* LukMusicWidgets.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = C8008A6814F352FC82721699 /* LukMusicWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		8B9C5CC56CBA527389CEC948 /* LukLyricsActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD6CB4AC0D0D5265AA85AE51 /* LukLyricsActivity.swift */; };
+		D44C1F42D5BF5A819FAF619D /* LukMusicWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFFC7F2757915B6BAF98F867 /* LukMusicWidgets.swift */; };
+		E24D3779C606567E867DB249 /* LukMusicShare.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 5E81EA89A634518A908B1A53 /* LukMusicShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		66BD2FDFF7A754B19A95A5F1 /* LukSharedInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = E90FF6F7FAA95AC9B39F325C /* LukSharedInbox.swift */; };
+		2E4D2AD43820503DAC336400 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4362CC49B2A056FBACD532E7 /* ShareViewController.swift */; };
+		9481A373427754AB8C5480C4 /* LukSystemLyricsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CE638379CAD544DAF1CB5BA /* LukSystemLyricsTests.swift */; };
+		80C88B2737935996BF0D406A /* LukShareFolderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3446AEF509255BB6AAE9C3A8 /* LukShareFolderTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -31,6 +47,8 @@
 			remoteGlobalIDString = 97C146ED1CF9000F007C117D;
 			remoteInfo = Runner;
 		};
+		51DC24B4B37B5146BFA2D622 /* LukMusicWidgets proxy */ = {isa = PBXContainerItemProxy; containerPortal = 97C146E61CF9000F007C117D /* Project object */; proxyType = 1; remoteGlobalIDString = 8BD18CC128675837BCAE453B; remoteInfo = LukMusicWidgets; };
+		E91DBEAFAA6C54939C6099C7 /* LukMusicShare proxy */ = {isa = PBXContainerItemProxy; containerPortal = 97C146E61CF9000F007C117D /* Project object */; proxyType = 1; remoteGlobalIDString = EED2A2D3F78A593AAF90EDA9; remoteInfo = LukMusicShare; };
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -44,6 +62,7 @@
 			name = "Embed Frameworks";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		E8A83D1D5CB557EBBBC8D0BD /* Embed App Extensions */ = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (B8D752F67164537C9EC9EC17 /* LukMusicWidgets.appex in Embed App Extensions */, E24D3779C606567E867DB249 /* LukMusicShare.appex in Embed App Extensions */,); name = "Embed App Extensions"; runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
@@ -70,6 +89,24 @@
 		A71600010000000000000005 /* LukMusicPcmTapTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LukMusicPcmTapTests.swift; sourceTree = "<group>"; };
 		A71600010000000000000007 /* lukmusic-pcm-fixtures */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "lukmusic-pcm-fixtures"; path = "../build/ios/lukmusic-pcm-fixtures"; sourceTree = SOURCE_ROOT; };
 		A71600010000000000000009 /* MediaToolbox.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MediaToolbox.framework; path = System/Library/Frameworks/MediaToolbox.framework; sourceTree = SDKROOT; };
+		094348E31F835AAB819CF546 /* LukLyricsTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LukLyricsTimeline.swift; sourceTree = "<group>"; };
+		5244E6370F495412A693AD31 /* LukLyricsPicture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LukLyricsPicture.swift; sourceTree = "<group>"; };
+		618B0130CBCF5EC8A9C5793C /* LukSystemLyricsPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LukSystemLyricsPlugin.swift; sourceTree = "<group>"; };
+		D6AA58B180435A87BCBC63A1 /* LukFilesBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LukFilesBridge.swift; sourceTree = "<group>"; };
+		5E5B5DAEF7BE533F939B77D3 /* LukFolderMirror.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LukFolderMirror.swift; sourceTree = "<group>"; };
+		1877CA65791D5287A23C59C0 /* LukMusicFavoritePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LukMusicFavoritePlugin.swift; sourceTree = "<group>"; };
+		AD6CB4AC0D0D5265AA85AE51 /* LukLyricsActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LukLyricsActivity.swift; sourceTree = "<group>"; };
+		E90FF6F7FAA95AC9B39F325C /* LukSharedInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LukSharedInbox.swift; sourceTree = "<group>"; };
+		2AF24A39C13A55BBBEFC5B4D /* LukGroup.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = LukGroup.entitlements; sourceTree = "<group>"; };
+		4362CC49B2A056FBACD532E7 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
+		03BC6C344F81545F937AE9AC /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		BFFC7F2757915B6BAF98F867 /* LukMusicWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LukMusicWidgets.swift; sourceTree = "<group>"; };
+		1E8B8E7213075C7AB153F0B1 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		22441E6B1B2758E6929CCD95 /* Extensions.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Extensions.xcconfig; path = Flutter/Extensions.xcconfig; sourceTree = "<group>"; };
+		C8008A6814F352FC82721699 /* LukMusicWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = LukMusicWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		5E81EA89A634518A908B1A53 /* LukMusicShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = LukMusicShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		7CE638379CAD544DAF1CB5BA /* LukSystemLyricsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LukSystemLyricsTests.swift; sourceTree = "<group>"; };
+		3446AEF509255BB6AAE9C3A8 /* LukShareFolderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LukShareFolderTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -82,12 +119,16 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		83FB92F9D3FE5851A3360900 /* LukMusicWidgets Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		FE74F715B2D35D6CB9479312 /* LukMusicShare Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
 		331C8082294A63A400263BE5 /* RunnerTests */ = {
 			isa = PBXGroup;
 			children = (
+				3446AEF509255BB6AAE9C3A8 /* LukShareFolderTests.swift */,
+				7CE638379CAD544DAF1CB5BA /* LukSystemLyricsTests.swift */,
 				331C807B294A618700263BE5 /* LxSandboxTests.swift */,
 				A71600010000000000000005 /* LukMusicPcmTapTests.swift */,
 				A71600010000000000000007 /* lukmusic-pcm-fixtures */,
@@ -98,6 +139,7 @@
 		9740EEB11CF90186004384FC /* Flutter */ = {
 			isa = PBXGroup;
 			children = (
+				22441E6B1B2758E6929CCD95 /* Extensions.xcconfig */,
 				78E0A7A72DC9AD7400C4905E /* FlutterGeneratedPluginSwiftPackage */,
 				3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */,
 				9740EEB21CF90195004384FC /* Debug.xcconfig */,
@@ -110,6 +152,9 @@
 		97C146E51CF9000F007C117D = {
 			isa = PBXGroup;
 			children = (
+				C5A513671C32584DA2CBA2E4 /* LukMusicWidgets */,
+				B0CE51FA86845F4CB30E588B /* Share */,
+				CFABDB5EE52359CAB01C30F5 /* Shared */,
 				9740EEB11CF90186004384FC /* Flutter */,
 				97C146F01CF9000F007C117D /* Runner */,
 				97C146EF1CF9000F007C117D /* Products */,
@@ -121,6 +166,8 @@
 		97C146EF1CF9000F007C117D /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				5E81EA89A634518A908B1A53 /* LukMusicShare.appex */,
+				C8008A6814F352FC82721699 /* LukMusicWidgets.appex */,
 				97C146EE1CF9000F007C117D /* Runner.app */,
 				331C8081294A63A400263BE5 /* RunnerTests.xctest */,
 			);
@@ -130,6 +177,12 @@
 		97C146F01CF9000F007C117D /* Runner */ = {
 			isa = PBXGroup;
 			children = (
+				094348E31F835AAB819CF546 /* LukLyricsTimeline.swift */,
+				5244E6370F495412A693AD31 /* LukLyricsPicture.swift */,
+				618B0130CBCF5EC8A9C5793C /* LukSystemLyricsPlugin.swift */,
+				D6AA58B180435A87BCBC63A1 /* LukFilesBridge.swift */,
+				5E5B5DAEF7BE533F939B77D3 /* LukFolderMirror.swift */,
+				1877CA65791D5287A23C59C0 /* LukMusicFavoritePlugin.swift */,
 				97C146FA1CF9000F007C117D /* Main.storyboard */,
 				97C146FD1CF9000F007C117D /* Assets.xcassets */,
 				97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */,
@@ -146,6 +199,9 @@
 			path = Runner;
 			sourceTree = "<group>";
 		};
+		CFABDB5EE52359CAB01C30F5 /* Shared */ = {isa = PBXGroup; children = (AD6CB4AC0D0D5265AA85AE51 /* LukLyricsActivity.swift */, E90FF6F7FAA95AC9B39F325C /* LukSharedInbox.swift */, 2AF24A39C13A55BBBEFC5B4D /* LukGroup.entitlements */,); path = Shared; sourceTree = "<group>"; };
+		B0CE51FA86845F4CB30E588B /* Share */ = {isa = PBXGroup; children = (4362CC49B2A056FBACD532E7 /* ShareViewController.swift */, 03BC6C344F81545F937AE9AC /* Info.plist */,); path = Share; sourceTree = "<group>"; };
+		C5A513671C32584DA2CBA2E4 /* LukMusicWidgets */ = {isa = PBXGroup; children = (BFFC7F2757915B6BAF98F867 /* LukMusicWidgets.swift */, 1E8B8E7213075C7AB153F0B1 /* Info.plist */,); path = LukMusicWidgets; sourceTree = "<group>"; };
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -175,11 +231,14 @@
 				97C146EB1CF9000F007C117D /* Frameworks */,
 				97C146EC1CF9000F007C117D /* Resources */,
 				9705A1C41CF9048500538489 /* Embed Frameworks */,
+				E8A83D1D5CB557EBBBC8D0BD /* Embed App Extensions */,
 				3B06AD1E1E4923F5004D2608 /* Thin Binary */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				305C5634B84559BFBE7F87E6 /* LukMusicWidgets dependency */,
+				791967ECF8D0524D8559431A /* LukMusicShare dependency */,
 			);
 			name = Runner;
 			packageProductDependencies = (
@@ -189,6 +248,8 @@
 			productReference = 97C146EE1CF9000F007C117D /* Runner.app */;
 			productType = "com.apple.product-type.application";
 		};
+		8BD18CC128675837BCAE453B /* LukMusicWidgets */ = {isa = PBXNativeTarget; buildConfigurationList = 01798E1D8D195F8CB5EF2B96 /* Build configuration list for LukMusicWidgets */; buildPhases = (259D0CE2FAB05CF5B34968C9 /* LukMusicWidgets Sources */, 83FB92F9D3FE5851A3360900 /* LukMusicWidgets Frameworks */, B3F8B92CA97759748C1D5B3C /* LukMusicWidgets Resources */,); buildRules = (); dependencies = (); name = LukMusicWidgets; productName = LukMusicWidgets; productReference = C8008A6814F352FC82721699 /* LukMusicWidgets.appex */; productType = "com.apple.product-type.app-extension"; };
+		EED2A2D3F78A593AAF90EDA9 /* LukMusicShare */ = {isa = PBXNativeTarget; buildConfigurationList = 20864817B1DF5074846370BF /* Build configuration list for LukMusicShare */; buildPhases = (303039588ED75669B6755376 /* LukMusicShare Sources */, FE74F715B2D35D6CB9479312 /* LukMusicShare Frameworks */, 336E6827E9C05130B281832A /* LukMusicShare Resources */,); buildRules = (); dependencies = (); name = LukMusicShare; productName = LukMusicShare; productReference = 5E81EA89A634518A908B1A53 /* LukMusicShare.appex */; productType = "com.apple.product-type.app-extension"; };
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -225,6 +286,8 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				EED2A2D3F78A593AAF90EDA9 /* LukMusicShare */,
+				8BD18CC128675837BCAE453B /* LukMusicWidgets */,
 				97C146ED1CF9000F007C117D /* Runner */,
 				331C8080294A63A400263BE5 /* RunnerTests */,
 			);
@@ -251,6 +314,8 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B3F8B92CA97759748C1D5B3C /* LukMusicWidgets Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		336E6827E9C05130B281832A /* LukMusicShare Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
@@ -292,6 +357,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				80C88B2737935996BF0D406A /* LukShareFolderTests.swift in Sources */,
+				9481A373427754AB8C5480C4 /* LukSystemLyricsTests.swift in Sources */,
 				331C808B294A63AB00263BE5 /* LxSandboxTests.swift in Sources */,
 				A71600010000000000000004 /* LukMusicPcmTapTests.swift in Sources */,
 			);
@@ -301,6 +368,14 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				05B32EF30CD255898AC40C14 /* LukLyricsTimeline.swift in Sources */,
+				31277FE9933857CB97AE744F /* LukLyricsPicture.swift in Sources */,
+				21BDB8679B855B74BC13E8FC /* LukSystemLyricsPlugin.swift in Sources */,
+				172EACFA5EA25D2595D8746B /* LukFilesBridge.swift in Sources */,
+				FFCD6CE873535169853F5789 /* LukFolderMirror.swift in Sources */,
+				95443AD95E6557A1828926DE /* LukMusicFavoritePlugin.swift in Sources */,
+				A68BF4B8A3F958DEAF11CDE3 /* LukLyricsActivity.swift in Sources */,
+				F28D3D39F4C450149D2CD1A3 /* LukSharedInbox.swift in Sources */,
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				A71500010000000000000001 /* LxSandboxPlugin.swift in Sources */,
 				A71600010000000000000001 /* LukMusicPcmTap.mm in Sources */,
@@ -309,6 +384,8 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		259D0CE2FAB05CF5B34968C9 /* LukMusicWidgets Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (8B9C5CC56CBA527389CEC948 /* LukLyricsActivity.swift in Sources */, D44C1F42D5BF5A819FAF619D /* LukMusicWidgets.swift in Sources */,); runOnlyForDeploymentPostprocessing = 0; };
+		303039588ED75669B6755376 /* LukMusicShare Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (66BD2FDFF7A754B19A95A5F1 /* LukSharedInbox.swift in Sources */, 2E4D2AD43820503DAC336400 /* ShareViewController.swift in Sources */,); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -317,6 +394,8 @@
 			target = 97C146ED1CF9000F007C117D /* Runner */;
 			targetProxy = 331C8085294A63A400263BE5 /* PBXContainerItemProxy */;
 		};
+		305C5634B84559BFBE7F87E6 /* LukMusicWidgets dependency */ = {isa = PBXTargetDependency; target = 8BD18CC128675837BCAE453B /* LukMusicWidgets */; targetProxy = 51DC24B4B37B5146BFA2D622 /* LukMusicWidgets proxy */; };
+		791967ECF8D0524D8559431A /* LukMusicShare dependency */ = {isa = PBXTargetDependency; target = EED2A2D3F78A593AAF90EDA9 /* LukMusicShare */; targetProxy = E91DBEAFAA6C54939C6099C7 /* LukMusicShare proxy */; };
 /* End PBXTargetDependency section */
 
 /* Begin PBXVariantGroup section */
@@ -383,6 +462,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LUKMUSIC_APP_GROUP_IDENTIFIER = group.app.videomusic.player;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				SDKROOT = iphoneos;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -405,6 +485,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				CODE_SIGN_ENTITLEMENTS = "$(LUK_GROUP_ENTITLEMENTS)";
 				PRODUCT_BUNDLE_IDENTIFIER = app.videomusic.player;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
@@ -513,6 +594,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LUKMUSIC_APP_GROUP_IDENTIFIER = group.app.videomusic.player;
 				MTL_ENABLE_DEBUG_INFO = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
@@ -565,6 +647,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LUKMUSIC_APP_GROUP_IDENTIFIER = group.app.videomusic.player;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				SDKROOT = iphoneos;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -589,6 +672,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				CODE_SIGN_ENTITLEMENTS = "$(LUK_GROUP_ENTITLEMENTS)";
 				PRODUCT_BUNDLE_IDENTIFIER = app.videomusic.player;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
@@ -611,6 +695,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				CODE_SIGN_ENTITLEMENTS = "$(LUK_GROUP_ENTITLEMENTS)";
 				PRODUCT_BUNDLE_IDENTIFIER = app.videomusic.player;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
@@ -619,6 +704,12 @@
 			};
 			name = Release;
 		};
+		BFF0CD18F9E5539CA5086959 /* LukMusicWidgets Debug */ = {isa = XCBuildConfiguration; baseConfigurationReference = 22441E6B1B2758E6929CCD95 /* Extensions.xcconfig */; buildSettings = { APPLICATION_EXTENSION_API_ONLY = YES; CLANG_ENABLE_MODULES = YES; CODE_SIGN_ENTITLEMENTS = "$(LUK_GROUP_ENTITLEMENTS)"; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)"; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = LukMusicWidgets/Info.plist; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) LUK_WIDGET_EXTENSION"; IPHONEOS_DEPLOYMENT_TARGET = 17.0; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks"); MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)"; PRODUCT_BUNDLE_IDENTIFIER = app.videomusic.player.widgets; PRODUCT_NAME = "$(TARGET_NAME)"; SKIP_INSTALL = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Debug; };
+		24398F1275315F7DB38EA62C /* LukMusicWidgets Release */ = {isa = XCBuildConfiguration; baseConfigurationReference = 22441E6B1B2758E6929CCD95 /* Extensions.xcconfig */; buildSettings = { APPLICATION_EXTENSION_API_ONLY = YES; CLANG_ENABLE_MODULES = YES; CODE_SIGN_ENTITLEMENTS = "$(LUK_GROUP_ENTITLEMENTS)"; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)"; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = LukMusicWidgets/Info.plist; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) LUK_WIDGET_EXTENSION"; IPHONEOS_DEPLOYMENT_TARGET = 17.0; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks"); MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)"; PRODUCT_BUNDLE_IDENTIFIER = app.videomusic.player.widgets; PRODUCT_NAME = "$(TARGET_NAME)"; SKIP_INSTALL = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Release; };
+		BD3258F4C38F516D933EC5CB /* LukMusicWidgets Profile */ = {isa = XCBuildConfiguration; baseConfigurationReference = 22441E6B1B2758E6929CCD95 /* Extensions.xcconfig */; buildSettings = { APPLICATION_EXTENSION_API_ONLY = YES; CLANG_ENABLE_MODULES = YES; CODE_SIGN_ENTITLEMENTS = "$(LUK_GROUP_ENTITLEMENTS)"; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)"; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = LukMusicWidgets/Info.plist; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) LUK_WIDGET_EXTENSION"; IPHONEOS_DEPLOYMENT_TARGET = 17.0; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks"); MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)"; PRODUCT_BUNDLE_IDENTIFIER = app.videomusic.player.widgets; PRODUCT_NAME = "$(TARGET_NAME)"; SKIP_INSTALL = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Profile; };
+		7B62AAB86265516A8370F14A /* LukMusicShare Debug */ = {isa = XCBuildConfiguration; baseConfigurationReference = 22441E6B1B2758E6929CCD95 /* Extensions.xcconfig */; buildSettings = { APPLICATION_EXTENSION_API_ONLY = YES; CLANG_ENABLE_MODULES = YES; CODE_SIGN_ENTITLEMENTS = "$(LUK_GROUP_ENTITLEMENTS)"; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)"; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Share/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks"); MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)"; PRODUCT_BUNDLE_IDENTIFIER = app.videomusic.player.share; PRODUCT_NAME = "$(TARGET_NAME)"; SKIP_INSTALL = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Debug; };
+		B5EB77BA766E559AB0672362 /* LukMusicShare Release */ = {isa = XCBuildConfiguration; baseConfigurationReference = 22441E6B1B2758E6929CCD95 /* Extensions.xcconfig */; buildSettings = { APPLICATION_EXTENSION_API_ONLY = YES; CLANG_ENABLE_MODULES = YES; CODE_SIGN_ENTITLEMENTS = "$(LUK_GROUP_ENTITLEMENTS)"; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)"; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Share/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks"); MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)"; PRODUCT_BUNDLE_IDENTIFIER = app.videomusic.player.share; PRODUCT_NAME = "$(TARGET_NAME)"; SKIP_INSTALL = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Release; };
+		C05F2CC4B8BB594A9987BC96 /* LukMusicShare Profile */ = {isa = XCBuildConfiguration; baseConfigurationReference = 22441E6B1B2758E6929CCD95 /* Extensions.xcconfig */; buildSettings = { APPLICATION_EXTENSION_API_ONLY = YES; CLANG_ENABLE_MODULES = YES; CODE_SIGN_ENTITLEMENTS = "$(LUK_GROUP_ENTITLEMENTS)"; CODE_SIGN_STYLE = Automatic; CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)"; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = Share/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks"); MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)"; PRODUCT_BUNDLE_IDENTIFIER = app.videomusic.player.share; PRODUCT_NAME = "$(TARGET_NAME)"; SKIP_INSTALL = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Profile; };
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -652,6 +743,8 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		01798E1D8D195F8CB5EF2B96 /* Build configuration list for LukMusicWidgets */ = {isa = XCConfigurationList; buildConfigurations = (BFF0CD18F9E5539CA5086959 /* LukMusicWidgets Debug */, 24398F1275315F7DB38EA62C /* LukMusicWidgets Release */, BD3258F4C38F516D933EC5CB /* LukMusicWidgets Profile */,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		20864817B1DF5074846370BF /* Build configuration list for LukMusicShare */ = {isa = XCConfigurationList; buildConfigurations = (7B62AAB86265516A8370F14A /* LukMusicShare Debug */, B5EB77BA766E559AB0672362 /* LukMusicShare Release */, C05F2CC4B8BB594A9987BC96 /* LukMusicShare Profile */,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */

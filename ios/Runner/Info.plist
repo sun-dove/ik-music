@@ -68,8 +68,21 @@
 	<array>
 		<string>audio</string>
 	</array>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>LukMusicAppGroupIdentifier</key>
+	<string>$(LUKMUSIC_APP_GROUP_IDENTIFIER)</string>
 	<key>UIFileSharingEnabled</key>
 	<true/>
+	<key>UTExportedTypeDeclarations</key>
+	<array><dict>
+	  <key>UTTypeIdentifier</key><string>app.videomusic.player.shared-text</string>
+	  <key>UTTypeDescription</key><string>LukMusic 分享文稿</string>
+	  <key>UTTypeConformsTo</key><array><string>public.json</string></array>
+	  <key>UTTypeTagSpecification</key><dict>
+	    <key>public.filename-extension</key><array><string>lukshare</string></array>
+	  </dict>
+	</dict></array>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>

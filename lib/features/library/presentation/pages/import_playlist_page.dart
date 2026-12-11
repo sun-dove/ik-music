@@ -14,6 +14,8 @@ import '../../../../l10n/workspace_draft_strings.dart';
 import '../../../../models/song.dart';
 import '../../../../platform/base/platform_registry.dart';
 import '../../../../video_app/ik/ik_workspace_navigation.dart';
+import '../../../../video_app/ios/ios_share_inbox.dart';
+import '../../../../video_app/ios/ios_ui_capabilities.dart';
 import '../../../player/presentation/providers/player_provider.dart';
 import '../../data/my_playlists_repository.dart';
 import '../providers/my_playlists_provider.dart';
@@ -510,6 +512,7 @@ class _ImportPlaylistPageState extends ConsumerState<ImportPlaylistPage> {
             ? BackButton(onPressed: _return)
             : null,
         title: const Text('导入歌单'),
+        actions: ikIosUiEnabled ? const [IosShareInboxButton()] : null,
       ),
       body: Padding(
         padding: const EdgeInsets.all(16),

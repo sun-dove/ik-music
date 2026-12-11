@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -163,5 +165,75 @@ class IosLocalMusicPicker implements LocalMusicPicker {
     final library = await _library();
     if (!await library.exists()) return null;
     return scanner.scanDirectory(library.path);
+  }
+}
+
+/// iOS 产品组合独立提供“授权文件夹”，旧文件多选入口由父类处理。
+class IosFolderMusicPicker extends IosLocalMusicPicker {
+  IosFolderMusicPicker(
+    super.scanner, {
+    super.selectFiles,
+    super.documentsDirectory,
+  });
+  static const channel = MethodChannel('app.videomusic.player/files');
+  static const events = EventChannel('app.videomusic.player/files/changes');
+  static final _types = [
+    for (final value in IosLocalMusicPicker._extensions) value.substring(1),
+  ];
+
+  Future<LocalMusicPickResult?> pickFolder() async {
+    final selected = await channel.invokeMethod<bool>('pickFolder', _types);
+    if (selected != true) return null;
+    final library = await _library();
+    final result = await scanner.scanDirectory(library.path);
+    return LocalMusicPickResult(
+      selectedDirectory: library.path,
+      scanResult: result,
+    );
+  }
+
+  @override
+  Future<LocalMusicScanResult?> rescanSavedRoot() async {
+    await channel.invokeMethod<void>('rescanFolder', _types);
+    return super.rescanSavedRoot();
+  }
+}
+
+class IosFolderLibraryNotifier extends LocalMusicNotifier {
+  IosFolderLibraryNotifier(this.iosPicker, {Stream<Object?>? changes})
+    : super(
+        scanner: iosPicker.scanner,
+        picker: iosPicker,
+        mediaStoreChanges:
+            changes ?? IosFolderMusicPicker.events.receiveBroadcastStream(),
+      );
+  final IosFolderMusicPicker iosPicker;
+  Future<void> _tail = Future<void>.value();
+  Future<void>? _refresh;
+  bool _refreshRequested = false;
+
+  Future<void> _enqueue(Future<void> Function() work) {
+    final next = _tail.then((_) async {
+      if (mounted) await work();
+    });
+    _tail = next.catchError((Object _) {});
+    return next;
+  }
+
+  @override
+  Future<void> pickAndScanDirectory() => _enqueue(super.pickAndScanDirectory);
+
+  Future<void> chooseFolder() =>
+      _enqueue(() => scanPickedDirectory(iosPicker.pickFolder));
+
+  @override
+  Future<void> rescan() {
+    _refreshRequested = true;
+    return _refresh ??= _enqueue(() async {
+      do {
+        _refreshRequested = false;
+        await super.rescan();
+      } while (mounted && _refreshRequested);
+    }).whenComplete(() => _refresh = null);
   }
 }

@@ -1,0 +1,133 @@
+import Foundation
+
+struct LukLyricsStyle: Equatable {
+  let fontFamily: String?
+  let fontFile: String?
+  let fontSize: Double?
+  let background: UInt32?
+  let current: UInt32?
+  let other: UInt32?
+  let shadow: Double
+
+  init(_ values: [String: Any] = [:]) {
+    fontFamily = values["fontFamily"] as? String
+    fontFile = values["fontFile"] as? String
+    fontSize = (values["fontSize"] as? NSNumber)?.doubleValue
+    background = (values["backgroundColor"] as? NSNumber)?.uint32Value
+    current = (values["currentLineColor"] as? NSNumber)?.uint32Value
+    other = (values["otherLineColor"] as? NSNumber)?.uint32Value
+    shadow = (values["shadowOpacity"] as? NSNumber)?.doubleValue ?? 0
+  }
+}
+
+struct LukLyricsDisplay: Equatable {
+  let line: String
+  let detail: String
+  let highlightedLength: Int?
+}
+
+private struct LukLyricLine {
+  let time: Double
+  let text: String
+  let translation: String
+  private let cues: [(start: Double, end: Int)]
+
+  init?(values: [String: Any]) {
+    guard let text = values["text"] as? String, let time = values["time"] as? Double,
+          time.isFinite else { return nil }
+    self.time = time
+    self.text = text
+    self.translation = values["translation"] as? String ?? ""
+    let string = text as NSString
+    var cursor = 0
+    var highlights: [(start: Double, end: Int)] = []
+    for timing in values["words"] as? [[String: Any]] ?? [] {
+      guard let word = timing["word"] as? String, let start = timing["start"] as? Double, start.isFinite,
+            let duration = timing["duration"] as? Double, duration.isFinite else { continue }
+      let visible = word.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !visible.isEmpty else { continue }
+      let range = string.range(of: visible, options: .literal, range: NSRange(location: cursor, length: string.length - cursor))
+      guard range.location != NSNotFound else { continue }
+      let matched = string.substring(with: range)
+      let interval = max(0, duration) / Double(matched.count)
+      cursor = range.location
+      for (index, character) in matched.enumerated() {
+        cursor += String(character).utf16.count
+        let end = NSMaxRange(string.rangeOfComposedCharacterSequence(at: cursor - 1))
+        highlights.append((start + interval * Double(index), end))
+      }
+    }
+    cues = highlights.sorted { $0.start == $1.start ? $0.end < $1.end : $0.start < $1.start }
+  }
+
+  func highlightedLength(at time: Double) -> Int? {
+    guard !cues.isEmpty else { return nil }
+    var low = 0, high = cues.count
+    while low < high {
+      let middle = (low + high) / 2
+      if cues[middle].start <= time { low = middle + 1 } else { high = middle }
+    }
+    return low == 0 ? 0 : cues[low - 1].end
+  }
+}
+
+struct LukLyricsTimeline {
+  private(set) var revision = -1
+  private(set) var key = ""
+  private(set) var title = ""
+  private(set) var artist = ""
+  private(set) var duration = 0.0
+  private(set) var speed = 0.0
+  private(set) var playing = false
+  private(set) var style = LukLyricsStyle()
+  private(set) var position = 0.0
+  private(set) var observedAt = 0.0
+  private var offset = 0.0
+  private var statusText = "暂无歌词"
+  private var lines: [LukLyricLine] = []
+
+  mutating func update(_ values: [String: Any], now: Double) -> Bool {
+    guard let next = values["revision"] as? Int, next > revision,
+          let song = values["key"] as? String else { return false }
+    revision = next
+    if song != key { lines.removeAll(); key = song }
+    if let input = values["lines"] as? [[String: Any]] {
+      lines = input.enumerated().compactMap { index, item -> (Int, LukLyricLine)? in
+        guard let line = LukLyricLine(values: item) else { return nil }
+        return (index, line)
+      }.sorted { a, b in a.1.time == b.1.time ? a.0 < b.0 : a.1.time < b.1.time }.map(\.1)
+    }
+    title = values["title"] as? String ?? ""
+    artist = values["artist"] as? String ?? ""
+    statusText = values["statusText"] as? String ?? "暂无歌词"
+    position = max(0, values["position"] as? Double ?? 0)
+    duration = max(0, values["duration"] as? Double ?? 0)
+    speed = max(0, values["speed"] as? Double ?? 0)
+    playing = values["playing"] as? Bool ?? (speed > 0)
+    if let appearance = values["style"] as? [String: Any] { style = LukLyricsStyle(appearance) }
+    offset = values["offset"] as? Double ?? 0
+    observedAt = now
+    return true
+  }
+
+  func seconds(at now: Double) -> Double {
+    let time = position + max(0, now - observedAt) * speed
+    return duration > 0 ? min(time, duration) : time
+  }
+
+  func display(at now: Double) -> LukLyricsDisplay {
+    let time = max(0, seconds(at: now) + offset)
+    var low = 0, high = lines.count
+    while low < high {
+      let middle = (low + high) / 2
+      if lines[middle].time <= time { low = middle + 1 } else { high = middle }
+    }
+    guard low > 0 else {
+      return LukLyricsDisplay(line: lines.isEmpty ? statusText : "前奏", detail: lines.first?.text ?? "", highlightedLength: nil)
+    }
+    let line = lines[low - 1]
+    return LukLyricsDisplay(line: line.text,
+      detail: !line.translation.isEmpty ? line.translation : (low < lines.count ? lines[low].text : ""),
+      highlightedLength: line.highlightedLength(at: time))
+  }
+}

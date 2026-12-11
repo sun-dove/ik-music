@@ -95,6 +95,19 @@ class DownloadManager {
 
   DownloadDirectoryService get directoryService => _directoryService;
 
+  /// A provider grant captured when the user adds a manual download.
+  String? get newDownloadDestinationId => null;
+
+  @protected
+  Future<DownloadDestination> resolveTaskDestination(
+    DownloadTask task, {
+    bool create = true,
+  }) => _directoryService.resolveDownloadDestination(
+    task.song.platform,
+    task.quality,
+    create: create,
+  );
+
   /// Number of downloads this manager is currently running. Used by tests and
   /// diagnostics; the scheduler keeps the queue itself.
   int get activeDownloads => _activeDownloads;
@@ -171,11 +184,7 @@ class DownloadManager {
       return recorded;
     }
     try {
-      final destination = await _directoryService.resolveDownloadDestination(
-        task.song.platform,
-        task.quality,
-        create: false,
-      );
+      final destination = await resolveTaskDestination(task, create: false);
       return switch (destination) {
         FileSystemDownloadDestination(:final directory) =>
           '${directory.path}/${task.fileName}',
@@ -227,10 +236,7 @@ class DownloadManager {
       // folder whose grant has been revoked has to fail here, with a reason the
       // user can act on — falling back to the app sandbox would put the file
       // somewhere they will never look.
-      final destination = await _directoryService.resolveDownloadDestination(
-        task.song.platform,
-        task.quality,
-      );
+      final destination = await resolveTaskDestination(task);
       final Directory dir;
       switch (destination) {
         case UnusableDownloadDestination(:final failure):

@@ -26,7 +26,6 @@ import 'features/library/presentation/providers/my_playlists_provider.dart';
 import 'features/library/presentation/providers/library_metadata_provider.dart';
 import 'l10n/ik_strings.dart';
 import 'video_app/ik/ik_home_page.dart';
-import 'features/download/data/repositories/download_manager.dart';
 import 'features/download/domain/entities/download_failure.dart';
 import 'features/offline_cache/presentation/providers/offline_cache_provider.dart';
 import 'platform/base/platform_registry.dart';
@@ -81,6 +80,10 @@ import 'features/player/data/playback_keep_alive_service.dart';
 import 'features/local_music/data/local_music_repository.dart';
 import 'features/local_music/presentation/providers/local_music_provider.dart';
 import 'video_app/ios/ios_audio_service.dart';
+import 'video_app/ios/ios_favorite_command.dart';
+import 'video_app/ios/ios_download_folders.dart';
+import 'video_app/ios/ios_playback_mix.dart';
+import 'video_app/ik/ik_playback_clock.dart';
 import 'video_app/ios/ios_local_music_picker.dart';
 import 'video_app/ios/ios_lx_sandbox.dart';
 import 'video_app/windows/windows_appearance.dart';
@@ -142,7 +145,11 @@ Future<void> _startIos() async {
   final diagnostics = DiagnosticsService.instance;
   await diagnostics.initialize();
   final preferences = VideoPreferences(settings);
-  final iosAudio = IosAudioService();
+  final mix = IosPlaybackMix(
+    readPreference: () => preferences.allowConcurrentPlayback,
+    save: preferences.setAllowConcurrentPlayback,
+  );
+  final iosAudio = IosAudioService.withPlaybackMix(mix);
   await iosAudio.initialize(diagnostics: diagnostics);
   await preferences.loadCustomSource();
   await preferences.loadLxSource();
@@ -248,7 +255,7 @@ Future<void> _startIos() async {
   final sourceRouter = PreparedSourceRouter(
     platformResolver: PlatformRegistry.get,
     fixedQuality: effectiveQuality,
-  );
+  )..enableIosPlaybackClock();
   final streamInfos = <String, VideoStreamInfo>{};
   final balancedEvidenceKey = Object();
   final sourceService = MultiSourceService(
@@ -291,10 +298,14 @@ Future<void> _startIos() async {
   );
   container = ProviderContainer(
     overrides: [
+      iosPlaybackMixProvider.overrideWith((ref) => mix),
       ikCompactMobileDetailsProvider.overrideWithValue(true),
       ikMobileGramophoneProvider.overrideWithValue(true),
       ikMobileVinylPlayerProvider.overrideWithValue(true),
       ikPlayerLyricBrowseTimeProvider.overrideWithValue(true),
+      ikMobilePlaybackClockProvider.overrideWithValue(
+        sourceRouter.playbackClock,
+      ),
       ikSourceCatalogProvider.overrideWithValue(catalogCoordinator),
       ikSourceUpdaterProvider.overrideWithValue(sourceUpdater),
       ikLocalLxSourceBridgeProvider.overrideWithValue(localSourceBridge),
@@ -303,9 +314,8 @@ Future<void> _startIos() async {
       ),
       localMusicProvider.overrideWith((ref) {
         final scanner = LocalMusicRepository();
-        final notifier = LocalMusicNotifier(
-          scanner: scanner,
-          picker: IosLocalMusicPicker(scanner),
+        final notifier = IosFolderLibraryNotifier(
+          IosFolderMusicPicker(scanner),
         );
         unawaited(notifier.initialize());
         return notifier;
@@ -340,7 +350,9 @@ Future<void> _startIos() async {
       authProvider.overrideWith((ref) => VideoAuthNotifier()),
       downloadProvider.overrideWith(
         (ref) => DownloadNotifier(
-          manager: DownloadManager(
+          manager: IosDownloadManager(
+            folders: IosDownloadFolders(settings),
+            supportDirectory: support,
             freeSpaceProbe: (_) async => null,
             urlResolver: (song, quality) async {
               final policy = sourceSettings.value;
@@ -600,6 +612,7 @@ Future<void> _startIos() async {
   if (ikClearImpulsePreviewEnabled) {
     container.read(ikImpulseRuntimeProvider);
   }
+  IosFavoriteCommand.connect(container);
   runApp(
     UncontrolledProviderScope(
       container: container,

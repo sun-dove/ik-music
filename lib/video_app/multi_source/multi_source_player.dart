@@ -150,6 +150,12 @@ class PreparedSourceRouter {
     }
   }
 
+  void enableIosPlaybackClock() {
+    if (PlatformUtils.isIos) {
+      _playbackClock ??= IkPlaybackClockController();
+    }
+  }
+
   CancelToken mediaToken = CancelToken();
   CancelToken? _loadedMediaToken;
   void Function(bool paused)? _onStableTransport;

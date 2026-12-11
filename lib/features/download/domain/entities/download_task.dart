@@ -20,6 +20,7 @@ class DownloadTask {
   final DateTime createdAt;
   final DateTime? completedAt;
   final bool isOfflineCache;
+  final String? destinationId;
 
   /// Classification of [error], persisted so a restart does not lose the reason
   /// a task failed (and whether it is worth retrying).
@@ -43,6 +44,7 @@ class DownloadTask {
     required this.createdAt,
     this.completedAt,
     this.isOfflineCache = false,
+    this.destinationId,
     this.failureKind,
     this.lastAccessedAt,
   });
@@ -84,6 +86,7 @@ class DownloadTask {
       createdAt: createdAt,
       completedAt: completedAt != null ? completedAt() : this.completedAt,
       isOfflineCache: isOfflineCache ?? this.isOfflineCache,
+      destinationId: destinationId,
       failureKind: failureKind != null ? failureKind() : this.failureKind,
       lastAccessedAt: lastAccessedAt != null
           ? lastAccessedAt()
@@ -105,6 +108,7 @@ class DownloadTask {
       'createdAt': createdAt.toIso8601String(),
       'completedAt': completedAt?.toIso8601String(),
       'isOfflineCache': isOfflineCache,
+      if (destinationId != null) 'destinationId': destinationId,
       'failureKind': failureKind?.name,
       'lastAccessedAt': lastAccessedAt?.toIso8601String(),
     };
@@ -131,6 +135,9 @@ class DownloadTask {
           DateTime.fromMillisecondsSinceEpoch(0),
       completedAt: DateTime.tryParse(value['completedAt']?.toString() ?? ''),
       isOfflineCache: value['isOfflineCache'] == true,
+      destinationId: value['destinationId'] is String
+          ? value['destinationId'] as String
+          : null,
       failureKind: DownloadFailureKind.tryParse(
         value['failureKind']?.toString(),
       ),

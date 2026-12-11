@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import '../ios/ios_share_inbox.dart';
+import '../ios/ios_ui_capabilities.dart';
 
 import '../../features/album/presentation/pages/album_page.dart';
 import '../../features/artist/presentation/pages/artist_page.dart';
@@ -107,6 +109,7 @@ GoRouter createIkRouter({
           localImportFailure: IkStrings.importPlaylistFailed,
         ),
       ),
+      if (ikIosUiEnabled) page(iosShareInboxRoute, (_) => const IosShareInboxPage()),
       page('/downloads', downloads ?? (_) => const DownloadPage()),
       page('/offline-cache', (_) => const OfflineCachePage()),
       page(

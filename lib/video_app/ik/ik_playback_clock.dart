@@ -93,6 +93,9 @@ final ikPlaybackClockProvider = Provider<IkPlaybackClockSource?>((ref) => null);
 final ikAndroidLyricClockProvider = Provider<IkPlaybackClockSource?>(
   (ref) => null,
 );
+final ikMobilePlaybackClockProvider = Provider<IkPlaybackClockSource?>(
+  (ref) => ref.watch(ikAndroidLyricClockProvider),
+);
 
 class IkPlaybackClockController implements IkPlaybackClockSource {
   IkPlaybackClockController({

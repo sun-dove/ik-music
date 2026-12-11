@@ -59,6 +59,7 @@ import 'package:mconnect/video_app/ik/mobile/ik_mobile_scope.dart';
 import 'package:mconnect/video_app/ik/mobile/ik_mobile_playback.dart';
 import 'package:mconnect/video_app/ik/mobile/ik_mobile_shell.dart';
 import 'package:mconnect/video_app/ios/ios_ui_capabilities.dart';
+import 'package:mconnect/video_app/ios/ios_download_folders.dart';
 import 'package:mconnect/video_app/lx_source/lx_source.dart';
 import 'package:mconnect/video_app/multi_source/multi_source_player.dart';
 import 'package:mconnect/video_app/multi_source/source_collection.dart';
@@ -278,6 +279,65 @@ void main() {
       ),
       isFalse,
     );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('正式存储入口可授权、取消、重开查看失效原因并恢复默认', (tester) async {
+    const files = MethodChannel('app.videomusic.player/files');
+    var choose = false, revoked = false;
+    messenger.setMockMethodCallHandler(files, (call) async {
+      switch (call.method) {
+        case 'pickDownloadFolder':
+          return choose ? {'id': 'A', 'name': '我的音乐文件夹'} : null;
+        case 'checkDownloadFolder':
+          expect(call.arguments, 'A');
+          if (revoked) {
+            throw PlatformException(code: 'permission', message: '请重新选择原文件夹');
+          }
+          return null;
+        case 'listShares':
+          return [];
+        default:
+          fail('未知文件操作 ${call.method}');
+      }
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(files, null));
+    final folders = IosDownloadFolders(box);
+    final service = DownloadDirectoryService(
+      store: _StorageDirectoryStore(),
+      defaultRootProvider: () async => root,
+    );
+    final manager = IosDownloadManager(
+      folders: folders,
+      supportDirectory: root,
+      directoryService: service,
+    );
+    await showStorageApp(
+      tester,
+      downloads: _StorageDownloads(service, manager: manager),
+      share: _StorageShare(),
+    );
+    await tap(tester, find.text(VideoStrings.storageLocation));
+    expect(find.text(p.join(root.path, 'downloads')), findsOneWidget);
+    await tap(tester, find.text('选择下载文件夹'));
+    expect(folders.id, isNull);
+    choose = true;
+    await tap(tester, find.text('选择下载文件夹'));
+    expect(find.text('我的音乐文件夹'), findsOneWidget);
+    await tap(tester, find.text('关闭'));
+    revoked = true;
+    await tap(tester, find.text(VideoStrings.storageLocation));
+    expect(find.text('请重新选择原文件夹'), findsOneWidget);
+    choose = false;
+    await tap(tester, find.text('选择下载文件夹'));
+    expect(folders.id, 'A');
+    expect(find.text('请重新选择原文件夹'), findsOneWidget);
+    await tap(tester, find.text('恢复默认下载位置'));
+    expect(folders.id, isNull);
+    expect(find.text(p.join(root.path, 'downloads')), findsOneWidget);
+    expect(find.text('请重新选择原文件夹'), findsNothing);
+    await tap(tester, find.text('关闭'));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
@@ -1344,8 +1404,9 @@ class _StorageDownloads extends DownloadNotifier {
   _StorageDownloads(
     DownloadDirectoryService service, {
     List<DownloadTask> tasks = const [],
+    DownloadManager? manager,
   }) : super(
-         manager: DownloadManager(directoryService: service),
+         manager: manager ?? DownloadManager(directoryService: service),
          initialState: DownloadState(tasks: tasks),
          taskStore: const NoopDownloadTaskStore(),
        );

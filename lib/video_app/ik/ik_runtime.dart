@@ -19,6 +19,7 @@ import 'ik_desktop.dart';
 import 'ik_audio_runtime.dart';
 import 'ik_account_runtime.dart';
 import 'ik_link_runtime.dart';
+import '../ios/ios_system_lyrics.dart';
 import 'ik_floating_lyrics.dart';
 import 'ik_playback_clock.dart';
 import 'ik_precise_floating_lyrics.dart';
@@ -36,9 +37,18 @@ class _IkRuntimeState extends ConsumerState<IkRuntime>
     with WidgetsBindingObserver {
   IkDesktopController? _desktop;
   ProviderContainer? _widgetContainer;
+  IosSystemLyrics? _systemLyrics;
+
+  void _openSystemPlayer() => widget.onNavigate('/player');
+
   @override
   void initState() {
     super.initState();
+    if (PlatformUtils.isIos) {
+      final lyrics = ref.read(iosSystemLyricsProvider);
+      lyrics.openPlayer = _openSystemPlayer;
+      _systemLyrics = lyrics;
+    }
     WidgetsBinding.instance.addObserver(this);
     if (PlatformUtils.isWindows) {
       final createDesktop = ikWindowsPagePreviewEnabled
@@ -120,6 +130,9 @@ class _IkRuntimeState extends ConsumerState<IkRuntime>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && PlatformUtils.isIos) {
+      unawaited(_systemLyrics?.refresh());
+    }
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.detached) {
       unawaited(ref.read(listeningStatsTrackerProvider).flush());
@@ -129,6 +142,9 @@ class _IkRuntimeState extends ConsumerState<IkRuntime>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    if (_systemLyrics?.openPlayer == _openSystemPlayer) {
+      _systemLyrics?.openPlayer = null;
+    }
     _desktop?.dispose();
     final container = _widgetContainer;
     if (container != null) WidgetBridge.detach(container);

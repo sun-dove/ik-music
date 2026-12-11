@@ -81,10 +81,10 @@ class IkLyricsFrame {
   }
 }
 
-class _ClockDisplay
+class IkPlaybackClockDisplay
     extends
         StateNotifier<({IkPlaybackClockSnapshot snapshot, Duration elapsed})> {
-  _ClockDisplay(this.source)
+  IkPlaybackClockDisplay(this.source)
     : super((snapshot: source.snapshot, elapsed: source.elapsed)) {
     _subscription = source.snapshots.listen((snapshot) {
       state = (snapshot: snapshot, elapsed: source.elapsed);
@@ -94,6 +94,7 @@ class _ClockDisplay
   }
 
   final IkPlaybackClockSource source;
+  ({IkPlaybackClockSnapshot snapshot, Duration elapsed}) get sample => state;
   late final StreamSubscription<IkPlaybackClockSnapshot> _subscription;
   Timer? _timer;
 
@@ -118,14 +119,14 @@ class _ClockDisplay
 
 final _clockDisplayProvider = StateNotifierProvider.autoDispose
     .family<
-      _ClockDisplay,
+      IkPlaybackClockDisplay,
       ({IkPlaybackClockSnapshot snapshot, Duration elapsed}),
       IkPlaybackClockSource
-    >((ref, source) => _ClockDisplay(source));
+    >((ref, source) => IkPlaybackClockDisplay(source));
 
 final ikLyricsFrameProvider = Provider.autoDispose<IkLyricsFrame>((ref) {
   final desktopClock = ref.watch(ikPlaybackClockProvider);
-  final source = desktopClock ?? ref.watch(ikAndroidLyricClockProvider);
+  final source = desktopClock ?? ref.watch(ikMobilePlaybackClockProvider);
   final song = ref.watch(playerProvider.select((state) => state.currentSong));
   final transitioning = ref.watch(
     playerProvider.select((state) => state.isTransitioning),

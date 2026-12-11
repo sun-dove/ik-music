@@ -173,6 +173,7 @@ jobs:
           pwsh -NoLogo -NoProfile -File scripts/sync_ik_version.ps1 -Check
           flutter test --no-pub --dart-define-from-file=ios/lukmusic-defines.json ios/acceptance/ios_audio_gate.dart ios/acceptance/ios_wiring_test.dart ios/acceptance/ios_effects_test.dart ios/acceptance/ios_ui_test.dart ios/acceptance/ios_source_diagnostics_test.dart
           flutter test --no-pub --dart-define-from-file=ios/lukmusic-defines.json --dart-define=IK_ANDROID_PAGE_PREVIEW=true ios/acceptance/ios_playback_insets_test.dart
+          flutter test --no-pub --dart-define-from-file=ios/lukmusic-defines.json --dart-define=IK_ANDROID_PAGE_PREVIEW=true ios/acceptance/ios_mix_and_favorite_test.dart ios/acceptance/playback_clock_display_test.dart ios/acceptance/ios_system_lyrics_test.dart ios/acceptance/ios_share_folder_test.dart ios/acceptance/playlist_search_test.dart
           flutter test --no-pub ios/acceptance/bundled_sources_test.dart ios/acceptance/kugou_new_songs_test.dart ios/acceptance/source_playback_gate_test.dart ios/acceptance/impulse_bundled_assets_test.dart
           if [ -n "$IOS_PRODUCT_EFFECTS_RUN" ]; then
             flutter test --no-pub --dart-define-from-file="$IOS_BUILD_DEFINES" ios/acceptance/ios_effects_bridge_test.dart ios/acceptance/ios_effects_test.dart
@@ -281,6 +282,22 @@ jobs:
             echo "IOS_NATIVE_GATE_PASSED=1" >> "$GITHUB_ENV"
           fi
 
+      - name: 验证 iPhone 系统歌词时间轴、分享接收与授权文件夹
+        if: ${{ inputs.product-only && inputs.offline-sources }}
+        run: |
+          xcodebuild -quiet test-without-building -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination "id=$IOS_DEVICE" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/LukMusic-System.xcresult" -only-testing:RunnerTests/LukSystemLyricsTests -only-testing:RunnerTests/LukShareFolderTests BUILD_DIR="$GITHUB_WORKSPACE/build/ios" CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=YES
+          xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/LukMusic-System.xcresult" --format json > "$RUNNER_TEMP/LukMusic-System.json"
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          tests = sum(len(re.findall(r'\bfunc test\w+\s*\(', (Path('ios/RunnerTests') / name).read_text())) for name in
+                      ['LukSystemLyricsTests.swift', 'LukShareFolderTests.swift'])
+          result = json.loads((Path(os.environ['RUNNER_TEMP']) / 'LukMusic-System.json').read_text())
+          if tests < 3 or result['totalTestCount'] != tests or result['passedTests'] != tests or result['skippedTests'] or result['failedTests']:
+              raise SystemExit('系统歌词、分享和授权文件夹的 XCTest 结果不完整')
+          PY
+          echo "IOS_SYSTEM_REPORT=$RUNNER_TEMP/LukMusic-System.json" >> "$GITHUB_ENV"
+
       - name: 提取原生场景结果
         if: ${{ !cancelled() }}
         run: |
@@ -370,7 +387,7 @@ jobs:
           flutter build ios --release --no-codesign --no-pub --target lib/main_ios.dart --dart-define-from-file="$IOS_BUILD_DEFINES" --build-name "$LUKMUSIC_VERSION" --build-number "$LUKMUSIC_BUILD" --verbose 2>&1 | tee "$RUNNER_TEMP/LukMusic-ProductBuild.log"
           args=(--profile "$IOS_ACCEPTANCE_PROFILE")
           if [ -n "$IOS_PRODUCT_EFFECTS_RUN" ]; then args+=(--effects-dir "$RUNNER_TEMP/lukmusic-product-effects"); fi
-          python3 scripts/package_ios.py "${args[@]}"
+          python3 scripts/package_ios.py "${args[@]}" --verify-extensions
 
       - uses: actions/upload-artifact@v4
         if: ${{ !inputs.pcm-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only && !inputs.pcm-silence-only && !inputs.skip-package }}
@@ -390,6 +407,7 @@ jobs:
             ${{ runner.temp }}/LukMusic-XCTest.log
             ${{ runner.temp }}/LukMusic-XCTest-summary.json
             ${{ runner.temp }}/LukMusic-XCTest-tests.json
+            ${{ runner.temp }}/LukMusic-System.json
             ${{ runner.temp }}/LukMusic-Runtime.log
             ${{ runner.temp }}/LukMusic-App.log
             ${{ runner.temp }}/LukMusic-Network.log

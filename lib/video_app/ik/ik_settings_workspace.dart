@@ -37,6 +37,8 @@ import '../../models/audio_quality.dart';
 import '../../models/platform_type.dart';
 import '../built_in/catalog_panel.dart';
 import '../ios/ios_ui_capabilities.dart';
+import '../ios/ios_playback_mix.dart';
+import '../ios/ios_system_lyrics.dart';
 import '../ui/catalog_pages.dart';
 import '../video_preferences.dart';
 import '../windows/windows_appearance.dart';
@@ -817,8 +819,23 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
           children: [IkImpulsePresetPicker(showControls: true)],
         ),
     ];
+    final iosMix = widget.mobileSection && PlatformUtils.isIos
+        ? ref.watch(iosPlaybackMixProvider)
+        : null;
     final playback = IkSettingCard(
       children: [
+        if (iosMix != null)
+          _row(
+            IkWorkspaceStrings.allowConcurrentPlayback,
+            iosMix.enabled == null
+                ? _button('重试', iosMix.busy ? null : iosMix.restore)
+                : Switch(
+                    key: const ValueKey('ios-concurrent-playback'),
+                    value: iosMix.enabled!,
+                    onChanged: iosMix.busy ? null : iosMix.setEnabled,
+                  ),
+            description: iosMix.issue,
+          ),
         if (widget.mobileSection && PlatformUtils.isAndroid)
           _row(
             IkWorkspaceStrings.allowConcurrentPlayback,
@@ -1963,27 +1980,8 @@ class _IkSettingsWorkspaceState extends ConsumerState<IkSettingsWorkspace> {
   Widget _lyrics() {
     final capability = ref.watch(ikLyricsCapabilityProvider);
     if (PlatformUtils.isIos && !capability.supported) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _iosCapabilityNotice(
-            'iPhone 悬浮歌词尚未接通',
-            '此版本还不能在其他 App 上方显示歌词，无需寻找悬浮窗权限。',
-          ),
-          IkSettingCard(
-            children: [
-              const Padding(
-                padding: EdgeInsets.all(16),
-                child: Text('App 内歌词可以使用。在正在播放页切换到歌词，还可调整字体、字号和颜色。'),
-              ),
-              if (widget.onOpenPlayer != null)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                  child: _button('打开正在播放', widget.onOpenPlayer),
-                ),
-            ],
-          ),
-        ],
+      return IkSettingCard(
+        children: [IosSystemLyricsControls(onOpenPlayer: widget.onOpenPlayer)],
       );
     }
     if (widget.refinedLyrics && ref.watch(ikCompactLyricsEnabledProvider)) {

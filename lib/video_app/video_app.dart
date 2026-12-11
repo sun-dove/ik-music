@@ -8,6 +8,8 @@ import '../l10n/video_strings.dart';
 import 'dart:async';
 import 'dart:io';
 
+import 'ios/ios_download_folders.dart';
+
 import 'package:flutter/material.dart' hide RepeatMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:dio/dio.dart';
@@ -47,6 +49,7 @@ import 'ik/mobile/ik_mobile_scope.dart';
 import 'ik/mobile/ik_mobile_lyric_fonts.dart';
 import 'ik/mobile/ik_mobile_preview.dart';
 import 'ios/ios_ui_capabilities.dart';
+import 'ios/ios_share_inbox.dart';
 import 'ik/ik_lyric_browse_list.dart';
 import 'ik/mobile/ik_mobile_shell.dart';
 import 'ik/mobile/ik_mobile_song_menu.dart';
@@ -478,7 +481,18 @@ class _VideoMusicAppState extends State<VideoMusicApp> {
           );
           final shortcuts = IkPlaybackShortcuts(
             enabled: PlatformUtils.isDesktop && !widget.mobileExperience,
-            child: runtime,
+            child: ikIosUiEnabled && widget.mobileExperience
+                ? ProviderScope(
+                    overrides: [
+                      iosShareSearchProvider.overrideWithValue((query) async {
+                        final home = _homeKey.currentState;
+                        if (home == null) throw StateError('搜索页尚未就绪，请稍后再试');
+                        await home._searchWorkspace(query);
+                      }),
+                    ],
+                    child: runtime,
+                  )
+                : runtime,
           );
           if (!widget.quickExperienceRefinements) return shortcuts;
           return IkFloatingLyricsSettingsBridge(
@@ -2917,6 +2931,17 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
         await _quality(task.song.platform, true);
       case DownloadFailureKind.storagePermission:
         await _directory();
+        if (!mounted || task.destinationId == null) return;
+        final notifier = ref.read(downloadProvider.notifier);
+        final manager = notifier.manager;
+        if (manager is IosDownloadManager) {
+          try {
+            await manager.folders.check(task.destinationId!);
+            if (mounted) await notifier.resumeDownload(task.id);
+          } catch (error) {
+            if (mounted) _notice(task.error ?? '请重新选择这项任务原先使用的文件夹');
+          }
+        }
       case DownloadFailureKind.disk:
         _notice(VideoStrings.freeDeviceSpace);
         await ref.read(downloadProvider.notifier).resumeDownload(task.id);
@@ -2937,13 +2962,27 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
   Future<void> _iosDownloadLocation({DownloadTask? task}) async {
     String directory;
     File? file;
+    String? published;
+    final manager = ref.read(downloadProvider.notifier).manager;
     try {
       if (task == null) {
-        final service = ref
-            .read(downloadProvider.notifier)
-            .manager
-            .directoryService;
-        directory = (await service.currentRootDirectory(create: false)).path;
+        directory = (await manager.directoryService.currentRootDirectory(
+          create: false,
+        )).path;
+        if (manager is IosDownloadManager && mounted) {
+          await showModalBottomSheet<void>(
+            context: context,
+            useRootNavigator: true,
+            useSafeArea: true,
+            showDragHandle: true,
+            isScrollControlled: true,
+            builder: (_) => IosDownloadFolderSheet(
+              folders: manager.folders,
+              defaultPath: directory,
+            ),
+          );
+          return;
+        }
       } else {
         final path = task.filePath;
         if (path == null || path.trim().isEmpty || !await File(path).exists()) {
@@ -2952,6 +2991,9 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
         }
         file = File(path);
         directory = file.parent.path;
+        if (task.destinationId != null && manager is IosDownloadManager) {
+          published = await manager.folders.publishedLocation(path);
+        }
       }
     } catch (_) {
       _notice('无法读取下载位置，请稍后重试');
@@ -2980,11 +3022,13 @@ class _VideoHomeState extends ConsumerState<_VideoHome>
                 Text(task.song.name),
                 const SizedBox(height: 8),
               ],
-              SelectableText(directory),
+              SelectableText(published ?? directory),
               const SizedBox(height: 16),
-              const Text(
-                '打开“文件”App → 浏览 → 我的 iPhone → LukMusic 查看应用文件。'
-                '下载文件默认在 downloads 文件夹，可长按文件移动或分享。',
+              Text(
+                published == null
+                    ? '打开“文件”App → 浏览 → 我的 iPhone → LukMusic 查看应用文件。'
+                          '下载文件默认在 downloads 文件夹，可长按文件移动或分享。'
+                    : '在“文件”App 中打开上述授权位置。也可导出应用保留的播放副本。',
               ),
               if (file != null) ...[
                 const SizedBox(height: 16),

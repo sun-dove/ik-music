@@ -392,6 +392,7 @@ class DownloadNotifier extends StateNotifier<DownloadState> {
       song: song,
       quality: quality,
       createdAt: DateTime.now(),
+      destinationId: _manager.newDownloadDestinationId,
     );
     _setTasks([...state.tasks, task]);
     await _enqueueTask(

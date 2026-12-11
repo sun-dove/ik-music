@@ -76,6 +76,8 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
   bool _busy = false;
   String _trackQuery = '';
   final _trackFilterKey = GlobalKey();
+  final _mobileSearchController = TextEditingController();
+  bool _mobileSearchOpen = false;
 
   /// Only 自建歌单 can be reordered: a platform playlist's order belongs to the
   /// platform, and there is no API to push an order back to it.
@@ -150,11 +152,59 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
         oldWidget.cloudListId != widget.cloudListId) {
       _songs = null;
       _trackQuery = '';
+      _mobileSearchController.clear();
+      _mobileSearchOpen = false;
       _selectedKeys.clear();
       _selectionMode = false;
       unawaited(_load());
     }
   }
+
+  @override
+  void dispose() {
+    _mobileSearchController.dispose();
+    super.dispose();
+  }
+
+  void _setTrackQuery(String value) {
+    setState(() {
+      _trackQuery = value;
+      _selectedKeys.clear();
+      _selectionMode = false;
+    });
+  }
+
+  void _toggleMobileSearch() {
+    setState(() {
+      _mobileSearchOpen = !_mobileSearchOpen;
+      if (!_mobileSearchOpen) {
+        _mobileSearchController.clear();
+        _trackQuery = '';
+      }
+    });
+  }
+
+  Widget _mobileSearchField() => TextField(
+    controller: _mobileSearchController,
+    autofocus: true,
+    textInputAction: TextInputAction.search,
+    onChanged: _setTrackQuery,
+    style: Theme.of(context).textTheme.bodyMedium,
+    decoration: InputDecoration(
+      isDense: true,
+      hintText: IkLibraryRevisionStrings.pageSearch,
+      suffixIcon: _trackQuery.isEmpty
+          ? null
+          : IconButton(
+              tooltip: IkLibraryRevisionStrings.clearFilter,
+              icon: const Icon(Icons.clear, size: 18),
+              onPressed: () {
+                _mobileSearchController.clear();
+                _setTrackQuery('');
+              },
+            ),
+    ),
+  );
 
   String _keyOf(Song song) => '${song.platform.name}:${song.id}';
 
@@ -438,6 +488,13 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
     final filterTracks =
         (widget.desktopTable || IkMobileScope.isEnabled(context)) &&
         IkSongTableScope.trackFilteringEnabled(context);
+    final mobileSearch =
+        !widget.desktopTable &&
+        filterTracks &&
+        songs.isNotEmpty &&
+        !_loading &&
+        (_error == null || _error is VideoFailure);
+    final searching = mobileSearch && _mobileSearchOpen && !_selectionMode;
     final matches = filterTracks
         ? ikMatchingTrackIndices(songs, _trackQuery)
         : null;
@@ -446,7 +503,7 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
       ref.watch(playerProvider.select((state) => state.currentSong));
     }
 
-    return Scaffold(
+    final page = Scaffold(
       appBar: AppBar(
         leading: _selectionMode
             ? IconButton(
@@ -454,13 +511,27 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
                 tooltip: '退出多选',
                 onPressed: _exitSelection,
               )
+            : searching
+            ? IconButton(
+                icon: const BackButtonIcon(),
+                tooltip: '收起搜索',
+                onPressed: _toggleMobileSearch,
+              )
             : null,
-        title: Text(_selectionMode ? '已选 ${_selectedKeys.length} 首' : '歌单详情'),
+        title: searching
+            ? _mobileSearchField()
+            : Text(_selectionMode ? '已选 ${_selectedKeys.length} 首' : '歌单详情'),
         actions: _selectionMode
             ? _selectionActions(
                 matches == null ? songs : [for (final i in matches) songs[i]],
               )
             : [
+                if (mobileSearch && !searching)
+                  IconButton(
+                    tooltip: IkLibraryRevisionStrings.pageSearch,
+                    icon: const Icon(Icons.search),
+                    onPressed: _toggleMobileSearch,
+                  ),
                 if (songs.isNotEmpty)
                   IconButton(
                     icon: const Icon(Icons.checklist),
@@ -470,6 +541,13 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
               ],
       ),
       body: _buildBody(songs, matches: matches),
+    );
+    return PopScope(
+      canPop: !searching,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && searching) _toggleMobileSearch();
+      },
+      child: page,
     );
   }
 
@@ -660,16 +738,12 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
       horizontalPadding: widget.desktopTable && _unifiedRows ? 24 : 20,
       filter:
           songs.isNotEmpty &&
-              (widget.desktopTable || IkMobileScope.isEnabled(context)) &&
+              widget.desktopTable &&
               IkSongTableScope.trackFilteringEnabled(context)
           ? IkTrackFilterField(
               key: _trackFilterKey,
               query: _trackQuery,
-              onChanged: (value) => setState(() {
-                _trackQuery = value;
-                _selectedKeys.clear();
-                _selectionMode = false;
-              }),
+              onChanged: _setTrackQuery,
             )
           : null,
     );

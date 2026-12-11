@@ -191,6 +191,7 @@ class HiveDownloadTaskStore implements DownloadTaskStore {
       task.createdAt.toIso8601String(),
       task.completedAt?.toIso8601String(),
       task.isOfflineCache,
+      if (task.destinationId != null) task.destinationId,
       task.failureKind?.name,
       task.lastAccessedAt?.toIso8601String(),
     ].join(field);

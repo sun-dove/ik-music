@@ -22,6 +22,7 @@ import '../ik/ik_lyric_browse_list.dart';
 import '../ik/ik_lyric_stage_style.dart';
 import '../ik/ik_timed_lyric_text.dart';
 import '../ik/ik_playback_clock.dart';
+import '../ik/ik_playback_progress.dart';
 import '../ik/ik_lyrics_style_panel.dart';
 import '../ik/ik_windows_preview.dart';
 import '../ui/catalog_pages.dart';
@@ -1638,6 +1639,44 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
     ],
   );
 
+  Widget _playbackProgress({bool compact = false}) {
+    final style = compact
+        ? TextStyle(
+            fontSize: Theme.of(context).extension<IkThemeColors>() == null
+                ? 11
+                : 12,
+          )
+        : null;
+    return IkPlaybackProgress(
+      clock: widget.lyricsClock,
+      songKey: widget.lyricsClockSongKey,
+      fallback: widget.position,
+      duration: widget.duration,
+      onSeek: widget.isLoading || widget.duration <= Duration.zero
+          ? null
+          : widget.onSeek,
+      builder: (position, slider) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (compact)
+            SliderTheme(
+              data: SliderTheme.of(context).copyWith(trackHeight: 3),
+              child: slider,
+            )
+          else
+            slider,
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(videoTime(position), style: style),
+              Text(videoTime(widget.duration), style: style),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _alignedTransport(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
     child: Column(
@@ -1654,23 +1693,7 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
                   : Theme.of(context).colorScheme.error,
             ),
           ),
-        Slider(
-          value: widget.position.inMilliseconds.toDouble().clamp(
-            0,
-            math.max(1, widget.duration.inMilliseconds).toDouble(),
-          ),
-          max: math.max(1, widget.duration.inMilliseconds).toDouble(),
-          onChanged: widget.isLoading || widget.duration <= Duration.zero
-              ? null
-              : (value) => widget.onSeek(Duration(milliseconds: value.round())),
-        ),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(videoTime(widget.position)),
-            Text(videoTime(widget.duration)),
-          ],
-        ),
+        _playbackProgress(),
         Wrap(
           alignment: WrapAlignment.center,
           crossAxisAlignment: WrapCrossAlignment.center,
@@ -1847,45 +1870,7 @@ class _WindowsPlayerPageState extends State<WindowsPlayerPage> {
                 ),
               ),
             if (widget.playbackBar == null) ...[
-              SliderTheme(
-                data: SliderTheme.of(context).copyWith(trackHeight: 3),
-                child: Slider(
-                  value: widget.position.inMilliseconds.toDouble().clamp(
-                    0,
-                    math.max(1, widget.duration.inMilliseconds).toDouble(),
-                  ),
-                  max: math.max(1, widget.duration.inMilliseconds).toDouble(),
-                  onChanged:
-                      widget.isLoading || widget.duration <= Duration.zero
-                      ? null
-                      : (value) => widget.onSeek(
-                          Duration(milliseconds: value.round()),
-                        ),
-                ),
-              ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    videoTime(widget.position),
-                    style: TextStyle(
-                      fontSize:
-                          Theme.of(context).extension<IkThemeColors>() == null
-                          ? 11
-                          : 12,
-                    ),
-                  ),
-                  Text(
-                    videoTime(widget.duration),
-                    style: TextStyle(
-                      fontSize:
-                          Theme.of(context).extension<IkThemeColors>() == null
-                          ? 11
-                          : 12,
-                    ),
-                  ),
-                ],
-              ),
+              _playbackProgress(compact: true),
               Wrap(
                 alignment: WrapAlignment.center,
                 crossAxisAlignment: WrapCrossAlignment.center,

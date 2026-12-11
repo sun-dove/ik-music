@@ -15,5 +15,14 @@ import UIKit
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "LxSandboxPlugin") {
       LxSandboxPlugin.register(with: registrar)
     }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "LukSystemLyricsPlugin") {
+      LukSystemLyricsPlugin.register(with: registrar)
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "LukFilesBridge") {
+      LukFilesBridge.register(with: registrar)
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "LukMusicFavoritePlugin") {
+      LukMusicFavoritePlugin.register(with: registrar)
+    }
   }
 }

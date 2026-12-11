@@ -40,6 +40,7 @@ import '../ik_estimated_word_preview.dart';
 import '../ik_lyrics_render_mode.dart';
 import '../ik_lyric_stage_style.dart';
 import '../ik_playback_clock.dart';
+import '../ik_playback_progress.dart';
 import '../ik_timed_lyric_text.dart';
 import '../ik_player_lyrics_style.dart';
 import '../ik_quick_effects_button.dart';
@@ -131,10 +132,6 @@ class IkMobileMiniPlayer extends ConsumerWidget {
     final failed =
         !busy && !player.isPlaying && player.error?.isNotEmpty == true;
     final colors = Theme.of(context).colorScheme;
-    final progress = player.duration > Duration.zero
-        ? (player.position.inMilliseconds / player.duration.inMilliseconds)
-              .clamp(0.0, 1.0)
-        : 0.0;
     return Material(
       key: const ValueKey('ik-mobile-mini-player'),
       color: colors.surfaceContainerLow,
@@ -252,7 +249,19 @@ class IkMobileMiniPlayer extends ConsumerWidget {
               ],
             ),
           ),
-          LinearProgressIndicator(value: progress, minHeight: 2),
+          IkPlaybackProgress(
+            clock: ref.watch(ikMobilePlaybackClockProvider),
+            songKey: _songKey(song),
+            fallback: player.position,
+            duration: player.duration,
+            builder: (position, _) => LinearProgressIndicator(
+              value: player.duration > Duration.zero
+                  ? (position.inMicroseconds / player.duration.inMicroseconds)
+                        .clamp(0.0, 1.0)
+                  : 0.0,
+              minHeight: 2,
+            ),
+          ),
         ],
       ),
     );
@@ -644,7 +653,7 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
                   leading: const Icon(Icons.subtitles_outlined),
                   title: Text(
                     ikIosUiEnabled
-                        ? '悬浮歌词说明'
+                        ? '画中画与锁屏歌词'
                         : IkMobilePlaybackStrings.floatingLyrics,
                   ),
                   onTap: () => open(widget.onLyricsSettings!),
@@ -705,13 +714,17 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
     final discEnabled = mobileScope?.compactDetails == true;
     final refined = mobileScope?.refinedPages == true;
     final vinylEnabled = discEnabled && ref.watch(ikMobileVinylPlayerProvider);
-    final lyricClock = ref.watch(ikAndroidLyricClockProvider);
+    final lyricClock =
+        TickerMode.valuesOf(context).enabled &&
+            Visibility.of(context) &&
+            (ModalRoute.isCurrentOf(context) ?? true)
+        ? ref.watch(ikMobilePlaybackClockProvider)
+        : null;
     final renderMode = ikWordLyricsPreview
         ? ref.watch(ikLyricsRenderModeProvider)
         : null;
     final estimatedWordPreview = renderMode == IkLyricsRenderMode.estimated;
-    final lyricFrame =
-        lyricClock != null && (_lyrics || vinylEnabled || refined)
+    final lyricFrame = lyricClock != null && (_lyrics || vinylEnabled)
         ? ref.watch(
             ikLyricsFrameProvider.select(
               (frame) => (
@@ -1217,40 +1230,30 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Row(
-                    children: [
-                      Text(
-                        _time(player.position),
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                      Expanded(
-                        child: Slider(
-                          key: const ValueKey('ik-mobile-player-seek'),
-                          value: player.position.inMilliseconds
-                              .toDouble()
-                              .clamp(
-                                0,
-                                math
-                                    .max(1, player.duration.inMilliseconds)
-                                    .toDouble(),
-                              ),
-                          max: math
-                              .max(1, player.duration.inMilliseconds)
-                              .toDouble(),
-                          semanticFormatterCallback: (value) =>
-                              _time(Duration(milliseconds: value.round())),
-                          onChanged: busy || player.duration <= Duration.zero
-                              ? null
-                              : (value) => notifier.seek(
-                                  Duration(milliseconds: value.round()),
-                                ),
+                  IkPlaybackProgress(
+                    clock: lyricClock,
+                    songKey: _songKey(song),
+                    fallback: player.position,
+                    duration: player.duration,
+                    sliderKey: const ValueKey('ik-mobile-player-seek'),
+                    semanticFormatter: (value) =>
+                        _time(Duration(milliseconds: value.round())),
+                    onSeek: busy || player.duration <= Duration.zero
+                        ? null
+                        : notifier.seek,
+                    builder: (position, slider) => Row(
+                      children: [
+                        Text(
+                          _time(position),
+                          style: const TextStyle(fontSize: 12),
                         ),
-                      ),
-                      Text(
-                        _time(player.duration),
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                    ],
+                        Expanded(child: slider),
+                        Text(
+                          _time(player.duration),
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ],
+                    ),
                   ),
                   if (gramophonePage && !refined)
                     SizedBox(

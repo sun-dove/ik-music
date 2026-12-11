@@ -23,6 +23,7 @@ import 'ik_like_action.dart';
 import 'ik_playback_lyrics.dart';
 import 'ik_lyrics_frame.dart';
 import 'ik_playback_clock.dart';
+import 'ik_playback_progress.dart';
 import 'ik_playback_notice.dart';
 import 'ik_quick_effects_button.dart';
 import 'ik_queue_sheet.dart';
@@ -458,45 +459,44 @@ class IkPlaybackBar extends ConsumerWidget {
       mainAxisAlignment: MainAxisAlignment.center,
       children: transportButtons,
     );
-    final seekSlider = Slider(
-      key: const ValueKey('ik-bar-seek'),
-      value: player.position.inMilliseconds.toDouble().clamp(
-        0,
-        player.duration.inMilliseconds.toDouble().clamp(1, double.infinity),
-      ),
-      max: player.duration.inMilliseconds.toDouble().clamp(1, double.infinity),
-      onChanged:
+    final progress = IkPlaybackProgress(
+      clock: ref.watch(ikPlaybackClockProvider),
+      songKey: song == null ? null : '${song.platform.name}:${song.id}',
+      fallback: player.position,
+      duration: player.duration,
+      sliderKey: const ValueKey('ik-bar-seek'),
+      onSeek:
           song == null ||
               player.isTransitioning ||
               player.duration <= Duration.zero
           ? null
-          : (value) => notifier.seek(Duration(milliseconds: value.round())),
-    );
-    final progress = Row(
-      children: [
-        Text(_time(player.position), style: const TextStyle(fontSize: 12)),
-        Expanded(
-          child: SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              trackHeight: 3,
-              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 4),
-              overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
+          : notifier.seek,
+      builder: (position, seekSlider) => Row(
+        children: [
+          Text(_time(position), style: const TextStyle(fontSize: 12)),
+          Expanded(
+            child: SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                trackHeight: 3,
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 4),
+                overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
+              ),
+              child: _seekPreview
+                  ? _IkSeekPreview(
+                      sessionKey: (
+                        song?.platform,
+                        song?.id,
+                        seekSessionKey,
+                        clockSession,
+                      ),
+                      slider: seekSlider,
+                    )
+                  : _seekSemantics(seekSlider),
             ),
-            child: _seekPreview
-                ? _IkSeekPreview(
-                    sessionKey: (
-                      song?.platform,
-                      song?.id,
-                      seekSessionKey,
-                      clockSession,
-                    ),
-                    slider: seekSlider,
-                  )
-                : _seekSemantics(seekSlider),
           ),
-        ),
-        Text(_time(player.duration), style: const TextStyle(fontSize: 12)),
-      ],
+          Text(_time(player.duration), style: const TextStyle(fontSize: 12)),
+        ],
+      ),
     );
     final controls = Column(
       mainAxisSize: MainAxisSize.min,
