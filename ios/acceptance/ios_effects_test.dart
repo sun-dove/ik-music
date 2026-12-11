@@ -354,7 +354,22 @@ void main() {
       expect(find.text('均衡器 · 尚未接通'), findsOneWidget);
       expect(find.text('耳机 3D · 尚未接通'), findsOneWidget);
       expect(find.text(IkWorkspaceStrings.retry), findsNothing);
-      expect(find.byType(Switch), findsNWidgets(2));
+      final impulse = find.byKey(const ValueKey('ik-impulse-switch'));
+      expect(
+        find.byType(Switch),
+        findsNWidgets(ikClearImpulsePreviewEnabled ? 3 : 2),
+      );
+      if (ikClearImpulsePreviewEnabled) {
+        expect(tester.widget<Switch>(impulse).value, isFalse);
+        expect(tester.widget<Switch>(impulse).onChanged, isNotNull);
+        await _tap(tester, impulse);
+        expect(runtime.impulse.applied.enabled, isTrue);
+        expect(find.text(IkImpulseStrings.waiting), findsOneWidget);
+        await _tap(tester, impulse);
+        expect(runtime.impulse.applied.enabled, isFalse);
+      } else {
+        expect(impulse, findsNothing);
+      }
       expect(find.byType(Slider), findsOneWidget);
       final quality = _control(WindowsMusicStrings.playQuality, OutlinedButton);
       await _tap(tester, quality);
@@ -665,6 +680,7 @@ class _SettingsRuntime {
   final WindowsMusicPreferences preferences;
   final audio = _EffectsRuntime();
   final player = _SettingsPlayer();
+  final impulse = _ImpulseBackend();
   late SleepTimerNotifier timer;
   late ProviderContainer container;
   SleepTimerState get timerState => container.read(sleepTimerProvider);
@@ -720,6 +736,14 @@ Future<_SettingsRuntime> _openSettings(
           return runtime.audio.audio;
         }),
         ikSpatialRuntimeProvider.overrideWith((ref) => runtime.audio.spatial),
+        ikImpulseRuntimeProvider.overrideWith(
+          (ref) => IkImpulseCoordinator(
+            capability: () => runtime.impulse,
+            initial: const ImpulseSettings(),
+            save: (value) => box.put('ik.impulse.v1', value.toMap()),
+            pollAutomatically: false,
+          ),
+        ),
         sleepTimerProvider.overrideWith((ref) {
           final settings = ref.read(audioEffectsSettingsProvider);
           runtime.timer = SleepTimerNotifier(

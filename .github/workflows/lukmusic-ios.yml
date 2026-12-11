@@ -3,6 +3,11 @@ name: LukMusic iPhone 构建与验收
 on:
   workflow_dispatch:
     inputs:
+      product-effects-run:
+        description: 离线产品可选的已通过音效 Run ID，留空使用原产品配置
+        type: string
+        required: false
+        default: ''
       effects-only:
         description: 仅验真实原生音效与播放器接缝，不生成正式安装包
         type: boolean
@@ -60,7 +65,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: lukmusic-ios-${{ github.ref }}-${{ inputs.effects-only && 'effects' || inputs.offline-sources && 'product-offline' || (inputs.product-only && 'product' || ((inputs.pcm-only || inputs.pcm-content-only || inputs.pcm-recovery-only || inputs.pcm-codec-only || inputs.pcm-silence-only) && 'pcm' || 'full')) }}
+  group: lukmusic-ios-${{ github.ref }}-${{ inputs.product-effects-run && format('product-effects-{0}', github.run_id) || inputs.effects-only && 'effects' || inputs.offline-sources && 'product-offline' || (inputs.product-only && 'product' || ((inputs.pcm-only || inputs.pcm-content-only || inputs.pcm-recovery-only || inputs.pcm-codec-only || inputs.pcm-silence-only) && 'pcm' || 'full')) }}
   cancel-in-progress: true
 
 env:
@@ -69,13 +74,25 @@ env:
 
 jobs:
   ios:
-    if: ${{ !inputs.effects-only }}
+    if: ${{ !inputs.effects-only || inputs.product-effects-run }}
+    permissions:
+      contents: read
+      actions: read
+    env:
+      IOS_BUILD_DEFINES: ios/lukmusic-defines.json
+      IOS_PRODUCT_EFFECTS_RUN: ${{ inputs.product-effects-run }}
     runs-on: macos-15-intel
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ inputs.product-effects-run && '0' || '1' }}
       - name: 核对本次验收范围
         run: |
+          if [ -n "$IOS_PRODUCT_EFFECTS_RUN" ] && { [ "${{ github.event_name }}" != workflow_dispatch ] || [ "${{ inputs.product-only }}" != true ] || [ "${{ inputs.offline-sources }}" != true ] || [ "${{ inputs.effects-only }}" = true ] || [ "${{ inputs.skip-package }}" = true ]; }; then
+            echo "音效运行号只用于显式调度的离线产品打包。" >&2
+            exit 1
+          fi
           if [ "${{ inputs.offline-sources }}" = "true" ] && [ "${{ inputs.product-only }}" != "true" ]; then
             echo "离线音源基包须显式选择产品定向模式。" >&2
             exit 1
@@ -127,6 +144,25 @@ jobs:
               output.write(f"LUKMUSIC_VERSION={version['version']}\nLUKMUSIC_BUILD={version['build']}\n")
           PY
 
+      - name: 核实已通过的独立音效运行
+        id: audio_evidence
+        if: ${{ inputs.product-effects-run != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/ios_product_effects.py --run-id "$IOS_PRODUCT_EFFECTS_RUN" --output "$RUNNER_TEMP/lukmusic-product-effects"
+          echo "IOS_BUILD_DEFINES=$RUNNER_TEMP/lukmusic-product-effects/dart-defines.json" >> "$GITHUB_ENV"
+
+      - name: 准备固定版本的产品音效插件
+        if: ${{ inputs.product-effects-run != '' }}
+        run: |
+          flutter config --no-enable-swift-package-manager
+          cp pubspec.lock "$RUNNER_TEMP/LukMusic-hosted-lock.yaml"
+          python3 scripts/prepare_ios_effects.py
+          flutter pub get --offline
+          ruby -ryaml -e 'a=YAML.load_file(ARGV[0]); b=YAML.load_file("pubspec.lock"); original=a["packages"].delete("just_audio"); patched=b["packages"].delete("just_audio"); abort("隔离副本必须保持0.9.46及path来源") unless original["version"] == "0.9.46" && patched["version"] == "0.9.46" && patched["source"] == "path" && patched["description"]["path"] == ".ik-packages/just_audio"; abort("无关固定依赖发生变化") unless a == b' "$RUNNER_TEMP/LukMusic-hosted-lock.yaml"
+          test ! -e .ik-packages/just_audio/darwin/just_audio/Package.swift
+
       - name: 检查 iOS 接线与相关共享接口
         id: preflight
         if: ${{ !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only && !inputs.pcm-silence-only }}
@@ -138,6 +174,9 @@ jobs:
           flutter test --no-pub --dart-define-from-file=ios/lukmusic-defines.json ios/acceptance/ios_audio_gate.dart ios/acceptance/ios_wiring_test.dart ios/acceptance/ios_effects_test.dart ios/acceptance/ios_ui_test.dart ios/acceptance/ios_source_diagnostics_test.dart
           flutter test --no-pub --dart-define-from-file=ios/lukmusic-defines.json --dart-define=IK_ANDROID_PAGE_PREVIEW=true ios/acceptance/ios_playback_insets_test.dart
           flutter test --no-pub ios/acceptance/bundled_sources_test.dart ios/acceptance/kugou_new_songs_test.dart ios/acceptance/source_playback_gate_test.dart ios/acceptance/impulse_bundled_assets_test.dart
+          if [ -n "$IOS_PRODUCT_EFFECTS_RUN" ]; then
+            flutter test --no-pub --dart-define-from-file="$IOS_BUILD_DEFINES" ios/acceptance/ios_effects_bridge_test.dart ios/acceptance/ios_effects_test.dart
+          fi
 
       - name: 选择实际可用的 iPhone 模拟器
         id: simulator
@@ -194,7 +233,7 @@ jobs:
       - name: 执行真实 WebKit 沙箱与 PCM 音频门
         id: native
         run: |
-          flutter build ios --config-only --simulator --debug --no-codesign --no-pub --target ios/acceptance/native_host.dart --dart-define-from-file=ios/lukmusic-defines.json --build-name "$LUKMUSIC_VERSION" --build-number "$LUKMUSIC_BUILD"
+          flutter build ios --config-only --simulator --debug --no-codesign --no-pub --target ios/acceptance/native_host.dart --dart-define-from-file="$IOS_BUILD_DEFINES" --build-name "$LUKMUSIC_VERSION" --build-number "$LUKMUSIC_BUILD"
           selected_tests=()
           if [ "${{ inputs.product-only }}" = "true" ]; then
             python3 - <<'PY'
@@ -307,7 +346,7 @@ jobs:
       - name: 执行完整 Dart 音源运行时门
         if: ${{ !cancelled() && !inputs.pcm-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only && !inputs.pcm-silence-only && steps.preflight.outcome == 'success' && steps.simulator.outcome == 'success' }}
         run: |
-          python3 scripts/verify_ios_runtime.py --device "$IOS_DEVICE" --log "$RUNNER_TEMP/LukMusic-Runtime.log" --dart-define-from-file=ios/lukmusic-defines.json --build-timeout 1800
+          python3 scripts/verify_ios_runtime.py --device "$IOS_DEVICE" --log "$RUNNER_TEMP/LukMusic-Runtime.log" --dart-define-from-file="$IOS_BUILD_DEFINES" --build-timeout 1800
           echo "IOS_RUNTIME_GATE_PASSED=1" >> "$GITHUB_ENV"
 
       - name: 执行正式入口启动与首页门
@@ -324,10 +363,14 @@ jobs:
 
       - name: 构建 iPhone arm64 自用安装包
         if: ${{ !inputs.pcm-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only && !inputs.pcm-silence-only && !inputs.skip-package }}
+        env:
+          IOS_EFFECTS_PROOF_SHA256: ${{ steps.audio_evidence.outputs.proof_sha256 }}
         run: |
           set -o pipefail
-          flutter build ios --release --no-codesign --no-pub --target lib/main_ios.dart --dart-define-from-file=ios/lukmusic-defines.json --build-name "$LUKMUSIC_VERSION" --build-number "$LUKMUSIC_BUILD" --verbose 2>&1 | tee "$RUNNER_TEMP/LukMusic-ProductBuild.log"
-          python3 scripts/package_ios.py --profile "$IOS_ACCEPTANCE_PROFILE"
+          flutter build ios --release --no-codesign --no-pub --target lib/main_ios.dart --dart-define-from-file="$IOS_BUILD_DEFINES" --build-name "$LUKMUSIC_VERSION" --build-number "$LUKMUSIC_BUILD" --verbose 2>&1 | tee "$RUNNER_TEMP/LukMusic-ProductBuild.log"
+          args=(--profile "$IOS_ACCEPTANCE_PROFILE")
+          if [ -n "$IOS_PRODUCT_EFFECTS_RUN" ]; then args+=(--effects-dir "$RUNNER_TEMP/lukmusic-product-effects"); fi
+          python3 scripts/package_ios.py "${args[@]}"
 
       - uses: actions/upload-artifact@v4
         if: ${{ !inputs.pcm-only && !inputs.pcm-content-only && !inputs.pcm-recovery-only && !inputs.pcm-codec-only && !inputs.pcm-silence-only && !inputs.skip-package }}
@@ -355,7 +398,7 @@ jobs:
             ${{ runner.temp }}/LukMusic-Sandbox.xcresult
 
   effects:
-    if: ${{ inputs.effects-only }}
+    if: ${{ inputs.effects-only && !inputs.product-effects-run }}
     runs-on: macos-15-intel
     timeout-minutes: 100
     steps:

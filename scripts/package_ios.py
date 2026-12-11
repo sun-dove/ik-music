@@ -12,9 +12,13 @@ import subprocess
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--profile', choices=['full', 'product-only', 'product-offline'], default='full')
-profile = parser.parse_args().profile
+parser.add_argument('--effects-dir', type=Path, help='本次离线产品作业已经核实的音效证据目录')
+args = parser.parse_args()
+profile = args.profile
 product_only = profile in ('product-only', 'product-offline')
 offline_sources = profile == 'product-offline'
+if bool(args.effects_dir) != bool(os.environ.get('IOS_PRODUCT_EFFECTS_RUN')) or (args.effects_dir and not offline_sources):
+    raise SystemExit('产品音效须同时提供本次运行号、证据目录和离线打包模式。')
 if os.environ.get('IOS_ACCEPTANCE_PROFILE', 'full') != profile:
     raise SystemExit('打包 profile 必须与本次工作流显式选择的验收模式一致。')
 native_gate = 'IOS_SANDBOX_GATE_PASSED' if product_only else 'IOS_NATIVE_GATE_PASSED'
@@ -44,6 +48,11 @@ else:
     if network.get('complete') is not True or network.get('outcome') not in ('passed', 'degraded'):
         raise SystemExit('本次音源联网报告不完整，停止打包。')
 app = root / 'build/ios/iphoneos/Runner.app'
+effects_evidence = None
+defines = json.loads((root / 'ios/lukmusic-defines.json').read_text(encoding='utf-8'))
+if args.effects_dir:
+    from ios_product_effects import release_record
+    defines, effects_evidence = release_record(root, app, args.effects_dir)
 if offline_sources:
     assets = app / 'Frameworks/App.framework/flutter_assets/assets'
     sources = assets / 'bundled-sources'
@@ -55,6 +64,8 @@ if offline_sources:
     samples = any(path.is_file() for path in (assets / 'source-acceptance').rglob('*'))
     if extra_sources or samples:
         raise SystemExit('离线基包不得包含额外音源文件或验收样本。')
+    if args.effects_dir and (assets / 'audio-effects/android-presets/probe-48000.mp3').exists():
+        raise SystemExit('音效产品基包包含独立 MP3 验收素材。')
 info = plistlib.loads((app / 'Info.plist').read_bytes())
 expected = {
     'CFBundleDisplayName': 'LukMusic',
@@ -91,7 +102,7 @@ record = {
     'installation': '使用自己的 Apple 账户通过 AltStore Classic 重新签名安装',
     'sourceCommit': os.environ.get('GITHUB_SHA', ''),
     'simulator': {'device': os.environ.get('IOS_DEVICE_NAME', ''), 'runtime': os.environ.get('IOS_RUNTIME', '')},
-    'dartDefines': json.loads((root / 'ios/lukmusic-defines.json').read_text(encoding='utf-8')),
+    'dartDefines': defines,
     'acceptanceProfile': profile,
     'validation': {
         'nativeSandbox': 'passed', 'pcmTransport': 'not_run' if product_only else 'passed', 'dartRuntime': 'passed',
@@ -110,6 +121,8 @@ if offline_sources:
     record['validation'].update({
         'appStartupAndSettings': 'not_run', 'pcmStatefulLifecycle': 'not_run', 'nativeAudioEffects': 'not_run',
     })
+    if effects_evidence:
+        record['validation']['nativeAudioEffectsEvidence'] = effects_evidence
 elif product_only:
     record['validation']['pcmEvidence'] = {
         'currentRun': 'not_run', 'historicalEvidenceCountedAsCurrentPass': False,
