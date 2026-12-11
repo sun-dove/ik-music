@@ -162,8 +162,9 @@
   XCTAssertTrue(succeeded);
   if (!succeeded) return NO;
   [player play];
+  __block NSDictionary *report;
   const BOOL ready = [self waitFor:^BOOL {
-    NSDictionary *report = [session readEqualizer];
+    report = [session readEqualizer];
     return [report[@"seekEpoch"] unsignedLongLongValue] == epoch &&
         [report[@"appliedSeekEpoch"] unsignedLongLongValue] == epoch &&
         [report[@"processedFrames"] unsignedLongLongValue] >= 2048 &&
@@ -175,8 +176,8 @@
         (long)player.timeControlStatus, (long)item.status, player.error ?: item.error, [session readEqualizer]];
   }];
   if (ready) {
-    NSDictionary *report = [session readEqualizer];
     XCTAssertNotNil(report[@"firstProcessedSeekTime"]);
+    XCTAssertGreaterThan([report[@"sampleRate"] doubleValue], 0.0);
     XCTAssertEqualWithAccuracy([report[@"firstProcessedSeekTime"] doubleValue], seconds,
         1.5 / [report[@"sampleRate"] doubleValue], @"首个实际写回的目标 PCM 帧必须与定位一致");
   }

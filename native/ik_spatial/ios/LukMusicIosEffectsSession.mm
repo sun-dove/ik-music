@@ -187,7 +187,6 @@ struct ItemState {
   // 所有权容器仅在主线程读写；RT 只使用已发布且有 hazard 保护的裸指针。
   std::vector<std::unique_ptr<GraphSet>> graphs;
   std::atomic<uint64_t> seekStamp{0}, acknowledgedSeek{0}, rejectedSeek{0};
-  std::atomic<int> controlError{NoFailure};
   std::atomic<double> targetSeconds{-1}, completedTargetSeconds{-1};
   Report report;
   // 新旧 tap 可短暂重叠，只有取得处理权的回调可访问下面的 DSP 状态。
@@ -274,7 +273,7 @@ struct TapBinding {
   const StateOwner item;
   std::atomic<bool> active{true}, planar{false}, supported{false};
   std::atomic<uint64_t> prepareGeneration{0};
-  std::atomic<int> rate{0};
+  std::atomic<int> rate{0}, controlError{NoFailure};
 #if defined(LUKMUSIC_EFFECTS_ACCEPTANCE) && LUKMUSIC_EFFECTS_ACCEPTANCE
   std::atomic<uint64_t> timedCallbacks{0};
   std::atomic<double> firstMediaStart{-1}, lastMediaEnd{-1}, firstProcessedSeekTime{-1};
@@ -384,7 +383,7 @@ void processTap(MTAudioProcessingTapRef tap, CMItemCount requested,
       sourceSeekStamp != state->seekStamp.load()) return;
   TapBinding *running = nullptr;
   if (!state->processing.compare_exchange_strong(running, binding)) {
-    if (running == binding) state->controlError.store(ProcessingFailure);
+    if (running == binding) binding->controlError.store(ProcessingFailure);
     return;
   }
   struct Exit { ItemState *state; ~Exit() { state->processing.store(nullptr); } } exit{state};
@@ -856,10 +855,7 @@ static NSError *attachFreshTap(LukMusicEffectsItem *record) {
   if (record->binding && record->binding->prepareGeneration.load() != 0) {
     if (attachFreshTap(record)) {
       record->binding->active.store(false);
-      state->controlError.store(TapReplacementFailure);
-    } else {
-      int previous = TapReplacementFailure;
-      state->controlError.compare_exchange_strong(previous, NoFailure);
+      record->binding->controlError.store(TapReplacementFailure);
     }
   }
   state->seekStamp.store(epoch * 2);
@@ -894,16 +890,17 @@ static NSError *attachFreshTap(LukMusicEffectsItem *record) {
     seek = stamp / 2;
     report = record->state->report.read();
     TapBinding *binding = record->binding.get();
+    const bool supported = binding && binding->active.load() && binding->supported.load();
     const uint64_t prepare = binding ? binding->prepareGeneration.load() : 0;
     accepted = !(stamp & 1) && stamp == record->state->seekStamp.load() &&
         (!seek || (record->state->acknowledgedSeek.load() == seek &&
                    record->state->rejectedSeek.load() != seek)) &&
         report.seekEpoch == seek && report.revision == configuration.revision &&
-        binding && binding->active.load() && binding->supported.load() && report.prepareGeneration * 2 == prepare;
+        supported && report.prepareGeneration * 2 == prepare;
     if (report.revision == configuration.revision && report.seekEpoch == seek &&
         report.prepareGeneration * 2 == prepare) errorCode = report.error;
     if (seek && record->state->rejectedSeek.load() == seek) errorCode = SeekFailure;
-    const int controlError = record->state->controlError.load();
+    const int controlError = binding ? binding->controlError.load() : NoFailure;
     if (controlError != NoFailure) { errorCode = controlError; accepted = false; }
   }
   const uint64_t frames = accepted ? report.frames : 0;
