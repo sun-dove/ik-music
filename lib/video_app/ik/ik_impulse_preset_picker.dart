@@ -1,12 +1,11 @@
-import '../../l10n/ik_workspace_strings.dart';
-import '../../l10n/ik_strings.dart';
-import '../../l10n/ik_impulse_strings.dart';
-
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/platform/platform_utils.dart';
+import '../../l10n/ik_impulse_strings.dart';
+import '../../l10n/ik_workspace_strings.dart';
 import 'ik_controls.dart';
 import 'ik_impulse_library.dart';
 import 'ik_impulse_manager.dart';
@@ -69,6 +68,7 @@ class _IkImpulsePresetPickerState extends ConsumerState<IkImpulsePresetPicker> {
                       ),
                   },
             dismissOnSystemBack: true,
+            consumeOutsideTap: PlatformUtils.isMobile,
             onChanged: actions.selectPreset,
           )
         : Text(preset!.name);
@@ -110,16 +110,10 @@ class _IkImpulsePresetPickerState extends ConsumerState<IkImpulsePresetPicker> {
               ),
             ],
           ),
-          if (state.status != IkImpulseStatus.active) ...[
+          if (state.status == IkImpulseStatus.failed ||
+              state.status == IkImpulseStatus.unsupported) ...[
             const SizedBox(height: 4),
-            Text(
-              state.status == IkImpulseStatus.applying
-                  ? IkImpulseStrings.preparing
-                  : state.message.isEmpty
-                  ? IkStrings.close
-                  : state.message,
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
+            Text(state.message, style: Theme.of(context).textTheme.bodySmall),
           ],
           if (state.status == IkImpulseStatus.failed)
             TextButton(

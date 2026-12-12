@@ -13,6 +13,7 @@ class IkSelect<T> extends StatefulWidget {
     this.enabled = true,
     this.alignToDesign = false,
     this.dismissOnSystemBack = false,
+    this.consumeOutsideTap = false,
   });
   final String label;
   final T value;
@@ -21,6 +22,7 @@ class IkSelect<T> extends StatefulWidget {
   final bool enabled;
   final bool alignToDesign;
   final bool dismissOnSystemBack;
+  final bool consumeOutsideTap;
   @override
   State<IkSelect<T>> createState() => _IkSelectState<T>();
 }
@@ -50,6 +52,7 @@ class _IkSelectState<T> extends State<IkSelect<T>> {
         : null;
     final menu = MenuAnchor(
       controller: backMenu,
+      consumeOutsideTap: widget.consumeOutsideTap,
       onOpen: backMenu == null ? null : _refreshMenuBack,
       onClose: backMenu == null ? null : _refreshMenuBack,
       childFocusNode: _focus,

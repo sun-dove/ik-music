@@ -87,7 +87,7 @@ void main() {
     AppPlatform.android,
     AppPlatform.windows,
   ]) {
-    testWidgets('${platform.name} 已生效行隐藏，真实等待和失败提示及重试保持', (tester) async {
+    testWidgets('${platform.name} 预设常规状态单行，失败时显示原因并可重试', (tester) async {
       // ignore: invalid_use_of_visible_for_testing_member
       PlatformUtils.setDebugOverride(platform);
       final backend = _ImpulseBackend();
@@ -128,10 +128,14 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text(IkImpulseStrings.waiting), findsOneWidget);
-      final waitingHeight = tester
-          .getSize(find.byType(IkImpulsePresetPicker))
-          .height;
+      final picker = find.byType(IkImpulsePresetPicker);
+      final toggle = find.byKey(const ValueKey('ik-impulse-switch'));
+      expect(
+        container.read(ikImpulseRuntimeProvider).status,
+        IkImpulseStatus.waiting,
+      );
+      expect(find.text(IkImpulseStrings.waiting), findsNothing);
+      final waitingHeight = tester.getSize(picker).height;
       backend.frames = 4096;
       await coordinator.refresh();
       await tester.pumpAndSettle();
@@ -143,16 +147,8 @@ void main() {
         find.text(IkImpulseStrings.presetActive(IkImpulseStrings.srsName)),
         findsNothing,
       );
-      expect(
-        tester.getSize(find.byType(IkImpulsePresetPicker)).height,
-        lessThan(waitingHeight),
-      );
-      expect(
-        tester
-            .widget<Switch>(find.byKey(const ValueKey('ik-impulse-switch')))
-            .value,
-        isTrue,
-      );
+      expect(tester.getSize(picker).height, waitingHeight);
+      expect(tester.widget<Switch>(toggle).value, isTrue);
       expect(find.text(IkImpulseStrings.srsName), findsOneWidget);
       backend.error = '处理失败';
       await coordinator.refresh();
@@ -169,14 +165,104 @@ void main() {
         tester,
         find.widgetWithText(TextButton, IkWorkspaceStrings.retry),
       );
-      expect(find.text(IkImpulseStrings.waiting), findsOneWidget);
+      expect(
+        container.read(ikImpulseRuntimeProvider).status,
+        IkImpulseStatus.waiting,
+      );
+      expect(find.text(IkImpulseStrings.waiting), findsNothing);
+      expect(tester.getSize(picker).height, waitingHeight);
       expect(
         find.widgetWithText(TextButton, IkWorkspaceStrings.retry),
         findsNothing,
       );
+      await _tap(tester, toggle);
+      expect(tester.widget<Switch>(toggle).value, isFalse);
+      expect(find.text(IkImpulseStrings.waiting), findsNothing);
+      expect(tester.getSize(picker).height, waitingHeight);
+      await coordinator.refresh();
+      await tester.pumpAndSettle();
+      expect(
+        container.read(ikImpulseRuntimeProvider).status,
+        IkImpulseStatus.off,
+      );
+      expect(find.text(IkStrings.close), findsNothing);
+      expect(tester.getSize(picker).height, waitingHeight);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     });
+  }
+
+  if (ikClearImpulsePreviewEnabled) {
+    Future<void> pressBack(WidgetTester tester) async {
+      const channel = SystemChannels.navigation;
+      await messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(const MethodCall('popRoute')),
+        null,
+      );
+      await tester.pumpAndSettle();
+    }
+
+    for (final platform in [AppPlatform.android, AppPlatform.ios]) {
+      testWidgets('${platform.name} 预设列表外首次点按只收起，第二次才能切换均衡器', (tester) async {
+        final runtime = await _openEffects(
+          tester,
+          platform: platform,
+          mobile: true,
+          equalizerSupported: true,
+          onAudioSettings: () {},
+        );
+        final picker = find.byKey(const ValueKey('ik-impulse-preset-picker'));
+        final item = find.widgetWithText(
+          MenuItemButton,
+          IkImpulseStrings.srsName,
+        );
+        final preset = QuickEqualizerPreset.clearVocal;
+        final row = find.widgetWithText(ListTile, preset.label);
+        final tap = tester.getRect(row).centerRight - const Offset(18, 0);
+        final calls = runtime.equalizerCalls;
+        await tester.tap(picker);
+        await tester.pumpAndSettle();
+        expect(item, findsOneWidget);
+        expect(tap.dx, greaterThan(tester.getRect(item).right));
+        await tester.tapAt(tap);
+        await tester.pumpAndSettle();
+        expect(item, findsNothing);
+        expect(picker, findsOneWidget);
+        expect(runtime.store.writes, isEmpty);
+        expect(runtime.equalizerCalls, calls);
+        await tester.tapAt(tap);
+        await tester.pumpAndSettle();
+        expect(runtime.store.writes, hasLength(1));
+        expect(
+          AudioEffectsSettings.fromJson(runtime.store.value)
+              .selectedQuickPreset,
+          preset,
+        );
+        expect(runtime.equalizerCalls, calls + 1);
+        await tester.tap(picker);
+        await tester.pumpAndSettle();
+        await tester.tap(item);
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: picker,
+            matching: find.text(IkImpulseStrings.srsName),
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(picker);
+        await tester.pumpAndSettle();
+        expect(item, findsOneWidget);
+        await pressBack(tester);
+        expect(item, findsNothing);
+        expect(picker, findsOneWidget);
+        await pressBack(tester);
+        expect(picker, findsNothing);
+        expect(runtime.store.writes, hasLength(1));
+        expect(tester.takeException(), isNull);
+      });
+    }
   }
 
   for (final mobile in [false, true]) {
@@ -406,7 +492,7 @@ void main() {
         expect(tester.widget<Switch>(impulse).onChanged, isNotNull);
         await _tap(tester, impulse);
         expect(runtime.impulse.applied.enabled, isTrue);
-        expect(find.text(IkImpulseStrings.waiting), findsOneWidget);
+        expect(find.text(IkImpulseStrings.waiting), findsNothing);
         await _tap(tester, impulse);
         expect(runtime.impulse.applied.enabled, isFalse);
       } else {
@@ -585,6 +671,7 @@ Future<_EffectsRuntime> _openEffects(
   );
   // 由正式协调器执行无后端分支，避免直接伪造界面期望的状态。
   await runtime.initialize();
+  final impulse = _ImpulseBackend();
 
   await tester.pumpWidget(
     ProviderScope(
@@ -598,6 +685,14 @@ Future<_EffectsRuntime> _openEffects(
           return runtime.audio;
         }),
         ikSpatialRuntimeProvider.overrideWith((ref) => runtime.spatial),
+        ikImpulseRuntimeProvider.overrideWith(
+          (ref) => IkImpulseCoordinator(
+            capability: () => impulse,
+            initial: const ImpulseSettings(),
+            save: (_) async {},
+            pollAutomatically: false,
+          ),
+        ),
       ],
       child: MaterialApp(
         theme: ThemeData(
