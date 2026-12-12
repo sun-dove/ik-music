@@ -37,6 +37,8 @@ static char adapterKey, initialSeekKey;
 @property(nonatomic, copy) NSString *playerId;
 @property(nonatomic, strong) NSHashTable<AVPlayerItem *> *items;
 @property(nonatomic, weak) AVPlayerItem *currentItem;
+@property(nonatomic, weak) AVPlayer *player;
+@property(nonatomic, copy) float (^intendedRate)(void);
 @property(nonatomic) BOOL invalidated;
 - (nullable LukMusicIosEffectsSession *)session;
 - (NSDictionary *)report:(NSDictionary *)report;
@@ -163,6 +165,15 @@ static FlutterError *LukMusicError(NSError *error) {
 
 - (BOOL)isRegistered { return self.session != nil; }
 
+- (void)bindPlayer:(AVPlayer *)player intendedRate:(float (^)(void))intendedRate {
+    _player = player;
+    _intendedRate = [intendedRate copy];
+}
+
+- (BOOL)deferPlaybackDuringSeekWithCallerResume:(BOOL)callerWillResume {
+    return [self.session deferPlaybackForPlayer:_player callerWillResume:callerWillResume];
+}
+
 - (NSDictionary *)report:(NSDictionary *)report {
     LukMusicItemOwner *holder = _currentItem ? objc_getAssociatedObject(_currentItem, &adapterKey) : nil;
     if (!holder.error || ![report[@"needsPCM"] boolValue]) return report;
@@ -244,14 +255,5 @@ void LukMusicSeekItem(AVPlayerItem *item, CMTime time, void (^completion)(BOOL))
         [item seekToTime:time toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero completionHandler:completion];
         return;
     }
-    const uint64_t epoch = [session willSeekItem:item toTime:time];
-    [item seekToTime:time toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero completionHandler:^(BOOL finished) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (adapter.session == session && !holder.retired &&
-                objc_getAssociatedObject(item, &adapterKey) == holder) {
-                [session didSeekItem:item atTime:time epoch:epoch finished:finished];
-            }
-            if (completion) completion(finished);
-        });
-    }];
+    [session seekItem:item toTime:time player:adapter.player intendedRate:adapter.intendedRate completion:completion];
 }

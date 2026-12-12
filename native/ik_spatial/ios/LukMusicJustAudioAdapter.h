@@ -13,6 +13,8 @@ NS_ASSUME_NONNULL_BEGIN
 + (instancetype)adapterForMessenger:(NSObject<FlutterBinaryMessenger> *)messenger
                            playerId:(NSString *)playerId;
 - (BOOL)isRegistered;
+- (void)bindPlayer:(AVPlayer *)player intendedRate:(float (^)(void))intendedRate;
+- (BOOL)deferPlaybackDuringSeekWithCallerResume:(BOOL)callerWillResume;
 - (void)prepareItems:(NSArray<AVPlayerItem *> *)items completion:(void (^)(void))completion;
 - (void)retireItem:(AVPlayerItem *)item;
 - (void)setCurrentItem:(nullable AVPlayerItem *)item;

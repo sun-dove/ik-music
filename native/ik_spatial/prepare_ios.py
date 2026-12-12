@@ -19,6 +19,13 @@ def captured_ivars(text: str) -> str:
 
 
 QUEUE_ADAPTER = r'''
+- (void)lukMusicApplyPlaybackRate:(float)rate callerWillResume:(BOOL)callerWillResume {
+#if TARGET_OS_IOS
+    if ([_lukMusicEffects deferPlaybackDuringSeekWithCallerResume:callerWillResume]) return;
+#endif
+    _player.rate = rate;
+}
+
 - (void)lukMusicCancelEnqueue {
 #if TARGET_OS_IOS
     ++_lukMusicQueueEpoch;
@@ -113,6 +120,18 @@ def patch_player(text: str) -> str:
 #if TARGET_OS_IOS
     _lukMusicEffects = [LukMusicJustAudioAdapter adapterForMessenger:[registrar messenger] playerId:idParam];
 #endif''')
+    text = replace_once(text, '        _player = [[AVQueuePlayer alloc] initWithItems:@[]];', '''        _player = [[AVQueuePlayer alloc] initWithItems:@[]];
+#if TARGET_OS_IOS
+        __weak AudioPlayer *seekOwner = self;
+        [_lukMusicEffects bindPlayer:_player intendedRate:^float {
+            AudioPlayer *owner = seekOwner;
+            if (!owner || !owner->_playing || owner->_processingState == completed) return 0;
+            // 外层显式 seek 的最终回调会读取最新速度，包括接管了前一轮内部暂持的情况。
+            if (CMTIME_IS_VALID(owner->_seekPos) ||
+                (owner->_lukMusicQueuePending && owner->_processingState == loading)) return 0;
+            return owner->_speed;
+        }];
+#endif''')
     text = replace_once(text, '- (void)removeItemObservers:(AVPlayerItem *)playerItem {',
                         '- (void)removeItemObservers:(AVPlayerItem *)playerItem {\n'
                         '#if TARGET_OS_IOS\n    [_lukMusicEffects retireItem:playerItem];\n#endif')
@@ -130,21 +149,26 @@ def patch_player(text: str) -> str:
 #if TARGET_OS_IOS
     if (!(_lukMusicQueuePending && _processingState == loading))
 #endif
-        _player.rate = _speed;''')
+        [self lukMusicApplyPlaybackRate:_speed callerWillResume:CMTIME_IS_VALID(_seekPos)];''')
     text = replace_once(text, '    if (_playing && _player) {', '''    if (_playing && _player
 #if TARGET_OS_IOS
         && !(_lukMusicQueuePending && _processingState == loading)
 #endif
     ) {''')
+    text = replace_once(text, '        _player.rate = speed;',
+                        '        [self lukMusicApplyPlaybackRate:speed callerWillResume:CMTIME_IS_VALID(_seekPos)];')
     # 新 load 淘汰旧 prepare 与旧 seek 的 continuation；原 abortExistingConnection 负责回复旧 load。
     start = text.index('- (void)load:')
     end = text.index('\n- (void)updateOrder', start)
     load = text[start:end]
+    load = replace_once(load, '        _player.rate = _speed;',
+                        '        [self lukMusicApplyPlaybackRate:_speed callerWillResume:NO];')
     signature = load.splitlines()[0]
     load = replace_once(load, signature, signature + '''
     [self lukMusicCancelEnqueue];
 #if TARGET_OS_IOS
     ++_lukMusicSeekEpoch;
+    if ([_lukMusicEffects isRegistered]) _seekPos = kCMTimeInvalid;
 #endif''')
     marker = '    [self enqueueFrom:_index];'
     offset = load.index(marker)
@@ -172,6 +196,11 @@ def patch_player(text: str) -> str:
     start = text.index('- (void)seek:(CMTime)position index:')
     end = text.index('\n- (void)dispose:', start)
     seek = text[start:end]
+    # 完成回调及无需第二次 seek 的跨曲恢复都可能遇到同一 item 尚未完成的 clip 起点定位。
+    seek, restores = re.subn(r'(?m)^([ \t]*)(?:self->)?_player\.rate = ((?:self->)?_speed);$',
+                             r'\1[self lukMusicApplyPlaybackRate:\2 callerWillResume:NO];', seek)
+    if restores != 5:
+        raise ValueError('just_audio 五处定位后的速度恢复接缝变化')
     signature = seek.splitlines()[0]
     seek = replace_once(seek, signature, signature + '''
 #if TARGET_OS_IOS

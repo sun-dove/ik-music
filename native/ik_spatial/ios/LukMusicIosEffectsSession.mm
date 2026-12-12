@@ -1,6 +1,7 @@
 #import "LukMusicIosEffectsSession.h"
 #import <MediaToolbox/MediaToolbox.h>
 #if defined(LUKMUSIC_EFFECTS_ACCEPTANCE) && LUKMUSIC_EFFECTS_ACCEPTANCE
+#import "LukMusicIosEffectsAcceptance.h"
 #import <mach/mach_time.h>
 #define SEEK_TRACE_ONLY(...) __VA_ARGS__
 #define SEEK_TRACE_EXIT(reason) return trace.finish(reason)
@@ -643,6 +644,9 @@ std::atomic<uint64_t> nextOwner{1};
 @property(nonatomic, strong) AVPlayerItem *item;
 @property(nonatomic, strong, nullable) AVAssetTrack *track;
 @property(nonatomic, strong, nullable) AVAudioMix *mix;
+@property(nonatomic, weak, nullable) AVPlayer *seekingPlayer;
+@property(nonatomic, copy, nullable) float (^intendedRate)(void);
+@property(nonatomic) BOOL resumeAfterSeek;
 @property(nonatomic, copy, nullable) void (^completion)(NSError * _Nullable);
 @end
 @implementation LukMusicEffectsItem
@@ -916,7 +920,66 @@ static NSError *attachFreshTap(LukMusicEffectsItem *record) {
 }
 
 - (void)setCurrentItem:(AVPlayerItem *)item {
-  if (!_disposed) _currentItem = item;
+  if (_disposed || _currentItem == item) return;
+  if (_currentItem) {
+    LukMusicEffectsItem *previous = [_items objectForKey:_currentItem];
+    previous.seekingPlayer = nil;
+    previous.intendedRate = nil;
+    previous.resumeAfterSeek = NO;
+  }
+  _currentItem = item;
+}
+
+- (BOOL)deferPlaybackForPlayer:(AVPlayer *)player callerWillResume:(BOOL)callerWillResume {
+  AVPlayerItem *item = player.currentItem;
+  LukMusicEffectsItem *record = item ? [_items objectForKey:item] : nil;
+  if (!record || record.seekingPlayer != player) return NO;
+  if (!callerWillResume) record.resumeAfterSeek = YES;
+  return YES;
+}
+
+- (uint64_t)seekItem:(AVPlayerItem *)item toTime:(CMTime)time player:(AVPlayer *)player
+         intendedRate:(float (^)(void))intendedRate completion:(void (^)(BOOL))completion {
+  LukMusicEffectsItem *record = [_items objectForKey:item];
+  const BOOL currentItem = player.currentItem == item;
+  const BOOL coordinate = player && record.mix && intendedRate &&
+      (_committed.needsPCM() || record.seekingPlayer == player);
+  if (coordinate) {
+    if (record.seekingPlayer != player) record.resumeAfterSeek = NO;
+    record.seekingPlayer = player;
+    record.intendedRate = intendedRate;
+    // 正在播放时重挂 tap 会让 AVPlayer 消耗目标首段。先停实际时钟，再让原控制方决定是否恢复。
+    if (currentItem && player.rate != 0) {
+      record.resumeAfterSeek = YES;
+      [player pause];
+    }
+  }
+  const uint64_t epoch = [self willSeekItem:item toTime:time];
+  __weak LukMusicIosEffectsSession *weakSession = self;
+  __weak AVPlayerItem *weakItem = item;
+  __weak AVPlayer *weakPlayer = player;
+  SEEK_TRACE_ONLY(const BOOL traceSeek = epoch && record->state->seekTrace;
+                  if (traceSeek) [self recordAcceptanceSeek:item epoch:epoch target:time
+                                                   finished:nil hostTime:mach_absolute_time()];)
+  [item seekToTime:time toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero completionHandler:^(BOOL finished) {
+    SEEK_TRACE_ONLY(const uint64_t returned = traceSeek ? mach_absolute_time() : 0;)
+    dispatch_async(dispatch_get_main_queue(), ^{
+      LukMusicIosEffectsSession *session = weakSession;
+      AVPlayerItem *source = weakItem;
+      LukMusicEffectsItem *latest = session && source ? [session->_items objectForKey:source] : nil;
+      const BOOL current = latest && epoch && latest->state->seekStamp.load() == epoch * 2;
+      AVPlayer *transport = weakPlayer;
+      const BOOL sameItem = !currentItem || (transport && transport.currentItem == source &&
+                                             (!coordinate || latest.seekingPlayer == transport));
+      if (current) {
+        SEEK_TRACE_ONLY(if (traceSeek) [session recordAcceptanceSeek:source epoch:epoch target:time
+                                                            finished:@(finished) hostTime:returned];)
+        [session didSeekItem:source atTime:time epoch:epoch finished:finished && sameItem];
+      }
+      if (completion) completion(finished && sameItem && (!epoch || current));
+    });
+  }];
+  return epoch;
 }
 
 - (uint64_t)willSeekItem:(AVPlayerItem *)item { return [self willSeekItem:item toTime:kCMTimeInvalid]; }
@@ -948,13 +1011,24 @@ static NSError *attachFreshTap(LukMusicEffectsItem *record) {
   if (_disposed || !record || !epoch || record->state->retired.load()) return;
   ItemState *state = record->state.get();
   if (state->seekStamp.load() != epoch * 2) return;
-  if (!finished) { state->rejectedSeek.store(epoch); return; }
   const double target = CMTimeGetSeconds(time);
-  if (!CMTIME_IS_NUMERIC(time) || !std::isfinite(target) || target < 0) {
-    state->rejectedSeek.store(epoch); return;
+  if (finished && CMTIME_IS_NUMERIC(time) && std::isfinite(target) && target >= 0) {
+    state->completedTargetSeconds.store(target);
+    state->acknowledgedSeek.store(epoch);
+  } else {
+    state->rejectedSeek.store(epoch);
   }
-  state->completedTargetSeconds.store(target);
-  state->acknowledgedSeek.store(epoch);
+  AVPlayer *player = record.seekingPlayer;
+  const BOOL resume = record.resumeAfterSeek;
+  float (^intendedRate)(void) = record.intendedRate;
+  record.seekingPlayer = nil;
+  record.intendedRate = nil;
+  record.resumeAfterSeek = NO;
+  // 最新一次失败也应归还我们暂持的时钟，旧请求、换曲、用户暂停都不能重新开播。
+  if (resume && player.currentItem == item && player.rate == 0 && intendedRate) {
+    const float rate = intendedRate();
+    if (std::isfinite(rate) && rate != 0) player.rate = rate;
+  }
 }
 
 - (NSDictionary<NSString *, id> *)readEffect:(NSUInteger)effect {
@@ -1104,8 +1178,6 @@ static NSError *attachFreshTap(LukMusicEffectsItem *record) {
 @end
 
 #if defined(LUKMUSIC_EFFECTS_ACCEPTANCE) && LUKMUSIC_EFFECTS_ACCEPTANCE
-#import "LukMusicIosEffectsAcceptance.h"
-
 static NSArray *seekTraceTime(CMTime time) {
   return @[@(time.value), @(time.timescale), @(time.flags), @(time.epoch)];
 }
