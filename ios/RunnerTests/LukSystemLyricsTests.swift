@@ -2,6 +2,43 @@ import XCTest
 @testable import Runner
 
 final class LukSystemLyricsTests: XCTestCase {
+  func testResumePublishesCurrentLineWithoutWaitingForOldUpdate() throws {
+    let first = LukLyricsActivity.ContentState(title: "歌名", artist: "歌手", line: "第一句", detail: "第二句", playing: true)
+    var next = first
+    next.line = "第二句"
+    next.detail = "第三句"
+    var publication = LukLyricsPublication()
+    let interrupted = try XCTUnwrap(publication.request(first))
+    XCTAssertNil(publication.request(first))
+    let resumed = try XCTUnwrap(publication.request(next, force: true))
+    publication.finish(interrupted)
+    XCTAssertNil(publication.committed)
+    publication.finish(resumed)
+    XCTAssertEqual(publication.committed, next)
+    XCTAssertNil(publication.request(next))
+    let repeated = try XCTUnwrap(publication.request(next, force: true))
+    publication.reset()
+    publication.finish(repeated)
+    XCTAssertNil(publication.committed)
+    XCTAssertNotNil(publication.request(next))
+  }
+
+  func testLockScreenLineMatchesPlayerAndLegacyActivity() throws {
+    let legacy = Data(#"{"title":"歌名","artist":"歌手","line":"当前句","detail":"译文","playing":true}"#.utf8)
+    var content = try JSONDecoder().decode(LukLyricsActivity.ContentState.self, from: legacy)
+    XCTAssertEqual(content.lockScreenText, "当前句")
+    content.cardLyrics = true
+    XCTAssertEqual(content.lockScreenText, "译文")
+    XCTAssertEqual(content.line, "当前句")
+    content.detail = "下一句"
+    XCTAssertEqual(content.lockScreenText, "下一句")
+    content.cardLyrics = false
+    XCTAssertEqual(content.lockScreenText, "当前句")
+    content.cardLyrics = true
+    content.detail = ""
+    XCTAssertEqual(content.lockScreenText, "当前句")
+  }
+
   func testNativeTimelineAcrossAppsAndSeek() {
     var timeline = LukLyricsTimeline()
     let rows: [[String: Any]] = (0...300).map { i in

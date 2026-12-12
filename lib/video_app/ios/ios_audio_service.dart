@@ -71,6 +71,9 @@ class IosAudioService implements PlaybackNotificationController {
   @override
   void detach() => _handler.detach();
 
+  void setNowPlayingLyric(String key, String? line) =>
+      _handler.setNowPlayingLyric(key, line);
+
   @override
   void update({
     required Song? currentSong,
@@ -99,6 +102,8 @@ class IosPlaybackAudioHandler extends BaseAudioHandler {
   JustAudioController? _audio;
   final _subscriptions = <StreamSubscription<dynamic>>[];
   Song? _song;
+  String? _nowPlayingLyric;
+  bool _restoredQueue = false;
   List<Song>? _playlist;
   int _sourceIndex = -1;
   int? _queueIndex;
@@ -115,6 +120,8 @@ class IosPlaybackAudioHandler extends BaseAudioHandler {
   void detach() {
     _actions = null;
     _song = null;
+    _nowPlayingLyric = null;
+    _restoredQueue = false;
     _playlist = null;
     _queueIndex = null;
     queue.add(const []);
@@ -127,6 +134,8 @@ class IosPlaybackAudioHandler extends BaseAudioHandler {
       unawaited(subscription.cancel());
     }
     _subscriptions.clear();
+    _restoredQueue = false;
+    if (!identical(_audio, controller)) _clearNowPlayingLyric();
     _audio = controller;
     _error = null;
     if (controller != null) {
@@ -212,6 +221,11 @@ class IosPlaybackAudioHandler extends BaseAudioHandler {
         songChanged ||
         !identical(playlist, _playlist) ||
         currentIndex != _sourceIndex;
+    if (songChanged) {
+      _nowPlayingLyric = null;
+      _restoredQueue =
+          currentSong != null && _audio == null && _actions != null;
+    }
     _song = currentSong;
     _position = position;
     _duration = duration;
@@ -237,11 +251,38 @@ class IosPlaybackAudioHandler extends BaseAudioHandler {
     _publishState();
   }
 
+  void setNowPlayingLyric(String key, String? line) {
+    if (key != mediaItem.value?.id) return;
+    final text = line?.trim();
+    final next = text == null || text.isEmpty ? null : text;
+    if (next == _nowPlayingLyric) return;
+    final ready =
+        _audio?.player.processingState == just_audio.ProcessingState.ready;
+    if (next != null && (_error != null || (!ready && !_restoredQueue))) return;
+    _nowPlayingLyric = next;
+    _publishState();
+    _publishMediaItem();
+  }
+
+  void _clearNowPlayingLyric() {
+    if (_nowPlayingLyric == null) return;
+    _nowPlayingLyric = null;
+    _publishMediaItem();
+  }
+
   void _publishMediaItem() {
     final song = _song;
-    final item = song == null
+    var item = song == null
         ? null
         : createPlaybackMediaItem(song, duration: _duration);
+    final line = _nowPlayingLyric;
+    if (item != null && line != null) {
+      final subtitle = [
+        if (item.artist != null) item.artist!,
+        item.title,
+      ].join('/');
+      item = item.copyWith(title: line, artist: subtitle);
+    }
     final previous = mediaItem.value;
     // MediaItem 的相等判断只比较 id，迟到的标签与时长需逐字段判断。
     if (item?.id != previous?.id ||
@@ -258,6 +299,12 @@ class IosPlaybackAudioHandler extends BaseAudioHandler {
     final player = _audio?.player;
     final hasSong = _song != null;
     final error = _error;
+    if (error != null ||
+        player?.processingState == just_audio.ProcessingState.idle ||
+        player?.processingState == just_audio.ProcessingState.completed ||
+        player?.processingState == just_audio.ProcessingState.loading) {
+      _clearNowPlayingLyric();
+    }
     final playing = hasSong && error == null && player?.playing == true;
     final position = player?.position ?? _position;
     _publishedPosition = position;
@@ -329,6 +376,8 @@ class IosPlaybackAudioHandler extends BaseAudioHandler {
   Future<void> stop() async {
     await _actions?.pause();
     await _audio?.stop();
+    _restoredQueue = false;
+    _clearNowPlayingLyric();
     // 恢复歌曲后可能尚无原生播放器，也必须完成系统停止状态。
     await super.stop();
   }

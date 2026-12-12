@@ -80,6 +80,7 @@ import 'features/player/data/playback_keep_alive_service.dart';
 import 'features/local_music/data/local_music_repository.dart';
 import 'features/local_music/presentation/providers/local_music_provider.dart';
 import 'video_app/ios/ios_audio_service.dart';
+import 'video_app/ios/ios_system_lyrics.dart';
 import 'video_app/ios/ios_favorite_command.dart';
 import 'video_app/ios/ios_download_folders.dart';
 import 'video_app/ios/ios_playback_mix.dart';
@@ -299,6 +300,7 @@ Future<void> _startIos() async {
   container = ProviderContainer(
     overrides: [
       iosPlaybackMixProvider.overrideWith((ref) => mix),
+      iosNowPlayingLyricProvider.overrideWithValue(iosAudio.setNowPlayingLyric),
       ikCompactMobileDetailsProvider.overrideWithValue(true),
       ikMobileGramophoneProvider.overrideWithValue(true),
       ikMobileVinylPlayerProvider.overrideWithValue(true),

@@ -62,14 +62,10 @@ private struct LukPlayerWidget: Widget {
 private struct LukLockLyrics: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: LukLyricsActivity.self) { context in
-      VStack(alignment: .leading, spacing: 5) {
-        Label(context.state.title, systemImage: context.state.playing ? "waveform" : "pause.fill")
-          .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-        Text(context.state.line).font(.headline).lineLimit(2)
-        if !context.state.detail.isEmpty {
-          Text(context.state.detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-        }
-      }.frame(maxWidth: .infinity, alignment: .leading).padding()
+      Label(context.state.lockScreenText, systemImage: context.state.playing ? "waveform" : "pause.fill")
+        .font(.subheadline).lineLimit(1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal).padding(.vertical, 10)
         .widgetURL(URL(string: "lukmusic://player"))
     } dynamicIsland: { context in
       DynamicIsland {

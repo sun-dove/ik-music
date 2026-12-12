@@ -8,6 +8,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import '../../features/player/presentation/providers/lyrics_offset_provider.dart';
 import '../../features/player/presentation/providers/lyrics_provider.dart';
 import '../../features/player/presentation/providers/player_provider.dart';
+import '../../lyrics/lyrics_progress.dart';
 import '../../lyrics/models/lyrics_line.dart';
 import '../ik/ik_impulse_runtime.dart';
 import '../ik/ik_playback_clock.dart';
@@ -15,21 +16,30 @@ import '../ik/ik_player_lyrics_style.dart';
 import '../ik/ik_windows_preview.dart';
 import '../ik/mobile/ik_mobile_lyric_fonts.dart';
 
+final iosNowPlayingLyricProvider = Provider<void Function(String, String?)?>(
+  (ref) => null,
+);
+
 final iosSystemLyricsProvider = ChangeNotifierProvider<IosSystemLyrics>(
   (ref) => IosSystemLyrics(ref),
 );
 
 class IosSystemLyrics extends ChangeNotifier {
   IosSystemLyrics(this.ref) {
+    _card = ref.read(iosNowPlayingLyricProvider);
+    final settings = Hive.isBoxOpen('settings') ? Hive.box('settings') : null;
+    _desktopWanted = _card != null && settings?.get(_desktopKey) != false;
     channel.setMethodCallHandler(_incoming);
     _ready = _initialize();
     ref.listen(playerProvider, (_, next) {
       final previous = _player;
       _player = next;
+      _updateListening();
       final changed =
           previous == null ||
           previous.currentSong != next.currentSong ||
           previous.isPlaying != next.isPlaying ||
+          (!next.isPlaying && previous.position != next.position) ||
           previous.isTransitioning != next.isTransitioning ||
           previous.playbackSpeed != next.playbackSpeed ||
           previous.error != next.error;
@@ -40,6 +50,16 @@ class IosSystemLyrics extends ChangeNotifier {
   }
 
   final Ref ref;
+  static const _desktopKey = 'ik.ios.desktopLyrics';
+  late final void Function(String, String?)? _card;
+  (String, String?)? _lastCard;
+  bool _desktopWanted = false;
+  bool _dismissalHandled = false;
+  bool _startFailed = false;
+  bool _needsHandshake = false;
+  Future<void>? _refreshing;
+  bool get desktopEnabled =>
+      lockActive || (_desktopWanted && lockAllowed && !_startFailed);
   static const channel = MethodChannel('ik.music/ios.systemLyrics');
   final _owner = DateTime.now().microsecondsSinceEpoch.toString();
   final _elapsed = Stopwatch()..start();
@@ -64,14 +84,25 @@ class IosSystemLyrics extends ChangeNotifier {
   Map<String, Object?>? _appearance, _sentAppearance;
 
   Future<void> _initialize() async {
+    await _connect();
+    if (_closed) return;
+    await _sync(force: true, resend: true);
+  }
+
+  Future<void> _connect() async {
     try {
       final result = await channel.invokeMapMethod<String, dynamic>('ready', {
         'owner': _owner,
       });
       if (_closed || result == null) return;
       _connected = true;
-      _state(result);
-      await _sync(force: true);
+      _needsHandshake = false;
+      final revision = result['revision'];
+      if (revision is int && revision > _revision) _revision = revision;
+      await _state(result);
+      if (_card != null && !_desktopWanted && lockActive && !busy) {
+        await _changeActivity('stopLock');
+      }
     } on MissingPluginException {
       _error('此安装包未包含 iPhone 系统歌词组件');
     } on PlatformException catch (e) {
@@ -87,9 +118,13 @@ class IosSystemLyrics extends ChangeNotifier {
 
   Future<dynamic> _incoming(MethodCall call) async {
     if (_closed) return false;
+    if (call.method == 'refresh') {
+      await refresh();
+      return true;
+    }
     final data = Map<String, dynamic>.from(call.arguments as Map);
     if (call.method == 'state') {
-      _state(data);
+      await _state(data);
       return true;
     }
     if (call.method != 'command') return false;
@@ -122,7 +157,7 @@ class IosSystemLyrics extends ChangeNotifier {
     return true;
   }
 
-  void _state(Map<dynamic, dynamic> data) {
+  Future<void> _state(Map<dynamic, dynamic> data) async {
     if (_closed) return;
     pipSupported = data['pipSupported'] == true;
     pipPrepared = data['pipPrepared'] == true;
@@ -136,9 +171,31 @@ class IosSystemLyrics extends ChangeNotifier {
             : 'idle');
     lockAllowed = data['lockAllowed'] == true;
     lockActive = data['lockActive'] == true;
+    final dismissed = !lockActive && data['dismissed'] == true;
+    final newlyDismissed = dismissed && !_dismissalHandled;
+    if (lockActive) {
+      _startFailed = false;
+      _dismissalHandled = false;
+    }
+    if (newlyDismissed) {
+      _dismissalHandled = true;
+      _desktopWanted = false;
+    }
     message = data['message'] as String? ?? '';
-    _listen(pipPrepared || lockActive || busy);
+    _updateListening();
     notifyListeners();
+    if (newlyDismissed && Hive.isBoxOpen('settings')) {
+      try {
+        await Hive.box('settings').put(_desktopKey, false);
+      } on Object {
+        if (!_desktopWanted) _error('无法保存桌面歌词设置，请重试');
+      }
+    }
+  }
+
+  void _updateListening() {
+    final hasCard = _card != null && _player?.currentSong != null;
+    _listen(pipPrepared || lockActive || busy || hasCard);
   }
 
   void _listen(bool active) {
@@ -193,13 +250,14 @@ class IosSystemLyrics extends ChangeNotifier {
       if (!change &&
           _lastTick != null &&
           now - _lastTick! < const Duration(seconds: 1)) {
+        if (_card != null) unawaited(_sync(force: false, cardOnly: true));
         return;
       }
       _clockIdentity = identity;
       _lastTick = now;
       unawaited(_sync(force: change));
     });
-    if (Hive.isBoxOpen('settings')) {
+    if (_card == null && Hive.isBoxOpen('settings')) {
       final box = Hive.box('settings');
       _readAppearance(box);
       _appearanceChanges = box.watch().listen((event) {
@@ -249,8 +307,33 @@ class IosSystemLyrics extends ChangeNotifier {
     }
   }
 
-  Future<void> _sync({required bool force}) async {
-    if (!_connected || _closed) return;
+  String? _lineAt(List<LyricsLine> lines, Duration position) {
+    var low = 0;
+    var high = lines.length;
+    while (low < high) {
+      final middle = (low + high) ~/ 2;
+      if (lines[middle].timestamp <= position) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    if (low == 0) return null;
+    final text = lines[low - 1].text.trim();
+    return text.isEmpty ? null : text;
+  }
+
+  Future<void> _sync({
+    required bool force,
+    bool resend = false,
+    bool cardOnly = false,
+  }) async {
+    if (_closed || (!_connected && _card == null)) return;
+    if (_needsHandshake && !cardOnly) {
+      await _connect();
+      if (_closed) return;
+      resend = true;
+    }
     final player = ref.read(playerProvider);
     final song = player.currentSong;
     final key = song == null ? '' : lyricsOffsetSongKey(song);
@@ -267,7 +350,8 @@ class IosSystemLyrics extends ChangeNotifier {
         : '暂无歌词';
     final includeLines =
         _listening &&
-        (key != _sentKey ||
+        (resend ||
+            key != _sentKey ||
             !identical(doc, _sentDocument) ||
             _sentStatus != status);
     final clock = _clock;
@@ -277,6 +361,13 @@ class IosSystemLyrics extends ChangeNotifier {
         tick.songKey == key &&
         tick.status != IkPlaybackClockStatus.unavailable &&
         tick.status != IkPlaybackClockStatus.waitingMedia;
+    final restoredPaused =
+        !player.isPlaying &&
+        tick != null &&
+        tick.songKey == null &&
+        !tick.pendingSeek &&
+        (tick.status == IkPlaybackClockStatus.waitingMedia ||
+            tick.status == IkPlaybackClockStatus.unavailable);
     final position = matching
         ? tick.positionAt(clock!.elapsed)
         : player.position;
@@ -296,6 +387,33 @@ class IosSystemLyrics extends ChangeNotifier {
               (ikClearImpulsePreviewEnabled
                   ? ref.read(ikImpulseRuntimeProvider).effectiveDelay
                   : Duration.zero);
+    final lines = doc?.lines ?? const <LyricsLine>[];
+    final untimed = doc?.format == LyricsFormat.unknown && lines.isNotEmpty;
+    final timeline = untimed
+        ? [
+            LyricsLine(
+              timestamp: Duration.zero,
+              text: lines.first.text,
+              translation: lines.first.translation,
+            ),
+          ]
+        : lines;
+    final line =
+        _card != null &&
+            !player.isTransitioning &&
+            player.error == null &&
+            (clock == null ||
+                restoredPaused ||
+                (matching && tick.status != IkPlaybackClockStatus.completed))
+        ? _lineAt(timeline, applyLyricsOffset(position, offset))
+        : null;
+    final card = (key, line);
+    final lineChanged = _lastCard != card;
+    if (_card != null && (lineChanged || resend || force)) {
+      _lastCard = card;
+      _card(key, line);
+    }
+    if (!_connected || (cardOnly && !lineChanged)) return;
     double seconds(Duration duration) => duration.inMicroseconds / 1000000;
     final revision = ++_revision;
     final appearance = _appearance;
@@ -319,11 +437,14 @@ class IosSystemLyrics extends ChangeNotifier {
           : 0.0,
       'statusText': status,
       'discontinuity': force,
-      if (appearance != null && !identical(appearance, _sentAppearance))
+      if (resend) 'forcePublish': true,
+      if (_card != null) 'cardLyrics': line != null,
+      if (appearance != null &&
+          (resend || !identical(appearance, _sentAppearance)))
         'style': appearance,
       if (includeLines)
         'lines': [
-          for (final line in doc?.lines ?? const <LyricsLine>[])
+          for (final line in timeline)
             {
               'time': seconds(line.timestamp),
               'text': line.text,
@@ -340,14 +461,34 @@ class IosSystemLyrics extends ChangeNotifier {
             },
         ],
     };
-    _sentAppearance = appearance;
-    if (includeLines) {
-      _sentKey = key;
-      _sentDocument = doc;
-      _sentStatus = status;
-    }
     try {
-      await channel.invokeMethod<bool>('sync', packet);
+      final accepted = await channel.invokeMethod<bool>('sync', packet);
+      if (_closed || revision != _revision) return;
+      if (accepted != true) {
+        _needsHandshake = true;
+        _sentKey = null;
+        _sentAppearance = null;
+        return;
+      }
+      _sentAppearance = appearance;
+      if (includeLines) {
+        _sentKey = key;
+        _sentDocument = doc;
+        _sentStatus = status;
+      }
+      final lifecycle = WidgetsBinding.instance.lifecycleState;
+      if (_desktopWanted &&
+          !_startFailed &&
+          lockAllowed &&
+          !lockActive &&
+          !busy &&
+          (lifecycle == null || lifecycle == AppLifecycleState.resumed) &&
+          song != null &&
+          player.isPlaying &&
+          !player.isTransitioning &&
+          player.error == null) {
+        await _changeActivity('startLock');
+      }
     } on PlatformException catch (e) {
       if (revision == _revision) {
         _sentKey = null;
@@ -357,34 +498,68 @@ class IosSystemLyrics extends ChangeNotifier {
     }
   }
 
-  Future<void> refresh() async {
+  Future<void> refresh() =>
+      _refreshing ??= _refresh().whenComplete(() => _refreshing = null);
+
+  Future<void> _refresh() async {
     await _ready;
-    if (!_connected || _closed) return;
+    if (_closed) return;
+    _startFailed = false;
+    await _connect();
+    if (_closed) return;
+    final clock = _clock;
+    if (clock is IkPlaybackClockController) await clock.sampleNow();
+    await _sync(force: true, resend: true);
+  }
+
+  Future<void> setDesktopEnabled(bool enabled) async {
+    await _ready;
+    if (_closed || busy || !_connected) return;
+    final previous = _desktopWanted;
+    _desktopWanted = enabled;
+    _startFailed = false;
+    busy = true;
+    notifyListeners();
     try {
-      final data = await channel.invokeMapMethod<String, dynamic>('state');
-      if (data != null) _state(data);
-    } on PlatformException catch (e) {
-      _error(e.message ?? '无法读取系统歌词状态');
+      if (Hive.isBoxOpen('settings')) {
+        await Hive.box('settings').put(_desktopKey, enabled);
+      }
+    } on Object {
+      _desktopWanted = previous;
+      _error('无法保存桌面歌词设置，请重试');
+      return;
+    } finally {
+      busy = false;
+      if (!_closed) notifyListeners();
     }
+    if (_closed || (enabled && _player?.currentSong == null)) return;
+    await action(enabled ? 'startLock' : 'stopLock');
   }
 
   Future<void> action(String method) async {
     await _ready;
+    await _changeActivity(method, syncFirst: true);
+  }
+
+  Future<void> _changeActivity(String method, {bool syncFirst = false}) async {
     if (!_connected || _closed || busy) return;
     busy = true;
     message = '';
     _listen(true);
     notifyListeners();
     try {
-      await _sync(force: true);
+      if (syncFirst) await _sync(force: true);
+      if (_closed) return;
       final data = await channel.invokeMapMethod<String, dynamic>(method);
-      if (data != null) _state(data);
+      if (data != null) await _state(data);
+      if (method == 'startLock') _startFailed = !lockActive;
     } on PlatformException catch (e) {
+      if (method == 'startLock') _startFailed = true;
       _error(e.message ?? '系统未能完成操作');
     } finally {
       if (!_closed) {
         busy = false;
-        _listen(pipPrepared || lockActive);
+        _updateListening();
         notifyListeners();
       }
     }
@@ -409,61 +584,26 @@ class IosSystemLyricsControls extends ConsumerWidget {
     final hasSong = ref.watch(
       playerProvider.select((s) => s.currentSong != null),
     );
-    final pipDescription = switch (lyrics.pipPhase) {
-      'active' => '正在其他 App 上方显示歌词',
-      'starting' => '系统正在开启画中画',
-      'stopping' => '系统正在关闭画中画',
-      'ready' => '可在预览窗口点击“开启画中画歌词”',
-      'preparing' => '正在准备系统画中画',
-      _ =>
-        !lyrics.pipSupported
-            ? '当前设备或安装包不支持画中画'
-            : hasSong
-            ? '打开预览后，可启动系统画中画'
-            : '选一首歌曲后即可开启',
-    };
     return Material(
       type: MaterialType.transparency,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          ListTile(
-            title: const Text('画中画歌词'),
-            subtitle: Text(pipDescription),
-            trailing: Icon(
-              lyrics.pipPrepared
-                  ? Icons.stop_circle_outlined
-                  : Icons.picture_in_picture_alt,
-            ),
-            enabled:
-                !lyrics.busy &&
-                lyrics.pipPhase != 'stopping' &&
-                (lyrics.pipPrepared || (hasSong && lyrics.pipSupported)),
-            onTap: () => lyrics.action(
-              lyrics.pipPrepared ? 'stopPicture' : 'startPicture',
-            ),
-          ),
-          ListTile(
-            title: const Text('锁屏歌词'),
+          SwitchListTile(
+            title: const Text('桌面歌词'),
             subtitle: Text(
               lyrics.lockActive
-                  ? '锁屏实时活动已开启'
+                  ? '灵动岛正在显示歌词'
                   : !lyrics.lockAllowed
-                  ? '当前无法使用实时活动，请检查系统设置'
-                  : hasSong
-                  ? '在锁屏显示当前歌词'
-                  : '选一首歌曲后即可开启',
+                  ? '实时活动不可用'
+                  : !hasSong && lyrics.desktopEnabled
+                  ? '等待播放'
+                  : '灵动岛',
             ),
-            trailing: Icon(
-              lyrics.lockActive
-                  ? Icons.stop_circle_outlined
-                  : Icons.lock_outline,
-            ),
-            enabled:
-                !lyrics.busy &&
-                (lyrics.lockActive || (hasSong && lyrics.lockAllowed)),
-            onTap: () =>
-                lyrics.action(lyrics.lockActive ? 'stopLock' : 'startLock'),
+            value: lyrics.desktopEnabled,
+            onChanged: !lyrics.busy && (lyrics.lockActive || lyrics.lockAllowed)
+                ? lyrics.setDesktopEnabled
+                : null,
           ),
           if (lyrics.message.isNotEmpty)
             Padding(

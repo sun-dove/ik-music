@@ -3,6 +3,32 @@ import AVKit
 import Flutter
 import WidgetKit
 
+struct LukLyricsPublication {
+  typealias Content = LukLyricsActivity.ContentState
+  private(set) var committed: Content?
+  private var pending: Content?
+  private var generation = 0
+
+  mutating func request(_ next: Content, force: Bool = false) -> Int? {
+    guard force || next != (pending ?? committed) else { return nil }
+    generation += 1
+    pending = next
+    return generation
+  }
+
+  mutating func finish(_ ticket: Int) {
+    guard ticket == generation, let pending else { return }
+    committed = pending
+    self.pending = nil
+  }
+
+  mutating func reset(_ content: Content? = nil) {
+    generation += 1
+    pending = nil
+    committed = content
+  }
+}
+
 final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   private let channel: FlutterMethodChannel
   private let picture = LukLyricsPicture()
@@ -10,7 +36,10 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   private var activity: Activity<LukLyricsActivity>?
   private var observation: Task<Void, Never>?
   private var publication: Task<Void, Never>?
-  private var lastContent: LukLyricsActivity.ContentState?
+  private var updates = LukLyricsPublication()
+  private var retiring = Set<String>()
+  private var dismissed = false
+  private var cardLyrics = false
   private var snapshot: LukWidgetSnapshot?
   private var timer: Timer?
   private var message: String?
@@ -26,6 +55,8 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
   private init(_ channel: FlutterMethodChannel) {
     self.channel = channel
     super.init()
+    NotificationCenter.default.addObserver(self, selector: #selector(unlocked(_:)),
+      name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
     picture.timeline = { [weak self] in self?.timeline ?? LukLyricsTimeline() }
     picture.changed = { [weak self] error in
       guard let self else { return }
@@ -57,7 +88,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
      "pipPossible": picture.possible, "pipPhase": picture.phase, "frames": picture.frames,
      "revision": timeline.revision, "position": timeline.seconds(at: ProcessInfo.processInfo.systemUptime),
      "lockAllowed": ActivityAuthorizationInfo().areActivitiesEnabled,
-     "lockActive": activity != nil, "message": message ?? ""]
+     "lockActive": activity != nil, "dismissed": dismissed, "message": message ?? ""]
   }
   private func notify() { if ready { channel.invokeMethod("state", arguments: state) } }
 
@@ -66,7 +97,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     switch call.method {
     case "ready":
       if let client = args["owner"] as? String, client != authority {
-        authority = client; timeline = LukLyricsTimeline()
+        authority = client; timeline = LukLyricsTimeline(); cardLyrics = false
       }
       ready = true
       Task { @MainActor [weak self] in
@@ -78,14 +109,16 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
           if !accepted { throw LukPlaybackError.noTrack }
         }
       }
-      if activity == nil, let existing = Activity<LukLyricsActivity>.activities.first(where: {
-        $0.activityState == .active || $0.activityState == .stale
-      }) { observe(existing) }
+      restoreActivity(reconnect: true)
       result(state)
-    case "state": result(state)
+    case "state":
+      restoreActivity()
+      result(state)
     case "sync":
+      let previousKey = timeline.key
       guard args["owner"] as? String == authority,
             timeline.update(args, now: ProcessInfo.processInfo.systemUptime) else { result(false); return }
+      cardLyrics = args["cardLyrics"] as? Bool ?? (previousKey == timeline.key && cardLyrics)
       let home = LukWidgetSnapshot(title: timeline.title, artist: timeline.artist, playing: timeline.playing)
       if snapshot != home {
         snapshot = home
@@ -101,7 +134,7 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
         endActivity()
       } else {
         picture.refresh(force: args["discontinuity"] as? Bool == true)
-        publish()
+        publish(force: args["forcePublish"] as? Bool == true)
       }
       result(true)
     case "startPicture":
@@ -122,14 +155,20 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       guard ActivityAuthorizationInfo().areActivitiesEnabled else {
         result(failure("live_disabled", "请在系统设置中允许 LukMusic 实时活动")); return
       }
+      restoreActivity()
       do {
         if activity == nil {
+          guard UIApplication.shared.applicationState == .active else {
+            result(failure("foreground", "请在 LukMusic 前台开启桌面歌词")); return
+          }
           let content = currentContent()
           let new = try Activity.request(attributes: LukLyricsActivity(session: UUID()),
             content: ActivityContent(state: content, staleDate: nil), pushType: nil)
-          lastContent = content; observe(new)
+          observe(new); notify()
+        } else {
+          publish(force: true)
         }
-        schedule(); result(state)
+        result(state)
       } catch { result(failure("live_failed", error.localizedDescription)) }
     case "stopLock": endActivity(); result(state)
     default: result(FlutterMethodNotImplemented)
@@ -140,33 +179,69 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
     message = text; notify(); return FlutterError(code: code, message: text, details: nil)
   }
 
+  @objc private func unlocked(_ notification: Notification) {
+    guard ready else { return }
+    restoreActivity(reconnect: true)
+    publish(force: true)
+    channel.invokeMethod("refresh", arguments: [:])
+  }
+
+  private func restoreActivity(reconnect: Bool = false) {
+    if activity?.activityState == .dismissed { dismissed = true }
+    let available = Activity<LukLyricsActivity>.activities.filter {
+      !retiring.contains($0.id) && ($0.activityState == .active || $0.activityState == .stale)
+    }
+    if let existing = available.first(where: { $0.id == activity?.id }) ?? available.first {
+      if reconnect || existing.id != activity?.id || observation == nil { observe(existing) }
+    } else if activity != nil {
+      detachActivity()
+    }
+    schedule()
+  }
+
   private func observe(_ current: Activity<LukLyricsActivity>) {
+    publication?.cancel(); publication = nil
+    updates.reset(current.content.state)
+    dismissed = false
     activity = current
     observation?.cancel()
     observation = Task { @MainActor [weak self] in
       for await status in current.activityStateUpdates {
-        guard let self, self.activity?.id == current.id else { return }
+        guard !Task.isCancelled, let self, self.activity?.id == current.id else { return }
         if status == .ended || status == .dismissed {
-          self.activity = nil; self.lastContent = nil; self.schedule(); self.notify(); return
+          self.dismissed = status == .dismissed
+          self.detachActivity(); self.notify(); return
         }
+        if status == .stale { self.publish(force: true) }
       }
     }
-    schedule(); notify()
+    schedule()
+  }
+
+  private func detachActivity() {
+    activity = nil
+    observation?.cancel(); observation = nil
+    publication?.cancel(); publication = nil
+    updates.reset()
+    schedule()
   }
 
   private func endActivity() {
     guard let old = activity else { return }
-    activity = nil; observation?.cancel(); lastContent = nil
-    let pending = publication; publication = nil
-    Task { await pending?.value; await old.end(nil, dismissalPolicy: .immediate) }
-    schedule(); notify()
+    retiring.insert(old.id)
+    detachActivity()
+    Task { @MainActor [weak self] in
+      await old.end(nil, dismissalPolicy: .immediate)
+      self?.retiring.remove(old.id)
+    }
+    notify()
   }
 
   private func schedule() {
     let needed = picture.prepared || activity != nil
     if !needed { timer?.invalidate(); timer = nil; return }
     let interval = picture.prepared ? 0.05 : 0.25
-    guard timer?.timeInterval != interval else { return }
+    guard timer?.isValid != true || timer?.timeInterval != interval else { return }
     timer?.invalidate()
     let ticker = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
       self?.picture.refresh(); self?.publish()
@@ -189,19 +264,27 @@ final class LukSystemLyricsPlugin: NSObject, FlutterPlugin {
       return result + "…"
     }
     return .init(title: visible(timeline.title), artist: visible(timeline.artist),
-                 line: visible(row.line), detail: visible(row.detail), playing: timeline.speed > 0)
+                 line: visible(row.line), detail: visible(row.detail), playing: timeline.speed > 0,
+                 cardLyrics: cardLyrics)
   }
 
-  private func publish() {
-    guard let current = activity else { return }
+  private func publish(force: Bool = false) {
+    guard let current = activity, !timeline.key.isEmpty else { return }
     let next = currentContent()
-    guard next != lastContent else { return }
-    lastContent = next
-    let previous = publication
+    guard let ticket = updates.request(next, force: force) else { return }
+    publication?.cancel()
+    let timestamp = Date()
     publication = Task { @MainActor [weak self] in
-      await previous?.value
-      guard self?.activity?.id == current.id, self?.lastContent == next else { return }
-      await current.update(ActivityContent(state: next, staleDate: nil))
+      guard !Task.isCancelled, self?.activity?.id == current.id else { return }
+      let content = ActivityContent(state: next, staleDate: nil)
+      if #available(iOS 17.2, *) {
+        await current.update(content, timestamp: timestamp)
+      } else {
+        await current.update(content)
+      }
+      guard !Task.isCancelled, let self, self.activity?.id == current.id else { return }
+      self.updates.finish(ticket)
+      self.publication = nil
     }
   }
 }

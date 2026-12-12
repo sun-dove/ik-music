@@ -191,6 +191,26 @@ void main() {
     }
   }
 
+  for (final platform in [AppPlatform.ios, AppPlatform.android]) {
+    testWidgets('${platform.name} 播放页更多菜单仅有一个对应的歌词设置入口', (tester) async {
+      final actions = <String>[];
+      await _showPlayer(tester, platform: platform, actions: actions);
+      await _tap(tester, find.byKey(const ValueKey('ik-mobile-player-more')));
+      final title = platform == AppPlatform.ios ? '桌面歌词' : '悬浮歌词';
+      final lyrics = find.widgetWithText(ListTile, title);
+      expect(lyrics, findsOneWidget);
+      expect(find.textContaining('画中画'), findsNothing);
+      expect(find.textContaining('锁屏歌词'), findsNothing);
+      await _tap(tester, lyrics);
+      expect(actions, ['lyrics']);
+      expect(
+        find.byKey(const ValueKey('ik-mobile-player-more-sheet')),
+        findsNothing,
+      );
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
   testWidgets('iOS 快捷音效面板末尾设置入口可见可点，沿用 16px 手势间距', (tester) async {
     final audio = IkAudioCoordinator(
       setFade: (_, _) {},

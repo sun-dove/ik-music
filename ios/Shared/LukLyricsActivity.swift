@@ -9,6 +9,11 @@ struct LukLyricsActivity: ActivityAttributes {
     var line: String
     var detail: String
     var playing: Bool
+    var cardLyrics: Bool?
+
+    var lockScreenText: String {
+      cardLyrics == true && !detail.isEmpty ? detail : line
+    }
   }
   let session: UUID
 }

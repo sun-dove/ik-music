@@ -648,12 +648,11 @@ void main() {
         textScale: scene.scale,
         onOpenPlayer: () => opened++,
       );
-      for (final title in ['画中画歌词', '锁屏歌词']) {
-        final tile = find.widgetWithText(ListTile, title);
-        expect(tester.widget<ListTile>(tile).enabled, isFalse);
-      }
+      expect(find.text('画中画歌词'), findsNothing);
+      expect(find.text('锁屏歌词'), findsNothing);
+      final control = find.widgetWithText(SwitchListTile, '桌面歌词');
+      expect(tester.widget<SwitchListTile>(control).onChanged, isNull);
       expect(find.text('此安装包未包含 iPhone 系统歌词组件'), findsOneWidget);
-      expect(find.byType(Switch), findsNothing);
       expect(find.byType(Slider), findsNothing);
       expect(find.text(IkWorkspaceStrings.lyricsColor), findsNothing);
       expect(find.text(IkWorkspaceStrings.lyricsHighlight), findsNothing);
@@ -668,8 +667,9 @@ void main() {
 
   testWidgets('iOS 旧构造缺省不显示无回调的播放按钮', (tester) async {
     await _openSettings(tester, box, section: 'lyrics');
-    expect(find.text('画中画歌词'), findsOneWidget);
-    expect(find.text('锁屏歌词'), findsOneWidget);
+    expect(find.text('画中画歌词'), findsNothing);
+    expect(find.text('锁屏歌词'), findsNothing);
+    expect(find.widgetWithText(SwitchListTile, '桌面歌词'), findsOneWidget);
     expect(find.text('打开正在播放'), findsNothing);
     expect(box.get('floating_lyrics_settings'), oldLyrics.toJson());
     expect(floatingCalls, 0);

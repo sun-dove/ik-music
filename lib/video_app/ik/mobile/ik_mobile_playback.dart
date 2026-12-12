@@ -653,7 +653,7 @@ class _IkMobilePlayerPageState extends ConsumerState<IkMobilePlayerPage> {
                   leading: const Icon(Icons.subtitles_outlined),
                   title: Text(
                     ikIosUiEnabled
-                        ? '画中画与锁屏歌词'
+                        ? IkStrings.floating
                         : IkMobilePlaybackStrings.floatingLyrics,
                   ),
                   onTap: () => open(widget.onLyricsSettings!),

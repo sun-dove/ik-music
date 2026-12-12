@@ -11,6 +11,7 @@ import 'package:mconnect/features/player/presentation/providers/player_provider.
 import 'package:mconnect/lyrics/models/lyrics_line.dart';
 import 'package:mconnect/models/song.dart';
 import 'package:mconnect/models/platform_type.dart';
+import 'package:mconnect/video_app/ik/ik_playback_clock.dart';
 import 'package:mconnect/video_app/ik/ik_player_lyrics_style.dart';
 import 'package:mconnect/video_app/ios/ios_system_lyrics.dart';
 
@@ -36,6 +37,9 @@ class _Player extends StateNotifier<PlayerState> implements PlayerNotifier {
   int pauses = 0;
   void switchTo(Song song) =>
       state = PlayerState(currentSong: song, isPlaying: true);
+  void restore(Song song, Duration position) =>
+      state = PlayerState(currentSong: song, position: position);
+  void clear() => state = const PlayerState();
   @override
   Future<void> pause() async {
     pauses++;
@@ -44,6 +48,40 @@ class _Player extends StateNotifier<PlayerState> implements PlayerNotifier {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Clock implements IkPlaybackClockSource {
+  final events = StreamController<IkPlaybackClockSnapshot>.broadcast(
+    sync: true,
+  );
+  @override
+  Stream<IkPlaybackClockSnapshot> get snapshots => events.stream;
+  @override
+  Duration elapsed = Duration.zero;
+  @override
+  IkPlaybackClockSnapshot snapshot = const IkPlaybackClockSnapshot();
+
+  void sample(
+    int seconds, {
+    bool notify = true,
+    Song song = _second,
+    IkPlaybackClockStatus status = IkPlaybackClockStatus.sampled,
+  }) {
+    elapsed = Duration(seconds: seconds);
+    snapshot = IkPlaybackClockSnapshot(
+      songKey: lyricsOffsetSongKey(song),
+      mediaGeneration: 2,
+      sequence: snapshot.sequence + 1,
+      status: status,
+      position: elapsed,
+      observedAt: elapsed,
+      speed: 1,
+      paused: status == IkPlaybackClockStatus.paused,
+      buffering: status == IkPlaybackClockStatus.buffering,
+      duration: const Duration(minutes: 5),
+    );
+    if (notify) events.add(snapshot);
+  }
 }
 
 void main() {
@@ -55,11 +93,17 @@ void main() {
   late List<Map<dynamic, dynamic>> packets;
   late List<String> calls;
   late bool decline;
+  late bool rejectLyrics;
+  late _Clock clock;
+  late List<(String, String?)> card;
   late int lyricsLoads;
   late Completer<LyricsDocument?> oldLyrics;
   setUp(() {
     player = _Player();
     decline = false;
+    rejectLyrics = false;
+    clock = _Clock();
+    card = [];
     packets = [];
     calls = [];
     lyricsLoads = 0;
@@ -77,24 +121,38 @@ void main() {
       switch (call.method) {
         case 'sync':
           packets.add(Map.from(call.arguments as Map));
+          if (rejectLyrics &&
+              (packets.last['lines'] as List?)?.isNotEmpty == true) {
+            return false;
+          }
           return true;
-        case 'startPicture':
-          status['pipPrepared'] = true;
-        case 'stopPicture':
-          status['pipActive'] = false;
-          status['pipPrepared'] = false;
         case 'startLock':
           if (decline) {
             throw PlatformException(code: 'live_disabled', message: '系统未授权');
           }
           status['lockActive'] = true;
+          status['dismissed'] = false;
         case 'stopLock':
           status['lockActive'] = false;
       }
       return Map.of(status);
     });
-    container = ProviderContainer(
+  });
+  tearDown(() async {
+    container.dispose();
+    await clock.events.close();
+    messenger.setMockMethodCallHandler(_chan, null);
+    if (Hive.isBoxOpen('settings')) await Hive.box('settings').close();
+  });
+
+  ProviderContainer makeContainer({bool withCard = false}) {
+    return ProviderContainer(
       overrides: [
+        if (withCard)
+          iosNowPlayingLyricProvider.overrideWithValue(
+            (key, line) => card.add((key, line)),
+          ),
+        ikMobilePlaybackClockProvider.overrideWithValue(clock),
         playerProvider.overrideWith((ref) => player),
         lyricsOffsetProvider.overrideWith((ref) => LyricsOffsetNotifier()),
         lyricsProvider.overrideWith((ref) async {
@@ -122,10 +180,10 @@ void main() {
         }),
       ],
     );
-  });
-  tearDown(() {
-    container.dispose();
-    messenger.setMockMethodCallHandler(_chan, null);
+  }
+
+  setUp(() {
+    container = makeContainer();
   });
 
   Future<dynamic> incoming(String method, Map<String, dynamic> args) async {
@@ -140,18 +198,221 @@ void main() {
     return data == null ? null : codec.decodeEnvelope(data);
   }
 
-  test('主屏元数据无需启动歌词解析，画中画系统回调才确认开启，停止保持播放', () async {
+  Future<IosSystemLyrics> beginSong({bool withCard = false}) async {
+    if (withCard) {
+      container.dispose();
+      player = _Player();
+      container = makeContainer(withCard: true);
+    }
+    final service = container.read(iosSystemLyricsProvider);
+    await service.refresh();
+    if (!withCard) await service.action('startLock');
+    clock.sample(2, notify: false);
+    player.switchTo(_second);
+    await container.read(lyricsProvider.future);
+    await Future<void>.delayed(Duration.zero);
+    expect(
+      packets.any(
+        (packet) =>
+            packet['position'] == 2.0 &&
+            packet['speed'] == 1.0 &&
+            (packet['lines'] as List?)?.length == 2,
+      ),
+      isTrue,
+    );
+    return service;
+  }
+
+  test('同曲复前台从2秒到8秒，立即重发整份歌词并复用原活动', () async {
+    final service = await beginSong();
+    calls.clear();
+    packets.clear();
+    clock.sample(8, notify: false);
+    await service.refresh();
+    expect(calls, isNot(contains('startLock')));
+    expect(packets.last['position'], 8.0);
+    expect(packets.last['speed'], 1.0);
+    expect(packets.last['lines'], hasLength(2));
+    expect(packets.last['forcePublish'], true);
+  });
+
+  test('完整歌词同步被拒后，同一首歌下次同步重发', () async {
+    rejectLyrics = true;
+    await beginSong();
+    rejectLyrics = false;
+    packets.clear();
+    clock.sample(8);
+    await Future<void>.delayed(Duration.zero);
+    expect(packets.last['position'], 8.0);
+    expect(packets.last['lines'], hasLength(2));
+  });
+
+  test('播放自动开启灵动岛，解锁停留桌面仍能补发，手动关闭后播放卡独立更新', () async {
+    await Hive.openBox('settings', bytes: Uint8List(0));
+    final service = await beginSong(withCard: true);
+    expect(calls.where((method) => method == 'startLock'), hasLength(1));
+    expect(card.last, ('local:two', '新歌首句'));
+    clock.sample(3);
+    final count = card.length;
+    clock.sample(4);
+    expect(card, hasLength(count));
+    clock.sample(8, notify: false);
+    await incoming('refresh', {});
+    expect(card.last, ('local:two', '新歌尾句'));
+    expect(packets.last['lines'], hasLength(2));
+    expect(packets.last['forcePublish'], isTrue);
+    expect(packets.last['cardLyrics'], isTrue);
+    await service.setDesktopEnabled(false);
+    expect(service.lockActive, isFalse);
+    await service.refresh();
+    clock.sample(2);
+    expect(card.last, ('local:two', '新歌首句'));
+    expect(calls.where((method) => method == 'startLock'), hasLength(1));
+    container.dispose();
+    player = _Player()..switchTo(_second);
+    container = makeContainer(withCard: true);
+    final restored = container.read(iosSystemLyricsProvider);
+    await restored.refresh();
+    await container.read(lyricsProvider.future);
+    await Future<void>.delayed(Duration.zero);
+    expect(restored.desktopEnabled, isFalse);
+    expect(card.last, ('local:two', '新歌首句'));
+    expect(calls.where((method) => method == 'startLock'), hasLength(1));
+    await restored.setDesktopEnabled(true);
+    expect(restored.lockActive, isTrue);
+    expect(player.pauses, 0);
+  });
+
+  test('实时活动禁用时自动显示播放卡歌词，前奏和切歌恢复歌曲信息', () async {
+    status['lockAllowed'] = false;
+    await beginSong(withCard: true);
+    expect(card.last, ('local:two', '新歌首句'));
+    clock.sample(0);
+    expect(card.last, ('local:two', null));
+    clock.sample(7);
+    expect(card.last, ('local:two', '新歌尾句'));
+    player.switchTo(_song);
+    oldLyrics.complete(null);
+    await container.read(lyricsProvider.future);
+    expect(card.last, ('local:one', null));
+    expect(calls, isNot(contains('startLock')));
+  });
+
+  test('活动意外结束，重复恢复只重建一次并同步最新歌词', () async {
+    final service = await beginSong(withCard: true);
+    status['lockActive'] = false;
+    await incoming('state', {...status, 'dismissed': false});
+    expect(service.desktopEnabled, isTrue);
+    calls.clear();
+    clock.sample(8, notify: false);
+    await Future.wait([service.refresh(), service.refresh()]);
+    expect(calls.where((method) => method == 'ready'), hasLength(1));
+    expect(calls.where((method) => method == 'startLock'), hasLength(1));
+    expect(service.lockActive, isTrue);
+    expect(card.last, ('local:two', '新歌尾句'));
+    expect(packets.last['position'], 8.0);
+    expect(packets.last['lines'], hasLength(2));
+  });
+
+  test('在系统移除活动后重开应用仍保持关闭，播放卡继续换句', () async {
+    await Hive.openBox('settings', bytes: Uint8List(0));
+    final service = await beginSong(withCard: true);
+    status['lockActive'] = false;
+    await incoming('state', {...status, 'dismissed': true});
+    await service.refresh();
+    clock.sample(8);
+    expect(card.last, ('local:two', '新歌尾句'));
+    expect(calls.where((method) => method == 'startLock'), hasLength(1));
+    expect(service.lockActive, isFalse);
+    container.dispose();
+    player = _Player()..switchTo(_second);
+    container = makeContainer(withCard: true);
+    final restored = container.read(iosSystemLyricsProvider);
+    await restored.refresh();
+    expect(restored.desktopEnabled, isFalse);
+    expect(calls.where((method) => method == 'startLock'), hasLength(1));
+  });
+
+  test('移除活动后在空队列重新开启，旧关闭通知不覆盖新选择', () async {
+    await Hive.openBox('settings', bytes: Uint8List(0));
+    final service = await beginSong(withCard: true);
+    status['lockActive'] = false;
+    status['dismissed'] = true;
+    await incoming('state', Map.of(status));
+    expect(service.desktopEnabled, isFalse);
+    player.clear();
+    await service.setDesktopEnabled(true);
+    await service.refresh();
+    expect(service.desktopEnabled, isTrue);
+    player.switchTo(_second);
+    await container.read(lyricsProvider.future);
+    await Future<void>.delayed(Duration.zero);
+    expect(service.lockActive, isTrue);
+    expect(calls.where((method) => method == 'startLock'), hasLength(2));
+  });
+
+  test('暂停启动时按保存进度选句，恢复媒体后使用真实位置和手动偏移', () async {
+    container.dispose();
+    player = _Player()..restore(_second, const Duration(seconds: 2));
+    container = makeContainer(withCard: true);
+    final service = container.read(iosSystemLyricsProvider);
+    await service.refresh();
+    expect(lyricsLoads, 1);
+    await container.read(lyricsProvider.future);
+    expect(card.last, ('local:two', '新歌首句'));
+    expect(packets.last['position'], 2.0);
+    player.restore(_second, const Duration(seconds: 8));
+    await Future<void>.delayed(Duration.zero);
+    expect(card.last, ('local:two', '新歌尾句'));
+    expect(packets.last['position'], 8.0);
+    expect(packets.last['speed'], 0.0);
+    clock.sample(5, status: IkPlaybackClockStatus.paused);
+    expect(card.last, ('local:two', '新歌首句'));
+    await container
+        .read(lyricsOffsetProvider.notifier)
+        .setOffset(const Duration(seconds: 2));
+    expect(card.last, ('local:two', '新歌尾句'));
+    expect(packets.last['speed'], 0.0);
+    expect(calls, isNot(contains('startLock')));
+  });
+
+  test('无时间戳时播放卡和灵动岛都显示播放栏首句', () async {
+    container.dispose();
+    player = _Player()..switchTo(_song);
+    clock.sample(8, song: _song, notify: false);
+    container = makeContainer(withCard: true);
+    final service = container.read(iosSystemLyricsProvider);
+    oldLyrics.complete(
+      const LyricsDocument(
+        lines: [
+          LyricsLine(timestamp: Duration.zero, text: '第一行'),
+          LyricsLine(timestamp: Duration.zero, text: '第二行'),
+        ],
+      ),
+    );
+    await container.read(lyricsProvider.future);
+    await service.refresh();
+    expect(card.last, ('local:one', '第一行'));
+    expect(packets.last['lines'], [
+      {'time': 0.0, 'text': '第一行', 'translation': ''},
+    ]);
+  });
+
+  test('主屏元数据无需启动歌词解析，兼容接收旧预览窗口状态', () async {
     final service = container.read(iosSystemLyricsProvider);
     await service.refresh();
     expect(packets.last['title'], '第一首');
     expect(lyricsLoads, 0);
-    await service.action('startPicture');
+    await incoming('state', {...status, 'pipPrepared': true});
     expect(service.pipPrepared, isTrue);
     expect(service.pipActive, isFalse);
-    status['pipActive'] = true;
-    await incoming('state', Map<String, dynamic>.from(status));
+    await incoming('state', {
+      ...status,
+      'pipPrepared': true,
+      'pipActive': true,
+    });
     expect(service.pipActive, isTrue);
-    await service.action('stopPicture');
+    await incoming('state', Map.of(status));
     expect(service.pipPrepared, isFalse);
     expect(player.pauses, 0);
   });
@@ -207,7 +468,7 @@ void main() {
     expect(service.lockActive, false);
   });
 
-  test('画中画复用播放器字号与颜色，修改和恢复时同步', () async {
+  test('来自旧预览窗口的状态仍能同步原字号与颜色', () async {
     final box = await Hive.openBox('settings', bytes: Uint8List(0));
     final preferences = IkPlayerLyricsPreferences(box);
     try {
@@ -223,7 +484,8 @@ void main() {
       final service = container.read(iosSystemLyricsProvider);
       await service.refresh();
       expect(packets.any((m) => m.containsKey('style')), isFalse);
-      await service.action('startPicture');
+      status['pipPrepared'] = true;
+      await service.refresh();
       final style =
           packets.lastWhere((m) => m.containsKey('style'))['style'] as Map;
       expect(style, containsPair('fontSize', 31.0));
@@ -237,14 +499,15 @@ void main() {
           packets.lastWhere((m) => m.containsKey('style'))['style'] as Map;
       expect(restored.containsKey('fontSize'), isFalse);
       expect(restored.containsKey('currentLineColor'), isFalse);
-      await service.action('stopPicture');
+      status['pipPrepared'] = false;
+      await incoming('state', Map.of(status));
     } finally {
       preferences.dispose();
       await box.close();
     }
   });
 
-  testWidgets('锁屏开启失败保留可重试操作并显示系统原因', (tester) async {
+  testWidgets('仅保留桌面歌词开关，开启失败保留可重试操作并显示系统原因', (tester) async {
     decline = true;
     await tester.pumpWidget(
       UncontrolledProviderScope(
@@ -255,15 +518,23 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('锁屏歌词'));
+    expect(find.text('画中画歌词'), findsNothing);
+    expect(find.text('锁屏歌词'), findsNothing);
+    expect(find.byType(SwitchListTile), findsOneWidget);
+    await tester.tap(find.text('桌面歌词'));
     await tester.pumpAndSettle();
     expect(find.text('系统未授权'), findsOneWidget);
     expect(container.read(iosSystemLyricsProvider).lockActive, false);
     decline = false;
-    await tester.tap(find.text('锁屏歌词'));
+    await tester.tap(find.text('桌面歌词'));
     await tester.pumpAndSettle();
-    expect(find.text('锁屏实时活动已开启'), findsOneWidget);
+    expect(
+      tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+      isTrue,
+    );
     expect(calls.where((m) => m == 'startLock'), hasLength(2));
+    expect(calls, isNot(contains('startPicture')));
+    expect(calls, isNot(contains('stopPicture')));
     await tester.pumpWidget(const SizedBox());
   });
 }

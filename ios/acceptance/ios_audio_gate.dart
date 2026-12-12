@@ -29,6 +29,134 @@ void main() {
   );
   const playlist = [first, second];
 
+  test('换句同步当前进度，歌曲和封面仍按原队列发布，清空歌词恢复标题', () {
+    final handler = IosPlaybackAudioHandler();
+    final audio = _NativeAudio();
+    addTearDown(() async {
+      handler.unbindAudioController(audio);
+      await audio.player.close();
+    });
+    handler.attach(_actions());
+    _update(handler, first, playlist, 0);
+    handler.bindAudioController(audio);
+    audio.player.emit(
+      playing: true,
+      processing: just_audio.ProcessingState.ready,
+    );
+    final original = handler.mediaItem.value!;
+    final originalQueue = handler.queue.value;
+    audio.player.setPosition(const Duration(milliseconds: 800));
+    handler.setNowPlayingLyric(original.id, '  第一句  ');
+    final current = handler.mediaItem.value!;
+    expect(current.title, '第一句');
+    expect(current.artist, '演奏者/本地歌曲');
+    expect(current.id, original.id);
+    expect(current.duration, original.duration);
+    expect(current.artUri, original.artUri);
+    expect(current.extras, original.extras);
+    expect(handler.queue.value, same(originalQueue));
+    expect(handler.queue.value.first.title, first.name);
+    expect(handler.queue.value.first.artist, '演奏者');
+    expect(handler.playbackState.value.updatePosition, audio.player.position);
+    final published = handler.playbackState.value;
+    handler.setNowPlayingLyric(original.id, '第一句');
+    expect(handler.mediaItem.value, same(current));
+    expect(handler.playbackState.value, same(published));
+    audio.player.setDuration(const Duration(seconds: 185));
+    expect(handler.mediaItem.value?.duration, const Duration(seconds: 185));
+    expect(handler.mediaItem.value?.title, '第一句');
+    handler.setNowPlayingLyric(original.id, '第二句');
+    expect(handler.mediaItem.value?.title, '第二句');
+    expect(handler.mediaItem.value?.artist, '演奏者/本地歌曲');
+    handler.setNowPlayingLyric(original.id, null);
+    expect(handler.mediaItem.value?.title, first.name);
+    expect(handler.mediaItem.value?.artist, '演奏者');
+    handler.setNowPlayingLyric(original.id, '旧歌末句');
+    _update(handler, second, playlist, 1);
+    expect(handler.mediaItem.value?.title, second.name);
+    handler.setNowPlayingLyric('qq:second', '新歌首句');
+    handler.setNowPlayingLyric(original.id, '旧歌迟到');
+    handler.setNowPlayingLyric(original.id, null);
+    expect(handler.mediaItem.value?.title, '新歌首句');
+    expect(handler.mediaItem.value?.artist, second.name);
+    handler.setNowPlayingLyric('qq:second', '   ');
+    expect(handler.mediaItem.value?.title, second.name);
+    expect(handler.mediaItem.value?.artist, isNull);
+    handler.detach();
+  });
+
+  test('恢复暂停队列时按已保存进度显示歌词，停止后拒收迟到歌词', () async {
+    final handler = IosPlaybackAudioHandler();
+    handler.attach(_actions());
+    handler.updatePlayback(
+      currentSong: first,
+      playlist: playlist,
+      currentIndex: 0,
+      position: const Duration(seconds: 8),
+      duration: first.duration,
+    );
+    handler.setNowPlayingLyric('local:first', '恢复的歌词');
+    expect(handler.mediaItem.value?.title, '恢复的歌词');
+    expect(handler.playbackState.value.playing, isFalse);
+    expect(
+      handler.playbackState.value.updatePosition,
+      const Duration(seconds: 8),
+    );
+    await handler.stop();
+    handler.setNowPlayingLyric('local:first', '迟到的歌词');
+    expect(handler.mediaItem.value?.title, first.name);
+    expect(
+      handler.playbackState.value.processingState,
+      AudioProcessingState.idle,
+    );
+    handler.detach();
+  });
+
+  test('播放出错、解绑和停止清除当前句，迟到的歌词无法恢复旧卡', () async {
+    final handler = IosPlaybackAudioHandler();
+    final audio = _NativeAudio();
+    addTearDown(() async {
+      handler.unbindAudioController(audio);
+      await audio.player.close();
+    });
+    handler.attach(_actions());
+    _update(handler, first, playlist, 0);
+    audio.player.emit(
+      playing: true,
+      processing: just_audio.ProcessingState.ready,
+    );
+    handler.bindAudioController(audio);
+    void showLine() {
+      handler.setNowPlayingLyric('local:first', '有效歌词');
+      expect(handler.mediaItem.value?.title, '有效歌词');
+    }
+
+    void checkCleared() {
+      expect(handler.mediaItem.value?.title, first.name);
+      handler.setNowPlayingLyric('local:first', '迟到的歌词');
+      expect(handler.mediaItem.value?.title, first.name);
+    }
+
+    showLine();
+    handler.reportError(audio, StateError('播放失败'), StackTrace.current);
+    checkCleared();
+    handler.clearError(audio);
+    showLine();
+    handler.unbindAudioController(audio);
+    checkCleared();
+    handler.bindAudioController(audio);
+    showLine();
+    await handler.stop();
+    checkCleared();
+    expect(
+      handler.playbackState.value.processingState,
+      AudioProcessingState.idle,
+    );
+    handler.detach();
+    handler.setNowPlayingLyric('local:first', '迟到的歌词');
+    expect(handler.mediaItem.value, isNull);
+  });
+
   test('恢复播放队列与切歌后，锁屏显示对应歌曲、封面、时长和队列位置', () {
     final handler = IosPlaybackAudioHandler();
     handler.attach(_actions());
