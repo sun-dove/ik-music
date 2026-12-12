@@ -65,7 +65,9 @@ class _EffectsMenu extends ConsumerWidget {
         ) ??
         false;
     final available = runtime != IkAudioStatus.unsupported;
-    final applied = runtime == IkAudioStatus.applied;
+    final showSelection = mobile
+        ? available && runtime != IkAudioStatus.failed
+        : runtime == IkAudioStatus.applied;
     final iosEqUnavailable = PlatformUtils.isIos && !available;
     final iosSpatialUnavailable =
         PlatformUtils.isIos && spatial.status == IkSpatialStatus.unsupported;
@@ -106,12 +108,14 @@ class _EffectsMenu extends ConsumerWidget {
       Key? key,
       required String label,
       required VoidCallback? onPressed,
+      bool selected = false,
       Widget? leadingIcon,
       Widget? trailingIcon,
     }) => mobile
         ? ListTile(
             key: key,
             enabled: onPressed != null,
+            selected: selected,
             minTileHeight: 48,
             contentPadding: const EdgeInsets.symmetric(horizontal: 12),
             leading: leadingIcon,
@@ -130,10 +134,11 @@ class _EffectsMenu extends ConsumerWidget {
     Widget entry(String label, bool selected, Future<void> Function() change) =>
         action(
           label: label,
+          selected: selected && showSelection,
           onPressed: available ? () => save(change) : null,
           leadingIcon: SizedBox.square(
             dimension: 18,
-            child: selected && applied
+            child: selected && showSelection
                 ? Icon(
                     Icons.check_rounded,
                     size: 18,

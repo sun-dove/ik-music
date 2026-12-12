@@ -265,6 +265,73 @@ void main() {
     }
   }
 
+  for (final platform in [AppPlatform.android, AppPlatform.ios]) {
+    testWidgets('${platform.name} 等待播放时均衡器标记跟随选择，重开和播放后仍唯一', (tester) async {
+      final runtime = await _openEffects(
+        tester,
+        platform: platform,
+        mobile: true,
+        equalizerSupported: true,
+        onAudioSettings: () {},
+      );
+      var waiting = true;
+      runtime.audio.waitForPlaybackWhen(() => waiting);
+      final initialCalls = runtime.equalizerCalls;
+
+      void expectSelected(String label) {
+        final row = find.widgetWithText(ListTile, label);
+        final check = find.byIcon(Icons.check_rounded);
+        expect(find.descendant(of: row, matching: check), findsOneWidget);
+        expect(check, findsOneWidget);
+        expect(tester.widget<ListTile>(row).selected, isTrue);
+        expect(
+          tester
+              .widgetList<ListTile>(find.byType(ListTile))
+              .where((tile) => tile.selected),
+          hasLength(1),
+        );
+      }
+
+      for (final preset in QuickEqualizerPreset.values) {
+        await _tap(tester, find.text(preset.label));
+        expect(
+          AudioEffectsSettings.fromJson(runtime.store.value)
+              .selectedQuickPreset,
+          preset,
+        );
+        expect(runtime.equalizerCalls, initialCalls);
+        expect(find.text(IkRuntimeStrings.audioWaiting), findsOneWidget);
+        expect(find.text(IkRuntimeStrings.audioApplied), findsNothing);
+        expectSelected(preset.label);
+      }
+      final last = QuickEqualizerPreset.values.last.label;
+      Navigator.of(tester.element(find.text(last))).pop();
+      await tester.pumpAndSettle();
+      await _tap(tester, find.text('打开音效弹层'));
+      expect(find.text(IkRuntimeStrings.audioWaiting), findsOneWidget);
+      expectSelected(last);
+      waiting = false;
+      await runtime.audio.applyWaitingEqualizer();
+      await tester.pumpAndSettle();
+      expect(runtime.equalizerCalls, initialCalls + 1);
+      expect(find.text(IkRuntimeStrings.audioApplied), findsOneWidget);
+      expect(find.text(IkRuntimeStrings.audioWaiting), findsNothing);
+      expectSelected(last);
+      await _tap(tester, find.text(IkImpulseStrings.restoreTuning));
+      expectSelected(IkImpulseStrings.disableEqualizer);
+      await _tap(
+        tester,
+        find.text(IkImpulseStrings.myTuning(EqualizerPreset.flat.displayName)),
+      );
+      expectSelected(
+        IkImpulseStrings.myTuning(EqualizerPreset.flat.displayName),
+      );
+      await _tap(tester, find.text(IkImpulseStrings.disableEqualizer));
+      expectSelected(IkImpulseStrings.disableEqualizer);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   for (final mobile in [false, true]) {
     testWidgets(
       mobile
