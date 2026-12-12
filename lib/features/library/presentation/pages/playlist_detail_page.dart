@@ -184,26 +184,9 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
     });
   }
 
-  Widget _mobileSearchField() => TextField(
+  Widget _mobileSearchField() => IkMobileTrackSearchField(
     controller: _mobileSearchController,
-    autofocus: true,
-    textInputAction: TextInputAction.search,
     onChanged: _setTrackQuery,
-    style: Theme.of(context).textTheme.bodyMedium,
-    decoration: InputDecoration(
-      isDense: true,
-      hintText: IkLibraryRevisionStrings.pageSearch,
-      suffixIcon: _trackQuery.isEmpty
-          ? null
-          : IconButton(
-              tooltip: IkLibraryRevisionStrings.clearFilter,
-              icon: const Icon(Icons.clear, size: 18),
-              onPressed: () {
-                _mobileSearchController.clear();
-                _setTrackQuery('');
-              },
-            ),
-    ),
   );
 
   String _keyOf(Song song) => '${song.platform.name}:${song.id}';
@@ -693,7 +676,7 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
             if (index == 0) {
               return widget.desktopTable
                   ? _desktopHeader(songs, filtered: matches != null)
-                  : _header(songs);
+                  : _header(songs, matchCount: matches?.length);
             }
             if (matches?.isEmpty == true) {
               return const Padding(
@@ -711,7 +694,7 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
     );
   }
 
-  Widget _header(List<Song> songs) {
+  Widget _header(List<Song> songs, {int? matchCount}) {
     return _PlaylistHeader(
       platform: widget.platform,
       name: widget.playlistName,
@@ -733,6 +716,7 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
             )
           : null,
       songCount: songs.length,
+      matchCount: matchCount,
       isLoading: false,
       onPlayAll: songs.isEmpty ? null : () => _playSongs(songs, 0),
       horizontalPadding: widget.desktopTable && _unifiedRows ? 24 : 20,
@@ -1087,6 +1071,7 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
 
   Widget _songTile(Song song, int index, {Key? key, int? dragHandleIndex}) {
     final cs = Theme.of(context).colorScheme;
+    final matchSubtitle = ikTrackAlbumMatchSubtitle(song, _trackQuery);
     final selected = _selectedKeys.contains(_keyOf(song));
     final refinedMenu =
         !_selectionMode && IkMobileScope.of(context)?.refinedPages == true;
@@ -1099,8 +1084,9 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
         onPlay: play,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: IkMobileSongRow(
+          child: IkMobileSongRow.forPlaylist(
             song: song,
+            matchSubtitle: matchSubtitle,
             playing: ref.read(playerProvider).currentSong == song,
             onPlay: play,
             onLongPress: () => _enterSelection(song),
@@ -1158,8 +1144,8 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
       ),
       title: Text(song.name, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
-        song.artistNames,
-        maxLines: 1,
+        matchSubtitle ?? song.artistNames,
+        maxLines: matchSubtitle == null ? 1 : 2,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(color: cs.outline, fontSize: 13),
       ),
@@ -1313,6 +1299,7 @@ class _PlaylistHeader extends StatelessWidget {
   final String name;
   final String? coverUrl;
   final int songCount;
+  final int? matchCount;
   final bool isLoading;
   final VoidCallback? onPlayAll;
   final Widget? artwork;
@@ -1324,6 +1311,7 @@ class _PlaylistHeader extends StatelessWidget {
     required this.name,
     required this.coverUrl,
     required this.songCount,
+    this.matchCount,
     required this.isLoading,
     required this.onPlayAll,
     this.artwork,
@@ -1334,6 +1322,9 @@ class _PlaylistHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final count = matchCount == null
+        ? '$songCount'
+        : '$matchCount / $songCount';
     return Padding(
       padding: EdgeInsets.fromLTRB(
         horizontalPadding,
@@ -1392,7 +1383,7 @@ class _PlaylistHeader extends StatelessWidget {
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          '${platform.displayName} · ${isLoading ? '加载中' : '$songCount 首'}',
+                          '${platform.displayName} · ${isLoading ? '加载中' : '$count 首'}',
                           style: TextStyle(color: cs.outline),
                         ),
                         const SizedBox(height: 12),

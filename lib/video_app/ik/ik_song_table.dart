@@ -1,5 +1,6 @@
 import '../../l10n/ik_library_revision_strings.dart';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -70,6 +71,223 @@ bool ikTrackMatches(Song song, String normalizedQuery) =>
     song.name.toLowerCase().contains(normalizedQuery) ||
     song.artistNames.toLowerCase().contains(normalizedQuery) ||
     (song.album?.name.toLowerCase().contains(normalizedQuery) ?? false);
+
+String? ikTrackAlbumMatchSubtitle(Song song, String query) {
+  final term = query.trim().toLowerCase();
+  final album = song.album?.name;
+  if (term.isEmpty || album == null || !album.toLowerCase().contains(term)) {
+    return null;
+  }
+  final artists = song.artistNames;
+  if (song.name.toLowerCase().contains(term) ||
+      artists.toLowerCase().contains(term)) {
+    return null;
+  }
+  return artists.isEmpty ? '《$album》' : '《$album》 · $artists';
+}
+
+class IkTrackQueryScope extends InheritedWidget {
+  IkTrackQueryScope({
+    super.key,
+    required String query,
+    bool splitWords = false,
+    required super.child,
+  }) : _terms = splitWords ? query.trim().split(RegExp(r'\s+')) : [query];
+
+  final List<String> _terms;
+
+  static String? albumSubtitle(BuildContext context, Song song) {
+    final scope = context
+        .dependOnInheritedWidgetOfExactType<IkTrackQueryScope>();
+    if (scope == null) return null;
+    for (final term in scope._terms) {
+      final subtitle = ikTrackAlbumMatchSubtitle(song, term);
+      if (subtitle != null) return subtitle;
+    }
+    return null;
+  }
+
+  @override
+  bool updateShouldNotify(IkTrackQueryScope oldWidget) =>
+      !listEquals(_terms, oldWidget._terms);
+}
+
+class IkMobileCollapsibleTrackSearch extends StatefulWidget {
+  const IkMobileCollapsibleTrackSearch({
+    super.key,
+    required this.query,
+    required this.onChanged,
+    required this.child,
+    this.trailing,
+    this.hintText,
+    this.resultCount,
+  });
+
+  final String query;
+  final ValueChanged<String> onChanged;
+  final Widget child;
+  final Widget? trailing;
+  final String? hintText;
+  final Widget? resultCount;
+
+  @override
+  State<IkMobileCollapsibleTrackSearch> createState() =>
+      _IkMobileCollapsibleTrackSearchState();
+}
+
+class _IkMobileCollapsibleTrackSearchState
+    extends State<IkMobileCollapsibleTrackSearch> {
+  late final _controller = TextEditingController(text: widget.query);
+  final _focus = FocusNode();
+  late bool _open = widget.query.isNotEmpty;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!Visibility.of(context) && _open) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !Visibility.of(context) && _open) _close();
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(IkMobileCollapsibleTrackSearch oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.query != widget.query && _controller.text != widget.query) {
+      _controller.text = widget.query;
+      if (widget.query.isNotEmpty) _open = true;
+    }
+  }
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _openSearch() {
+    setState(() => _open = true);
+    _focus.requestFocus();
+  }
+
+  void _close() {
+    _focus.unfocus();
+    _controller.clear();
+    setState(() => _open = false);
+    if (widget.query.isNotEmpty) widget.onChanged('');
+  }
+
+  Widget _backButton(BuildContext context) {
+    const tooltip = '收起搜索';
+    final button = IconButton(
+      tooltip: tooltip,
+      onPressed: _close,
+      icon: const BackButtonIcon(),
+    );
+    if (!Visibility.of(context) ||
+        !TickerMode.valuesOf(context).enabled ||
+        ModalRoute.isCurrentOf(context) != true) {
+      return button;
+    }
+    // 最近播放和外层导航共用路由，优先消费本次返回，避免同时离页。
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _close();
+      },
+      child: Router.maybeOf(context)?.backButtonDispatcher == null
+          ? button
+          : BackButtonListener(
+              onBackButtonPressed: () async {
+                _close();
+                return true;
+              },
+              child: button,
+            ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      if (_open) ...[
+        _backButton(context),
+        Expanded(
+          child: IkMobileTrackSearchField(
+            controller: _controller,
+            focusNode: _focus,
+            onChanged: widget.onChanged,
+            hintText: widget.hintText ?? IkStrings.searchHint,
+          ),
+        ),
+        if (widget.resultCount != null)
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: MediaQuery.sizeOf(context).width * .35,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.only(left: 8),
+              child: widget.resultCount,
+            ),
+          ),
+      ] else ...[
+        Expanded(child: widget.child),
+        IconButton(
+          tooltip: widget.hintText ?? IkLibraryRevisionStrings.pageSearch,
+          onPressed: _openSearch,
+          icon: const Icon(Icons.search),
+        ),
+      ],
+      ?widget.trailing,
+    ],
+  );
+}
+
+class IkMobileTrackSearchField extends StatelessWidget {
+  const IkMobileTrackSearchField({
+    super.key,
+    required this.controller,
+    required this.onChanged,
+    this.focusNode,
+    this.hintText = IkStrings.searchHint,
+  });
+
+  final TextEditingController controller;
+  final FocusNode? focusNode;
+  final ValueChanged<String> onChanged;
+  final String hintText;
+
+  @override
+  Widget build(BuildContext context) => TextField(
+    controller: controller,
+    focusNode: focusNode,
+    autofocus: focusNode == null,
+    textAlignVertical: TextAlignVertical.center,
+    textInputAction: TextInputAction.search,
+    onChanged: onChanged,
+    style: Theme.of(context).textTheme.bodyMedium,
+    decoration: InputDecoration(
+      isDense: true,
+      contentPadding: EdgeInsets.zero,
+      hintText: hintText,
+      suffixIconConstraints: const BoxConstraints(
+        minHeight: kMinInteractiveDimension,
+      ),
+      suffixIcon: controller.text.isEmpty
+          ? const SizedBox.shrink()
+          : IconButton(
+              tooltip: IkLibraryRevisionStrings.clearFilter,
+              icon: const Icon(Icons.clear, size: 18),
+              onPressed: () {
+                controller.clear();
+                onChanged('');
+              },
+            ),
+    ),
+  );
+}
 
 /// 保留原始序号，让播放、批量操作和榜单名次都能对应完整歌单。
 List<int>? ikMatchingTrackIndices(List<Song> songs, String query) {
@@ -175,13 +393,24 @@ class IkTrackTableSliver extends StatefulWidget {
     this.inset = 16,
     this.filterLeading,
     this.enableFilter = true,
-  });
+  }) : _mobileLibrary = false;
+
+  const IkTrackTableSliver.mobileLibrary({
+    super.key,
+    required this.songs,
+    required this.rowBuilder,
+    required Widget controls,
+    this.inset = 16,
+  }) : filterLeading = controls,
+       enableFilter = true,
+       _mobileLibrary = true;
 
   final List<Song> songs;
   final IndexedWidgetBuilder rowBuilder;
   final double inset;
   final Widget? filterLeading;
   final bool enableFilter;
+  final bool _mobileLibrary;
 
   @override
   State<IkTrackTableSliver> createState() => _IkTrackTableSliverState();
@@ -197,17 +426,27 @@ class _IkTrackTableSliverState extends State<IkTrackTableSliver> {
     final matches = filterTracks
         ? ikMatchingTrackIndices(widget.songs, _query)
         : null;
-    final filter = IkTrackFilterField(
-      query: _query,
-      onChanged: (value) => setState(() => _query = value),
-    );
-    return SliverPadding(
+    void changeQuery(String value) => setState(() => _query = value);
+    final filter = IkTrackFilterField(query: _query, onChanged: changeQuery);
+    final content = SliverPadding(
       padding: EdgeInsets.symmetric(horizontal: widget.inset),
       sliver: SliverMainAxisGroup(
         slivers: [
           if (filterTracks)
             SliverToBoxAdapter(
-              child: widget.filterLeading == null
+              child: widget._mobileLibrary
+                  ? IkMobileCollapsibleTrackSearch(
+                      query: _query,
+                      onChanged: changeQuery,
+                      resultCount: matches == null
+                          ? null
+                          : Text(
+                              '${matches.length} / ${widget.songs.length} 首',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                      child: widget.filterLeading!,
+                    )
+                  : widget.filterLeading == null
                   ? Align(alignment: Alignment.centerRight, child: filter)
                   : Padding(
                       padding: const EdgeInsets.symmetric(vertical: 8),
@@ -241,6 +480,9 @@ class _IkTrackTableSliverState extends State<IkTrackTableSliver> {
         ],
       ),
     );
+    return widget._mobileLibrary
+        ? IkTrackQueryScope(query: _query, child: content)
+        : content;
   }
 }
 
@@ -358,11 +600,12 @@ class IkSongTableRow extends StatelessWidget {
     final scope = IkSongTableScope.of(context);
     final mobile = IkMobileScope.of(context);
     if (mobile != null) {
-      final row = IkMobileSongRow(
+      final row = IkMobileSongRow.forPlaylist(
         song: song,
         onPlay: onPlay,
         playing: playing,
         leading: leading,
+        matchSubtitle: IkTrackQueryScope.albumSubtitle(context, song),
         onMore: (menuContext) {
           if (onMenu != null) {
             onMenu!(menuContext, null);

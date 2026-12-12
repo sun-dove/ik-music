@@ -198,6 +198,13 @@ class LocalMusicPage extends ConsumerWidget {
           _SelectionBar(state: state, notifier: notifier, embedded: _embedded),
       ],
     );
+    if (mobileTools) {
+      return IkTrackQueryScope(
+        query: state.query.keyword,
+        splitWords: true,
+        child: body,
+      );
+    }
     return _embedded
         ? body
         : Scaffold(
@@ -288,34 +295,38 @@ class _Header extends StatelessWidget {
 
 SegmentedButton<LocalLibraryView> _viewSelector(
   LocalMusicState state,
-  LocalMusicNotifier notifier,
-) => SegmentedButton<LocalLibraryView>(
-  segments: const [
-    ButtonSegment(
-      value: LocalLibraryView.songs,
-      label: Text('歌曲'),
-      icon: Icon(Icons.music_note),
-    ),
-    ButtonSegment(
-      value: LocalLibraryView.albums,
-      label: Text('专辑'),
-      icon: Icon(Icons.album),
-    ),
-    ButtonSegment(
-      value: LocalLibraryView.artists,
-      label: Text('歌手'),
-      icon: Icon(Icons.person),
-    ),
-    ButtonSegment(
-      value: LocalLibraryView.folders,
-      label: Text('文件夹'),
-      icon: Icon(Icons.folder_copy),
-    ),
-  ],
-  selected: {state.view},
-  showSelectedIcon: false,
-  onSelectionChanged: (selection) => notifier.setView(selection.first),
-);
+  LocalMusicNotifier notifier, {
+  bool compact = false,
+}) {
+  ButtonSegment<LocalLibraryView> segment(
+    LocalLibraryView view,
+    String label,
+    IconData icon,
+  ) => ButtonSegment(
+    value: view,
+    label: compact
+        ? FittedBox(fit: BoxFit.scaleDown, child: Text(label))
+        : Text(label),
+    icon: compact ? null : Icon(icon),
+  );
+
+  return SegmentedButton<LocalLibraryView>(
+    segments: [
+      segment(LocalLibraryView.songs, '歌曲', Icons.music_note),
+      segment(LocalLibraryView.albums, '专辑', Icons.album),
+      segment(LocalLibraryView.artists, '歌手', Icons.person),
+      segment(LocalLibraryView.folders, '文件夹', Icons.folder_copy),
+    ],
+    style: compact
+        ? SegmentedButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+          )
+        : null,
+    selected: {state.view},
+    showSelectedIcon: false,
+    onSelectionChanged: (selection) => notifier.setView(selection.first),
+  );
+}
 
 class _DesktopLocalHeader extends StatelessWidget {
   const _DesktopLocalHeader({
@@ -400,6 +411,15 @@ class _DesktopLocalHeader extends StatelessWidget {
           if (state.songs.isNotEmpty)
             LayoutBuilder(
               builder: (context, size) {
+                if (mobileTools) {
+                  return IkMobileCollapsibleTrackSearch(
+                    query: state.query.keyword,
+                    hintText: IkLibraryRevisionStrings.localSearch,
+                    onChanged: notifier.setKeyword,
+                    trailing: _options(),
+                    child: _viewSelector(state, notifier, compact: true),
+                  );
+                }
                 final filter = SizedBox(
                   width: size.maxWidth.clamp(0.0, 320.0).toDouble(),
                   child: Row(

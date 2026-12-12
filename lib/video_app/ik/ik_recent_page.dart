@@ -51,32 +51,70 @@ class IkRecentPage extends ConsumerWidget {
         alignToDesign && IkSongTableScope.trackFilteringEnabled(context);
     final mobileTools = mobile && filterTracks;
     final inset = mobileTools ? 16.0 : 24.0;
+    const playLabel = Text(IkDiscoveryRevisionStrings.playAll);
     final playAll = FilledButton.icon(
       onPressed: () => ref.read(playerProvider.notifier).playPlaylist(songs),
       icon: const Icon(Icons.play_arrow_rounded, size: 18),
-      label: const Text(IkDiscoveryRevisionStrings.playAll),
+      style: mobileTools
+          ? FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+            )
+          : null,
+      label: mobileTools
+          ? const FittedBox(fit: BoxFit.scaleDown, child: playLabel)
+          : playLabel,
     );
     final count = Text(
       IkWorkspaceStrings.tracks(songs.length),
       style: Theme.of(context).textTheme.bodySmall
           ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
     );
-    Widget songList(IndexedWidgetBuilder buildRow) =>
-        filterTracks && songs.isNotEmpty
-        ? IkTrackTableSliver(
-            songs: songs,
-            inset: inset,
-            filterLeading: mobileTools
-                ? null
-                : Wrap(
-                    spacing: 16,
-                    runSpacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [playAll, count],
-                  ),
-            rowBuilder: buildRow,
-          )
-        : SliverList.builder(itemCount: songs.length, itemBuilder: buildRow);
+    final stats = IconButton(
+      tooltip: IkStrings.stats,
+      icon: const Icon(Icons.insights_outlined),
+      onPressed: () => onNavigate('/listening-stats'),
+    );
+    Widget songList(IndexedWidgetBuilder buildRow) {
+      if (!filterTracks || songs.isEmpty) {
+        return SliverList.builder(
+          itemCount: songs.length,
+          itemBuilder: buildRow,
+        );
+      }
+      if (mobileTools) {
+        return IkTrackTableSliver.mobileLibrary(
+          songs: songs,
+          inset: inset,
+          controls: Row(
+            children: [
+              Expanded(
+                child: Row(
+                  children: [
+                    Flexible(child: playAll),
+                    const SizedBox(width: 8),
+                    count,
+                  ],
+                ),
+              ),
+              stats,
+            ],
+          ),
+          rowBuilder: buildRow,
+        );
+      }
+      return IkTrackTableSliver(
+        songs: songs,
+        inset: inset,
+        filterLeading: Wrap(
+          spacing: 16,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [playAll, count],
+        ),
+        rowBuilder: buildRow,
+      );
+    }
+
     return CustomScrollView(
       slivers: [
         SliverToBoxAdapter(
@@ -90,33 +128,30 @@ class IkRecentPage extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Wrap(
-                  spacing: 20,
-                  runSpacing: 12,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    if (!mobile)
-                      Text(
-                        IkStrings.history,
-                        style: Theme.of(context).textTheme.headlineMedium,
-                      ),
-                    if (mobileTools) ...[
-                      if (songs.isNotEmpty) playAll,
-                      count,
-                      IconButton(
-                        tooltip: IkStrings.stats,
-                        icon: const Icon(Icons.insights_outlined),
-                        onPressed: () => onNavigate('/listening-stats'),
-                      ),
-                    ] else
-                      OutlinedButton.icon(
-                        onPressed: () => onNavigate('/listening-stats'),
-                        icon: const Icon(Icons.insights_outlined, size: 18),
-                        label: const Text(IkStrings.stats),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 8),
+                if (!mobileTools || songs.isEmpty) ...[
+                  Wrap(
+                    spacing: 20,
+                    runSpacing: 12,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (!mobile)
+                        Text(
+                          IkStrings.history,
+                          style: Theme.of(context).textTheme.headlineMedium,
+                        ),
+                      if (mobileTools) ...[
+                        count,
+                        stats,
+                      ] else
+                        OutlinedButton.icon(
+                          onPressed: () => onNavigate('/listening-stats'),
+                          icon: const Icon(Icons.insights_outlined, size: 18),
+                          label: const Text(IkStrings.stats),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                ],
                 Text(
                   contextActions
                       ? IkRecentStrings.hint

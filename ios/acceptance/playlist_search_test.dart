@@ -139,9 +139,22 @@ void main() {
       );
       expect(t.testTextInput.isVisible, isTrue);
       expect(t.getTopLeft(find.text('晨曲')).dy, firstRowY);
+      final input = find.byType(EditableText);
+      final clear = find.byTooltip(IkLibraryRevisionStrings.clearFilter);
+      final barY = t.getCenter(find.byTooltip('收起搜索')).dy;
+      expect(t.getCenter(input).dy, closeTo(barY, 2));
       for (final word in ['夜风', '北辰', '海湾']) {
         await t.enterText(field, word);
         await t.pumpAndSettle();
+        expect(t.getCenter(input).dy, closeTo(t.getCenter(clear).dy, 2));
+        expect(find.text('本地音乐 · 1 / 3 首'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(IkMobileSongRow),
+            matching: find.text(word == '海湾' ? '《海湾》 · 北辰' : '北辰'),
+          ),
+          findsOneWidget,
+        );
         expect(find.text('晨曲'), findsNothing);
         expect(find.text('夜风'), findsAtLeastNWidgets(1));
         expect(find.text('晚钟'), findsNothing);
@@ -167,6 +180,7 @@ void main() {
       await t.tap(find.byTooltip('多选'));
       await t.pumpAndSettle();
       expect(t.testTextInput.isVisible, isFalse);
+      expect(find.text('《海湾》 · 北辰'), findsOneWidget);
       await t.tap(find.byTooltip('全选'));
       await t.pumpAndSettle();
       expect(find.text('已选 1 首'), findsOneWidget);
@@ -180,9 +194,13 @@ void main() {
       await t.enterText(field, '无匹配词');
       await t.pumpAndSettle();
       expect(find.text(IkTrackFilterField.noMatches), findsOneWidget);
-      await t.tap(find.byTooltip(IkLibraryRevisionStrings.clearFilter));
+      expect(find.text('本地音乐 · 0 / 3 首'), findsOneWidget);
+      await t.tap(clear);
       await t.pumpAndSettle();
       expect(field, findsOneWidget);
+      expect(t.getCenter(input).dy, closeTo(barY, 2));
+      expect(find.text('本地音乐 · 3 首'), findsOneWidget);
+      expect(find.text('《海湾》 · 北辰'), findsNothing);
       expect(find.text('晨曲'), findsOneWidget);
       await t.enterText(field, '北辰');
       await t.pumpAndSettle();
@@ -224,6 +242,10 @@ void main() {
       await t.tap(find.byTooltip(IkLibraryRevisionStrings.pageSearch));
       await t.pumpAndSettle();
       expect(find.byType(TextField), findsOneWidget);
+      await t.enterText(find.byType(TextField), ' 海湾 ');
+      await t.pumpAndSettle();
+      expect(find.text('《海湾》 · 北辰'), findsOneWidget);
+      expect(find.text('本地音乐 · 1 / 3 首'), findsOneWidget);
       await t.tap(find.byTooltip('收起搜索'));
       await t.pumpAndSettle();
       expect(t.takeException(), isNull);

@@ -53,9 +53,23 @@ class IkMobileSongRow extends StatelessWidget {
     this.onLongPress,
     this.moreKey,
     this.showMore = true,
-  });
+  }) : matchSubtitle = null;
+
+  const IkMobileSongRow.forPlaylist({
+    super.key,
+    required this.song,
+    required this.onPlay,
+    required this.onMore,
+    this.playing = false,
+    this.leading,
+    this.primaryAction,
+    this.onLongPress,
+    this.matchSubtitle,
+  }) : moreKey = null,
+       showMore = true;
 
   final Song song;
+  final String? matchSubtitle;
   final VoidCallback onPlay;
   final ValueChanged<BuildContext> onMore;
   final bool playing;
@@ -208,8 +222,8 @@ class _RefinedMobileSongRowState extends State<_RefinedMobileSongRow> {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              row.song.artistNames,
-                              maxLines: 1,
+                              row.matchSubtitle ?? row.song.artistNames,
+                              maxLines: row.matchSubtitle == null ? 1 : 2,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.bodySmall,
                             ),

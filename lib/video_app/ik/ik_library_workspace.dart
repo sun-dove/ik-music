@@ -468,13 +468,32 @@ class _IkLibraryWorkspaceState extends State<IkLibraryWorkspace> {
         ? ikMatchingTrackIndices(songs, _trackQuery)
         : null;
     final visibleCount = matches?.length ?? songs.length;
+    final compactSearch = mobile && filterTracks;
+    final count = Text(
+      matches == null
+          ? IkWorkspaceStrings.tracks(songs.length)
+          : '$visibleCount / ${IkWorkspaceStrings.tracks(songs.length)}',
+      style: Theme.of(context).textTheme.bodySmall,
+    );
+    final source = IkSelect<String>(
+      alignToDesign: widget.alignToDesign,
+      label: IkWorkspaceStrings.source,
+      value: _source,
+      items: {
+        'all': IkWorkspaceStrings.allSources,
+        for (final platform in PlatformType.values)
+          platform.name: videoPlatformLabel(platform),
+      },
+      onChanged: (value) => setState(() => _source = value),
+    );
+    void changeQuery(String value) => setState(() => _trackQuery = value);
     final loading = widget.localLoading || widget.syncing.isNotEmpty;
     final kugouError =
         widget.loggedIn.contains(PlatformType.kugou) &&
             (_source == 'all' || _source == PlatformType.kugou.name)
         ? widget.libraries[PlatformType.kugou]?.error
         : null;
-    return CustomScrollView(
+    final content = CustomScrollView(
       slivers: [
         SliverPadding(
           padding: mobile
@@ -563,58 +582,56 @@ class _IkLibraryWorkspaceState extends State<IkLibraryWorkspace> {
                   ),
                   const Divider(height: 24),
                 ],
-                Wrap(
-                  spacing: mobile ? 8 : 20,
-                  runSpacing: mobile ? 4 : 12,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(
-                      matches == null
-                          ? IkWorkspaceStrings.tracks(songs.length)
-                          : '$visibleCount / ${IkWorkspaceStrings.tracks(songs.length)}',
-                      style: Theme.of(context).textTheme.bodySmall,
+                if (compactSearch)
+                  IkMobileCollapsibleTrackSearch(
+                    query: _trackQuery,
+                    onChanged: changeQuery,
+                    resultCount: matches == null ? null : count,
+                    child: Row(
+                      children: [
+                        count,
+                        const SizedBox(width: 8),
+                        Flexible(child: source),
+                      ],
                     ),
-                    IkSelect<String>(
-                      alignToDesign: widget.alignToDesign,
-                      label: IkWorkspaceStrings.source,
-                      value: _source,
-                      items: {
-                        'all': IkWorkspaceStrings.allSources,
-                        for (final platform in PlatformType.values)
-                          platform.name: videoPlatformLabel(platform),
-                      },
-                      onChanged: (value) => setState(() => _source = value),
-                    ),
-                    if (filterTracks)
-                      IkTrackFilterField(
-                        query: _trackQuery,
-                        onChanged: (value) =>
-                            setState(() => _trackQuery = value),
-                      ),
-                    if (!refined)
-                      TextButton.icon(
-                        onPressed: widget.onAccounts,
-                        icon: const Icon(
-                          Icons.person_outline_rounded,
-                          size: 18,
+                  )
+                else
+                  Wrap(
+                    spacing: mobile ? 8 : 20,
+                    runSpacing: mobile ? 4 : 12,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      count,
+                      source,
+                      if (filterTracks)
+                        IkTrackFilterField(
+                          query: _trackQuery,
+                          onChanged: changeQuery,
                         ),
-                        label: const Text(IkWorkspaceStrings.connect),
-                      ),
-                    if (!refined && widget.compactSyncStatus)
-                      for (final platform in _syncPlatforms)
-                        _compactSyncControl(platform)
-                    else if (!refined)
-                      for (final platform in widget.loggedIn)
-                        TextButton(
-                          onPressed: widget.syncing.contains(platform)
-                              ? null
-                              : () => widget.onSync(platform),
-                          child: Text(
-                            '${IkWorkspaceStrings.sync} · ${videoPlatformLabel(platform)}',
+                      if (!refined)
+                        TextButton.icon(
+                          onPressed: widget.onAccounts,
+                          icon: const Icon(
+                            Icons.person_outline_rounded,
+                            size: 18,
                           ),
+                          label: const Text(IkWorkspaceStrings.connect),
                         ),
-                  ],
-                ),
+                      if (!refined && widget.compactSyncStatus)
+                        for (final platform in _syncPlatforms)
+                          _compactSyncControl(platform)
+                      else if (!refined)
+                        for (final platform in widget.loggedIn)
+                          TextButton(
+                            onPressed: widget.syncing.contains(platform)
+                                ? null
+                                : () => widget.onSync(platform),
+                            child: Text(
+                              '${IkWorkspaceStrings.sync} · ${videoPlatformLabel(platform)}',
+                            ),
+                          ),
+                    ],
+                  ),
                 SizedBox(height: mobile ? 8 : 14),
                 if (loading) const LinearProgressIndicator(),
                 if (widget.localError != null)
@@ -815,6 +832,9 @@ class _IkLibraryWorkspaceState extends State<IkLibraryWorkspace> {
         const SliverPadding(padding: EdgeInsets.only(bottom: 24)),
       ],
     );
+    return compactSearch
+        ? IkTrackQueryScope(query: _trackQuery, child: content)
+        : content;
   }
 
   Widget _syncIssue(
