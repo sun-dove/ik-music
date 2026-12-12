@@ -463,7 +463,10 @@ MP3_TRACE_ONLY(@property(nonatomic) NSUInteger seekTraceAttempt;)
   [session didSeekItem:item atTime:target epoch:current finished:NO];
   XCTAssertEqualObjects([session readEqualizer][@"error"], @"seek_failed");
   XCTAssertEqual([[session readEqualizer][@"processedFrames"] unsignedLongLongValue], 0ULL);
+  AVAudioMix *rejectedMix = item.audioMix;
   if (![self seek:player session:session seconds:0.5]) return;
+  XCTAssertNotEqual(item.audioMix, rejectedMix);
+  XCTAssertGreaterThan([[session readEqualizer][@"appliedSeekEpoch"] unsignedLongLongValue], current);
 
   // 两条真实请求连续进入主线程，第一条系统回调还未交回播放控制权。
   __block float wantedRate = player.rate;

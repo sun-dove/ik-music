@@ -137,6 +137,16 @@ def patch_player(text: str) -> str:
                         '#if TARGET_OS_IOS\n    [_lukMusicEffects retireItem:playerItem];\n#endif')
     text = replace_once(text, '- (void)enqueueFrom:(int)index {',
                         QUEUE_ADAPTER + '- (void)lukMusicCommitEnqueueFrom:(int)index {')
+    rewind = '        [endedSource seek:kCMTimeZero];'
+    if text.count(rewind) != 3:
+        raise ValueError('just_audio 曲终回卷入口变化')
+    text = text.replace(rewind, '''#if TARGET_OS_IOS
+        if (endedSource.playerItem == endedPlayerItem) {
+            LukMusicRewindEndedItem(endedPlayerItem, ^{ [endedSource seek:kCMTimeZero]; });
+        }
+#else
+        [endedSource seek:kCMTimeZero];
+#endif''')
     # 队列变更的方法回包保留原承诺：await 返回后真实队列已完成，不只更新Dart模型。
     for method in ('setLoopMode', 'setShuffleMode', 'setShuffleOrder',
                    'concatenatingInsertAll', 'concatenatingRemoveRange', 'concatenatingMove'):

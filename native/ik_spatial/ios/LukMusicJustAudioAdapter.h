@@ -25,4 +25,6 @@ NS_ASSUME_NONNULL_BEGIN
 FOUNDATION_EXPORT void LukMusicSeekItem(AVPlayerItem *item, CMTime time,
                                        void (^ _Nullable completion)(BOOL));
 
+FOUNDATION_EXPORT void LukMusicRewindEndedItem(AVPlayerItem *item, void (^rewind)(void));
+
 NS_ASSUME_NONNULL_END

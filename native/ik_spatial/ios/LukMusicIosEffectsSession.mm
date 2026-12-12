@@ -988,6 +988,8 @@ static NSError *attachFreshTap(LukMusicEffectsItem *record) {
   LukMusicEffectsItem *record = [_items objectForKey:item];
   if (_disposed || !record || record->state->retired.load()) return 0;
   ItemState *state = record->state.get();
+  const uint64_t previousEpoch = state->seekStamp.load() / 2;
+  const bool superseded = previousEpoch && state->acknowledgedSeek.load() != previousEpoch;
   const uint64_t epoch = ++_seekSerial;
   const double target = CMTimeGetSeconds(time);
   state->seekStamp.store(epoch * 2 - 1);
@@ -996,7 +998,7 @@ static NSError *attachFreshTap(LukMusicEffectsItem *record) {
   state->acknowledgedSeek.store(0); state->rejectedSeek.store(0);
   // 同一已启动的 PreEffects tap 在 seek 后可能丢失目标首段；为这次定位建立独立的源回调。
   // 还未 prepare 的入队 / clip 初始定位直接使用原来的新 tap。
-  if (record->binding && record->binding->prepareGeneration.load() != 0) {
+  if (record->binding && (superseded || record->binding->prepareGeneration.load() != 0)) {
     if (attachFreshTap(record)) {
       record->binding->active.store(false);
       record->binding->controlError.store(TapReplacementFailure);

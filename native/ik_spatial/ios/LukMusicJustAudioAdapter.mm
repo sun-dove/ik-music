@@ -12,6 +12,7 @@ static char adapterKey, initialSeekKey;
 @property(nonatomic, strong, nullable) NSError *error;
 @property(nonatomic) BOOL ready;
 @property(nonatomic) BOOL retired;
+@property(nonatomic) BOOL rewinding;
 @end
 @implementation LukMusicItemOwner
 @end
@@ -245,6 +246,17 @@ static FlutterError *LukMusicError(NSError *error) {
 }
 @end
 
+void LukMusicRewindEndedItem(AVPlayerItem *item, void (^rewind)(void)) {
+    LukMusicItemOwner *holder = objc_getAssociatedObject(item, &adapterKey);
+    const BOOL previous = holder.rewinding;
+    holder.rewinding = YES;
+    @try {
+        rewind();
+    } @finally {
+        holder.rewinding = previous;
+    }
+}
+
 void LukMusicSeekItem(AVPlayerItem *item, CMTime time, void (^completion)(BOOL)) {
     LukMusicItemOwner *holder = objc_getAssociatedObject(item, &adapterKey);
     LukMusicJustAudioAdapter *adapter = holder.adapter;
@@ -253,6 +265,10 @@ void LukMusicSeekItem(AVPlayerItem *item, CMTime time, void (^completion)(BOOL))
         // 新 clip 的 loop item 会在 addItemObservers 之前设置起点；准备 tap 后重放这一 seek。
         objc_setAssociatedObject(item, &initialSeekKey, [NSValue valueWithCMTime:time], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [item seekToTime:time toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero completionHandler:completion];
+        return;
+    }
+    if (holder.rewinding) {
+        [session seekItem:item toTime:time player:nil intendedRate:nil completion:completion];
         return;
     }
     [session seekItem:item toTime:time player:adapter.player intendedRate:adapter.intendedRate completion:completion];
